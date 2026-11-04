@@ -5,6 +5,152 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 
 ---
 
+## 2026-11-04 · Analysis: previous versions `sources/en_old` and `refs/ru_old`
+
+This was an analysis only. I used throwaway scripts in the scratchpad and changed no repo code.
+Where a file could not be read, the scripts normalized its line endings first (see 1a).
+
+### 1. `tw check`, and how to split `ru_old`
+
+**a. Round trip**
+
+| Folder | Files | Rows | Line endings | Result |
+| --- | ---: | ---: | --- | --- |
+| `sources/en_old` | 188 | 81,180 | 187 LF, 1 CRLF | OK |
+| `refs/ru_old` | 371 | 369,835 | 368 CRLF, 2 LF | **1 failed** |
+
+- The failing file is `mk1212/text/db/character_skills.loc.tsv`. Line 634 holds one bare LF in a CRLF file, so two rows are joined: `…mk_skill_assassin_opportunism	"Кот из дома - мыши идут убивать.	true\n…mk_skill_assassin_practice	…`. The text also has an unclosed `"`.
+- This is a data defect. The adapter rejects the file as it should, since a round trip of a mixed file is not defined.
+- Per the recommendation below, this file is not needed.
+
+**b. What each part is.** Comparison is by key and exact text against current `ru` (mod) and `ru_origin` (vanilla).
+
+| Part | File date | Rows | `mk_` keys (Cyrillic) | Matches | What it is |
+| --- | --- | ---: | --- | --- | --- |
+| `localisation/localisation.loc.tsv` | 2025-06-27 | 91,735 | 0 | `ru_origin`: 91,735 keys, 91,734 same text | **Vanilla Russian**, combined. An older copy of `ru_origin`. |
+| `localisation/localisation_mk1212.loc.tsv` | 2025-06-27 | 119,557 | 16,404 (15,153) | `ru`: 119,404 keys, 118,219 same text. 0 rows with Ukrainian letters. | **The mod's Russian**, combined (vanilla plus mod). An older copy of `ru`. |
+| `mk1212/` (188 tables) | 2025-08-11 | 80,290 | 16,103 (14,894) | Same 188 table names as en_old, and in 185 of them the same key set. | A per-table working copy, **partly Ukrainian**: 1,727 rows with Ukrainian-only letters (e.g. `Глава III: Піднесення імперії`) and 16,726 rows equal to `bases/uk`. Where it differs from the combined mod file (5,771 rows), current `ru` never agrees with it, and agrees with the combined file in 5,699. |
+| `origin/` (181 tables) | 2025-07-01 | 79,539 | 16,219 (**5**) | 32,481 rows equal to en_old text | The mod's tables filled with vanilla Russian where vanilla has the key, and English elsewhere. Derived data, not a translation. |
+
+**Recommended split**
+
+- `refs/ru_old/` ← `localisation/localisation_mk1212.loc.tsv`, the mod's Russian.
+- `refs/ru_origin_old/` ← `localisation/localisation.loc.tsv`, vanilla Russian.
+- `mk1212/` and `origin/` are not imported as references. `mk1212/` mixes Russian and Ukrainian, and `origin/` is mostly English for mod rows. Keep them outside the project, or under `.cache/` if they are wanted for research.
+
+**Caveats**
+
+- The combined mod file is dated 2025-06-27, earlier than en_old (2025-08-09). It lacks 3,410 en_old keys, 294 of them `PLACEHOLDER`, mostly in `land_units` 1,117, `factions` 753 and `start_pos_regions` 372.
+- So `ru_old` is close to the en_old version but not the same version. That is enough for a reference column. It should not be used to detect changes.
+
+### 2. `bases/uk` against `sources/en_old`
+
+- **All 81,180 uk keys exist in en_old, in the same table, by exact key.** No table is short.
+- en_old has the same 188 files and 81,180 rows as the uk base, so **en_old is exactly the source version the uk base was made from**.
+- All of the remaining gap is found in en_old, in the same table.
+  - The gap is **879**, not 877: the 2 `mkscript_dilemmas` `…_islam_hajj` keys are clean in en_old and gained a stray CR in en. The earlier count stripped the CR.
+  - Per table: `land_units` 737, `naval_units` 97, `unit_description_short_texts` 41, `mkscript_dilemmas` 2, `mkscript_effect_bundles` 2.
+
+### 3. `en_old` → `en` by (table, key)
+
+**Total: 80,180 unchanged, 121 changed, 2,025 new, 879 removed.** 20 of 196 tables are touched, and 8 of them are new tables. No table was removed. Of the 121 changed rows, 5 differ only in whitespace.
+
+| Table | Unchanged | Changed | New | Removed |
+| --- | ---: | ---: | ---: | ---: |
+| `land_units` | 4,498 | 112 | 796 | 737 |
+| `subtitles` (new table) | 0 | 0 | 357 | 0 |
+| `battle_script_advice_strings` (new table) | 0 | 0 | 276 | 0 |
+| `naval_units` | 124 | 0 | 137 | 97 |
+| `political_parties` | 1,673 | 3 | 194 | 0 |
+| `unit_description_short_texts` | 1,570 | 0 | 49 | 41 |
+| `experience_triggers` (new table) | 0 | 0 | 78 | 0 |
+| `regions_sea` (new table) | 0 | 0 | 60 | 0 |
+| `multiplayer_faction_descriptions` (new table) | 0 | 0 | 40 | 0 |
+| `factions` | 8,405 | 0 | 13 | 0 |
+| `campaigns` | 6 | 2 | 4 | 0 |
+| `empires` (new table) | 0 | 0 | 6 | 0 |
+| `mkscript_dilemmas` | 40 | 0 | 4 | 2 |
+| `diplomacy_strings` | 2,574 | 1 | 4 | 0 |
+| `mkscript_cdir_events_dilemma_choice_details` | 102 | 0 | 4 | 0 |
+| `mkscript_effect_bundles` | 343 | 1 | 0 | 2 |
+| `mkscript_message_event_text` | 337 | 0 | 2 | 0 |
+| `mission_text` | 1,975 | 1 | 0 | 0 |
+| `start_pos_factions` | 887 | 1 | 0 | 0 |
+| `unit_description_gameplay_texts` (new table) | 0 | 0 | 1 | 0 |
+| **Total** | **80,180** | **121** | **2,025** | **879** |
+
+**Matching renamed keys.**
+- Matching the 879 removed keys by key parts (the rule decided above) gives 531 unique matches: the earlier 529 plus the 2 CR keys.
+- Matching by identical old/new en text gives 311 unique matches, and 278 are ambiguous because names like "Dromund" repeat.
+- Both rules agree on 277 rows, and 314 match by neither.
+- So key parts stay the primary rule. An exact en text match can confirm a match. It is too ambiguous to be the only rule.
+
+### 4. `ru_old` → `ru`, and `ru_origin_old` → `ru_origin`
+
+The combined files were split into tables through the en ∪ en_old key index. Keys in no table are shown as `(no table)`.
+
+- **`ru_old` (mod) → `ru`: 118,219 unchanged, 1,185 changed, 1,804 new, 153 removed.**
+  - 38 of 154 tables are touched.
+  - The largest changes: `building_culture_variants` 435 changed; `land_units` 397 changed, 796 new, 153 removed; `political_parties` 194 new; `naval_units` 137 new; `unit_description_short_texts` 66 changed, 49 new; `technologies` 41 changed; `mkscript_cdir_events_dilemma_choice_details` 37 changed; `effects` 35 changed; `quotes` 33 changed.
+  - `(no table)` holds 41,776 unchanged, 9 changed and 591 new.
+  - **Current `ru` keeps renamed keys.** It still has the old naval keys, such as `…mk_rus_naval_t1_ushkuinik`, beside the new ones, and only 153 keys were removed. The combined game file seems to accumulate keys. It is not a clean snapshot.
+- **`ru_origin_old` (vanilla) → `ru_origin`: 91,734 unchanged, 1 changed (`uied_component_texts`), 11 new (all `(no table)`), 0 removed.** Vanilla Russian is effectively frozen.
+
+### 5. Declaring a previous source version (approved by the owner on 2026-11-04 and applied to §4 and §10)
+
+§10 "First import" now uses `made_from`, and the key-parts rename rule is part of the first import and of every update. The data folders were moved to the `versions/2025-08/` layout below. The parts of `ru_old` that are not used (`mk1212/`, `origin/`) moved to `data/.cache/ru_old_unused/`.
+
+**Problem.** The uk base matches en_old exactly, not en.
+- Importing it straight against en loses 879 rows to `_obsolete/`, of which 531 can be recovered by key parts.
+- It also marks nothing as changed, because without the old source the 121 changed en rows cannot be told apart.
+- §10 "First import" step 3 already allows this: import against the older source, then update.
+
+**Proposed `project.yaml`**
+
+```yaml
+languages:
+  source: en
+  reference: [{ id: ru, lang: ru }, { id: ru_origin, lang: ru }]
+  target: uk
+versions:                       # older versions, oldest first; the current one is sources/ and refs/
+  - id: 2025-08                 # free label, used in reports and in `origin`/flags
+    sources: { en: versions/2025-08/sources/en }
+    refs:                       # optional: only for the old/new reference columns in the diff view
+      ru: versions/2025-08/refs/ru
+      ru_origin: versions/2025-08/refs/ru_origin
+bases:
+  - name: uk
+    folder: bases/uk
+    made_from: 2025-08          # the source version this base was translated against; omitted = current
+```
+
+**Proposed §4 layout addition**
+
+```text
+  versions/<id>/sources/<lang>/   an older source version, immutable, used by the first import
+  versions/<id>/refs/<ref-id>/    optional older references, for display only
+```
+
+**First import with `made_from`:**
+1. Join the base to the source of its `made_from` version by exact key. On this data that is 81,180 of 81,180.
+2. Set `sourceHash` from that old source.
+3. Run the §10 update flow from that version to the current `sources/`:
+   - unchanged rows stay `inherited`;
+   - changed rows become `needs-review` (121);
+   - rows whose key was renamed are matched by key parts and become `needs-review` with the flag `key-renamed` (531);
+   - the rest go to `work/_obsolete/` (348);
+   - new keys stay `untranslated` (2,025, minus the 531 matched).
+4. Report these counts at load time.
+
+**Why a `versions/` folder and not `sources/en_old`.**
+- `sources/<lang>/` stays one folder per language for the current version, as §4 says, so a project never has two "en" sources.
+- A version can hold several languages and references together, and more versions can be added later for a series of updates.
+- After the first import, `versions/` is not needed for daily work.
+
+**Folder moves if approved.** `data/sources/en_old` → `data/versions/2025-08/sources/en`, `localisation_mk1212.loc.tsv` → `data/versions/2025-08/refs/ru/text/localisation.loc.tsv`, and `localisation.loc.tsv` → `data/versions/2025-08/refs/ru_origin/text/localisation.loc.tsv`. With the current folder names, the same paths go into `project.yaml` unchanged, so the layout is a convention, not a requirement.
+
+---
+
 ## 2026-11-04 · M1 follow-up 2: complete en source, remaining gap is key renames
 
 The owner re-extracted the mod's en files. `sources/en` now has 196 loc files, with 82,326 rows and 82,290 distinct keys.
