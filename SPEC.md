@@ -1,0 +1,298 @@
+# Localization Editor — Project Specification
+
+Nov 4, 2026 · @Maksym
+
+## 1. Goal, constraints, how to use this spec
+
+A free desktop app that lets one translator adapt and edit existing game translations into a reviewed, personal-style version, and spends paid machine translation only on explicit request.
+
+**Non-goals.** Not a pack tool (RPFM unpacks and packs outside the app). Not an automatic translator. No server, no accounts, no hosting in v1.
+
+**Hard constraints**
+
+- Free and open source (MIT) stack; no paid service is required to run it.
+- Works only on text files: TSV and CSV first, then PO, Lua, Skyrim XML.
+- Languages are data: one source, any number of reference languages, one target. Nothing is hard-wired to English, Russian or Ukrainian.
+- Untranslated rows fall back to the source text on export, so the game stays playable with partial translation.
+- Paid API (DeepL) runs only on an explicit user action, behind a budget gate.
+- Project files are plain text and Git-friendly.
+
+**Primary user:** one enthusiast. Teams later, through Git.
+
+**Rules for Claude Code**
+
+1. Build one milestone at a time (section 11). Do not build ahead.
+2. Keep `packages/core` pure TypeScript: no UI, no Tauri imports, fully unit-tested. UI and shell stay thin.
+3. Write round-trip tests before any adapter code.
+4. Log every decision in `DECISIONS.md`. Ask before changing sections 3 to 5.
+5. Items marked unverified in section 12 are checked in M0 before relying on them.
+
+## 2. Stack
+
+Tauri 2 shell, React and TypeScript UI, AG Grid Community for the table, a pure-TypeScript core, and SQLite only as a rebuildable index.
+
+| Layer | Choice | Why, and what stays swappable |
+| --- | --- | --- |
+| Shell | Tauri 2 (Rust, system webview) | Small install, scoped file access, HTTP from Rust avoids browser CORS. Electron is the fallback if Rust becomes a burden |
+| UI | React, TypeScript, Vite, Tailwind, shadcn/ui | All free (MIT), large ecosystem |
+| Grid | AG Grid Community | Virtualization and cell editing built in. TanStack Table is the swap if styling needs outgrow it |
+| State | Zustand | Minimal boilerplate |
+| Core | `packages/core`, pure TypeScript | Models, adapters, pipeline, TM, QA. Tested with Vitest, no UI or Tauri imports |
+| Storage | Plain files are the source of truth. SQLite (FTS5) is a derived index for TM and search | Index can be deleted and rebuilt from files |
+| Machine translation | Provider interface, DeepL first | Other providers optional, nothing else is required |
+| Local matching | String similarity only, no ML models | Nothing to install |
+
+**Repo layout (assumption):** pnpm monorepo with `packages/core`, `apps/desktop`, `fixtures/`, `DECISIONS.md`.
+
+## 3. Data model and languages
+
+Every row is a Unit keyed by `key`; languages are configured per project and attach to columns by role.
+
+**Language roles** (BCP-47 codes): `source` (exactly 1), `reference` (0 to n), `target` (1). Imported columns take a role: `source`, `reference:<lang>`, `base:<name>` (an existing translation), `mt:<provider>`, `target`.
+
+| Field | Meaning |
+| --- | --- |
+| `key` | Stable id from the game file |
+| `file` | Origin file, used to split output back |
+| `source` | Original text |
+| `refs` | Map lang to text, from reference languages |
+| `bases` | Map name to text, from existing translations |
+| `mt` | Map provider to machine draft |
+| `target` | The user's translation. Empty means untranslated |
+| `status` | `untranslated`, `inherited`, `mt`, `edited`, `reviewed`, `needs-review` |
+| `origin` | Where target came from: `base:<name>`, `tm`, `deepl`, `manual` |
+| `sourceHash` | Hash of source when target was set or inherited |
+| `flags` | QA and pipeline flags |
+| `note` | Free text |
+| `extra` | Format-specific columns kept for export, such as `tooltip` |
+
+**Rules**
+
+- An untranslated target is stored empty. Export fills it by the project `empty_policy`: `fill-source` (default), `keep-empty`, or `fill-reference`. The policy is set per game.
+- Whether a row is translated comes from `status`, never from comparing target with source, because names and terms may legitimately equal the source.
+- Fallback text never enters the translation memory.
+- Rows with the same normalized source form a group, used for group editing.
+- An empty string in a reference or base file means no translation, not a translation.
+
+## 4. Project layout on disk
+
+One folder per project; sources are immutable, work files are small and diff-friendly, derived data is git-ignored.
+
+```text
+project/
+  project.yaml        game adapter, languages, folders, policies, caps, credits
+  sources/<lang>/     original files, replaced wholesale on update
+  refs/<lang>/        reference languages (a single combined file is allowed)
+  bases/<name>/       existing translations used as a starting point
+  work/<target>/      one work file per source file
+  glossary.tsv        source, target, note
+  style.yaml          QA toggles, quote and dash style, forbidden words
+  export/             game-format output, ready for RPFM
+  .cache/             derived index, DeepL cache, ledger (git-ignored)
+```
+
+**Work file:** TSV, UTF-8, LF, one row per key sorted by key, columns `key`, `target`, `status`, `origin`, `sourceHash`, `note`. Source text is not duplicated, which keeps Git diffs to the edited rows.
+
+**`project.yaml` fields:** `game`, `languages` (`source`, `reference[]`, `target`), `folders` with an adapter per folder, `empty_policy`, `tm` thresholds, `deepl` caps, `credits` (authors and licences of every base).
+
+**Combined reference file:** its keys are mapped to files through an index built from the source set. Keys missing from the source set are flagged.
+
+## 5. Adapters and file formats
+
+An adapter reads a file into rows plus an envelope (header and metadata lines), and writes them back so untouched files are byte-identical.
+
+```text
+Adapter { id, detect(path), read(file) -> { envelope, rows }, write(envelope, rows) -> bytes }
+```
+
+| Adapter | Milestone | Notes |
+| --- | --- | --- |
+| `tw-loc-tsv` | M1 | Total War loc tables, details below |
+| `csv-generic` | M2 | Column mapping dialog, language suggestions from content |
+| `po` | M6 | Standard GNU PO |
+| `lua` | M6 | Strings in table assignments such as `key = "text"`. Use a real Lua parser and write back by byte offsets, never regex rewrite. Keep comments and `PLACEHOLDER` values |
+| `skyrim` | M6 | Via xTranslator XML first. STRINGS and ESP later |
+
+**`tw-loc-tsv`, measured on the reference mod**
+
+- Three columns: `key`, `text`, `tooltip`, separated by tabs. Line 1 is the header `key text tooltip`.
+- Line 2 is metadata: `#Loc;1;text/db/<name>.loc` plus two empty columns. Preserve it exactly.
+- UTF-8 without BOM (checked on all 188 files), no quoting. Parse in no-quote mode.
+- Line endings are LF in the repository, but a checkout with `core.autocrlf=true` turns them into CRLF. The envelope records the line ending it read, and `write` reproduces it.
+- Line breaks inside text are the literal characters `\n`.
+- Markup to protect: `[[col:...]]...[[/col]]`, `[[url:...]]...[[/url]]`, `%n`, `%d`, `<p>`, and `||` as a title and description separator.
+- `PLACEHOLDER` marks strings that must not be translated.
+
+**Round-trip requirement:** reading then writing any fixture file without edits yields identical bytes. This holds for both LF and CRLF copies. It runs in CI on a sample of the reference repository, in both line-ending forms.
+
+**Line endings in projects:** the new-project template writes a `.gitattributes` file so that work files stay LF (section 4) whatever the user's git settings are.
+
+## 6. Autoprepare pipeline and translation memory
+
+One free, offline action that fills what can be reused and reports what is left. It never calls a paid API.
+
+1. **Load and join** sources, references and bases by key. If a key is missing, fall back to an exact source-text match.
+2. **Skip** empty rows, `PLACEHOLDER`, rows with only tags, numbers or punctuation, and rows marked keep-as-is. Skipped rows are excluded from counts and from machine translation.
+3. **Mask** markup into tags such as `<x id="1"/>`, `\n` into a break tag, and treat `||` as a segment separator.
+4. **Group** rows whose normalized source is identical.
+5. **Inherit** the target from the best base, in the configured priority. If two bases differ, flag `choose`.
+6. **TM exact:** same source in the TM fills an empty target, status `inherited`, origin `tm`.
+7. **TM fuzzy:** retrieve candidates through an in-memory trigram index in `packages/core`, keeping candidates that share at least 50% of the query's trigrams (30% for a single-row lookup in the side panel). Score them by normalized edit-distance ratio. A full pass over the reference mod must finish within 15 s. FTS5 trigram is used for full-text search, not for fuzzy ranking. At 0.90 and above, propose as target with flag `fuzzy`. From 0.70 to 0.90, show as a suggestion only. If only digits differ, add flag `numbers-differ`. Never overwrite a non-empty target.
+8. **Glossary:** flag rows where a source term occurs and its glossary target does not.
+9. **Report** per file and in total: inherited, fuzzy for review, untranslated, skipped, and the billable characters a machine run would need.
+
+**TM rules**
+
+- Only rows with status `edited` or `reviewed` enter the TM.
+- Machine-only text and fallback text never enter it.
+- Entries are keyed by language pair, and carry project, file, date and origin.
+- The TM is exported and imported as TMX or TSV so it can be shared through Git.
+- Normalization for matching: masked markup, collapsed whitespace, lowercase. Display keeps the original.
+
+## 7. DeepL module and spend control
+
+DeepL runs only when the user starts it, only on rows still untranslated after autoprepare, and always behind a dry run and a budget cap.
+
+1. **Scope:** a file, a filter or a selection. Default is untranslated, not skipped, one row per group.
+2. **Input language:** per run, the source or a reference language.
+3. **Dry run (no cost):** rows, billable characters after skip, grouping, TM and masking, share of the remaining credit read from the usage endpoint, and an overage estimate. A sample mode translates 20 rows first.
+4. **Budget gate:** caps per run, per day and per project. A cap is a hard stop. Every run needs confirmation.
+5. **Request:** `tag_handling=xml` so masked tags are not billed, whitespace trimmed (whitespace is billed), batches with backoff, split on `||`. A quota error (456) stops the run and leaves it resumable.
+6. **Cache** every response by hash of provider, language pair, text and glossary version. Never pay twice for the same text.
+7. **Output** goes to `mt.deepl` only. The user accepts it into `target`, by keyboard or in bulk.
+8. **Ledger:** append-only log of time, rows, estimated and reported billed characters.
+
+**Constraints to design around**
+
+- The free plan allows one glossary and one style rule list, so sync a single glossary for the main language direction, which is RU→UK (the existing account glossary is reused). Other directions rely on QA.
+- Supported pairs come from the API language list. The button is disabled for unsupported pairs.
+- Per-key character limits are a second guard. Extra keys in one account do not add credit.
+- The optional `context` parameter is unverified for billing; test in M0.
+- DeepL blocks direct browser calls (HTTP 403 on CORS), so all calls go from the Rust side. A web build needs its own proxy.
+
+## 8. Editor UX
+
+Two views over one data model: Files for per-file work, Global queue for cross-file tasks.
+
+**Views**
+
+- **Files** (default): file list with progress, then the grid for the chosen file.
+- **Global queue:** rows from all files filtered by status or flag, grouped by identical source. Includes full-text search across the project.
+
+**Grid columns** (toggleable): key (collapsed), source, references, bases, machine drafts, target, status chip, flags. When the target is empty it shows the source as grey ghost text, which is what will ship.
+
+**Editing**
+
+- Group edit: an edit applies to every key in the group, with a per-key split for context-dependent cases.
+- Masked tags appear as chips that cannot be deleted by accident.
+- Length gauge against the source, in characters or display width per language.
+- Glossary hits highlighted. Side panel with fuzzy matches, other bases and machine drafts.
+- Autosave to work files. Undo and redo per file.
+
+**Keyboard:** Enter accepts and moves on, Ctrl+Enter takes the selected base or draft, Alt+Down jumps to the next flagged row, Ctrl+F searches.
+
+**Progress:** translated versus fallback counts per file and overall.
+
+**Setup dialogs:** languages and roles, column mapping with language suggestions (letter heuristic for Ukrainian versus Russian, a general detector optional), empty policy.
+
+## 9. QA rules
+
+QA runs only on rows whose status is not `untranslated`, and an error blocks export while a warning does not.
+
+| Rule | Severity |
+| --- | --- |
+| Tag and placeholder counts and order differ from source (`%n`, `%d`, `[[...]]`, `<...>`, `\n`, `\|\|`) | error |
+| Empty target on a row marked translated | error |
+| Target equals source on a row marked translated | warning |
+| Leading, trailing or double spaces | warning |
+| Length above the configured ratio of source | warning |
+| Forbidden word from `style.yaml` | error |
+| Glossary term missing in target | warning |
+| Quote, dash, ellipsis or apostrophe style differs from `style.yaml` | warning |
+
+**Language packs.** Rules specific to a target language load as a pack. The Ukrainian pack checks apostrophe form, flags Russian-only letters (ы, э, ъ, ё) as errors, flags Latin letters mixed into Cyrillic words, and applies the user's own forbidden-word list. Other languages use the universal rules or ship their own pack.
+
+**Baseline from real data.** In the user's earlier translation, placeholder mistakes were rare: `%n` in 2 of 2,882 rows, `[[...]]` in 14 of 633, `||` in 11 of 644. QA still catches real cases, for example `%n` turned into `%+n`.
+
+## 10. Updates, diff and team workflow
+
+A new source version sends only changed and new rows back to the queue; teamwork runs through Git, with no server in v1.
+
+**Update flow**
+
+1. Replace `sources/` with the new version and recompute `sourceHash` for every row.
+2. Changed source with a non-empty target becomes `needs-review`.
+3. New keys become `untranslated`. Removed keys move to `work/_obsolete/`.
+4. Show a report with the counts of each case. Key changes fall back to matching by source text.
+5. The diff view shows old and new source with a word diff beside the target.
+
+**Team**
+
+- One work file per source file, one row per line, sorted by key, so Git merges cleanly. Split work between people by file.
+- Status and note live on the row. The app warns on leftover conflict markers.
+- TM export and import (TMX or TSV) shares memory through the repository.
+- An optional PO export can feed Weblate later. It is not required.
+
+**Credits.** Every base translation is listed in `credits` with author and licence. The export README prints them. Check the permission terms of each community translation before using it as a base.
+
+## 11. Milestones
+
+Seven milestones in order; each ends with an acceptance check that must pass before the next starts.
+
+| Milestone | Deliverable | Acceptance |
+| --- | --- | --- |
+| M0 Spike | Verify the unknowns in section 12 with throwaway code: DeepL usage endpoint, tag billing, glossary support for the target language, Tauri with AG Grid editing 5,000 rows, SQLite FTS5 trigram, fuzzy-match speed on 80,000 rows | Results written to `DECISIONS.md`; go or no-go on the stack; time budget for fuzzy pass set |
+| M1 Core and loc adapter | Monorepo, core models, `tw-loc-tsv` adapter, work-file format, CLI `check <dir>` | Byte-identical round trip on all 188 reference files, tests green in CI |
+| M2 Editor MVP | `project.yaml`, import of sources, references and bases by key, Files view, grid with statuses, autosave, ghost text, export with `empty_policy` | Open the reference mod, edit 10 rows, export; the diff against the original shows only those 10 rows |
+| M3 Autoprepare and TM | Skip rules, masking, grouping, exact and fuzzy TM, report | Report counts match an independent script on the reference mod (3,729 placeholder or empty rows skipped, about 42% duplicate rows grouped) |
+| M4 QA, glossary, Global queue | Rule engine with the Ukrainian pack, glossary highlighting, cross-file queue, bulk replace with preview | Planted-error fixtures are all detected; export is blocked on errors |
+| M5 DeepL | Dry run, caps, cache, ledger, sample mode, accept-into-target | Estimated characters compared with reported usage on a 100-row sample and the difference recorded; a cap stops a run; a repeated run costs nothing |
+| M6 Update, diff, more formats | Source update flow, diff view, then `po`, `lua`, `skyrim` adapters one at a time | A simulated source update yields correct new, changed and removed counts; each new adapter passes the round-trip test |
+
+## 12. Reference facts, unverified items, open questions
+
+Figures below were measured on the reference mod on 2026-11-04, or taken from the DeepL pages listed under Sources.
+
+**Measured on the reference mod** ([mk1212ad\_ukrainization](https://github.com/mshdevtech/mk1212ad_ukrainization))
+
+| Fact | Value |
+| --- | --- |
+| Loc files and rows | 188 TSV files, 81,180 data rows |
+| Largest file | 10,930 rows (names.loc) |
+| Duplicate rows | about 42%; about 47,000 unique texts |
+| Characters in unique translatable texts | about 3.4 million (target-language side) |
+| `PLACEHOLDER` or empty rows | 3,729 |
+| Rows without any Cyrillic | about 9,000 (names, numbers or untranslated) |
+| Lua files with translated strings | 53 (5 in lua\_scripts, 48 under campaigns) |
+
+The author's earlier framework is [tsv\_translation\_framework](https://github.com/mshdevtech/tsv_translation_framework); its scripts (merge, validate, dedup, report, split of a combined file) map to features above.
+
+**DeepL billing, as of 2026-11-04**
+
+- The character limit is read from `/v2/usage` and never hard-coded. The current key is a DeepL API Free key (`:fx`, `api-free.deepl.com`) with a 500,000-character limit, measured in M0.
+- Developer plan (per the DeepL pages, not used by the current key): 1 million characters, one time, no renewal, 1 API key, 1 glossary, 1 style rule list.
+- Growth plan: $26 per month billed annually, 12 million characters per year, up to 10 keys, up to 2,000 glossaries. Overage is quoted as $25 or $27.50 per million depending on the source. Monthly billing for the API is not confirmed.
+- With `tag_handling` set to `xml` or `html`, tag characters are not billed. Whitespace and line breaks are billed.
+
+**Unverified, check in M0** (checked on 2026-11-04; results in `DECISIONS.md`. Only the Skyrim item is still open, deferred to M6)
+
+- That DeepL calls made from the Tauri Rust side succeed. DeepL blocks browser calls (CORS), so the webview never calls it directly.
+- Whether the `context` parameter is billed.
+- Glossary support for the target language.
+- SQLite trigram tokenizer availability in the chosen driver.
+- Whether the TSV files carry a BOM.
+- How Skyrim behaves when a string is missing from a language table.
+
+**Open questions**
+
+- Which existing Ukrainian translations of Skyrim and Attila will be used as bases, and in which format.
+- The user's list of disliked words and style rules, which becomes the first `glossary.tsv` and `style.yaml`.
+- Permission and licence terms of every community base.
+
+**Sources**
+
+- [DeepL: usage count and billing](https://support.deepl.com/hc/en-us/articles/360020685720-Usage-count-and-billing-in-DeepL-API)
+- [DeepL API Free page](https://support.deepl.com/hc/en-us/articles/360021200939-DeepL-API-Free)
+- [DeepL pricing summary, eesel](https://www.eesel.ai/blog/deepl-pricing)
+
+* [DeepL: CORS requests](https://developers.deepl.com/docs/best-practices/cors-requests)
