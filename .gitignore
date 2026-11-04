@@ -3,5 +3,4 @@ node_modules
 target
 .cache/
 .idea
-.data/
 data
