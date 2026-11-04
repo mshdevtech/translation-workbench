@@ -5,6 +5,41 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 
 ---
 
+## 2026-11-04 · M1 follow-up 2: complete en source, remaining gap is key renames
+
+The owner re-extracted the mod's en files. `sources/en` now has 196 loc files, with 82,326 rows and 82,290 distinct keys.
+
+- `tw check` on all four folders: 386 files, 376,460 rows, 385 LF and 1 CRLF, round trip OK. The suite passes, 451 tests. The 3 stray-CR warnings are unchanged.
+- Join, en against uk: 241 files on both sides. 8 loc tables and 270 other text files are only in en. **0 files are only in uk.**
+- The en index has 36 ambiguous keys: vanilla tables and their `mkscript_*` copies.
+
+| Ref, mapped through en | Mapped | Ambiguous | Unmapped |
+| --- | ---: | ---: | ---: |
+| `ru` (121,208 rows) | 78,106 | 36 | 43,102 |
+| `ru_origin` (91,746 rows) | 51,021 | 33 | 40,725 |
+
+**The gap of 28,352 uk keys with no en text is now down to 877**, all in 4 tables:
+
+| Table | uk-only keys | en-only keys | Same key, parts reordered |
+| --- | ---: | ---: | ---: |
+| `land_units` | 737 | 796 | 529 (e.g. uk `mk_rus_naval_t1_ushkuinik`, en `mk_naval_rus_t1_ushkuinik`) |
+| `naval_units` | 97 | 137 | 0 (ships renamed, e.g. uk `mk_oar_dromon_*`, en `mk_ship_t1_oar_dromon_*`) |
+| `unit_description_short_texts` | 41 | 49 | 0 (same ship renames) |
+| `mkscript_effect_bundles` | 2 | 0 | 0 (`reform_8`, `reform_9` no longer in en) |
+
+- **Finding.** The uk base was made against an older mod version, in which the naval units had different keys.
+- In 529 cases the old key has the same `_`-separated parts as exactly one new key, and no case matches more than one. The remaining 348 are real renames or removals.
+- Under the first-import flow (§10), all 877 have no source key and go to `work/_obsolete/`, and the matching new en keys start `untranslated`.
+- **Decided by the owner (2026-11-04), for M2b.** The first import also matches keys whose parts are only reordered.
+  - Scope: a base key with no exact source key is matched to a source key in the same file when their `_`-separated parts are the same multiset.
+  - Uniqueness: the match is used only if it is unique in both directions, meaning one base key and one source key, both otherwise unmatched.
+  - Result: such a row imports its target with status `needs-review`, origin `base:<name>`, and the flag `key-renamed:<old key>`.
+  - Everything else without a source key goes to `work/_obsolete/`, and those rows can be offered as suggestions for the new keys.
+  - Expected on the current data: 529 matched, 348 to `_obsolete/`. The M2b acceptance test should check these counts.
+  - This refines step 2 of the first-import flow in §10, so §10 is updated in M2b.
+
+---
+
 ## 2026-11-04 · M1 follow-up: updated data, stray CRs, owner answers before M2
 
 **Data update.** The owner added the mod's own en files and a vanilla ru reference.
