@@ -72,6 +72,13 @@ describe('work file', () => {
     );
   });
 
+  // sources/en has keys ending in a stray CR (DECISIONS: stray CR). They must survive verbatim.
+  it('keeps a stray CR inside a key, but refuses one at the end of a line', () => {
+    const rows = [row('k_hajj\r', { target: 'Хадж', status: 'edited', origin: 'manual' })];
+    expect(readWorkFile(writeWorkFile(rows))).toEqual(rows);
+    expect(() => writeWorkFile([row('a', { note: 'x\r' })])).toThrow(FormatError);
+  });
+
   it('refuses tabs and line breaks in values', () => {
     expect(() => writeWorkFile([row('a', { note: 'x\ty' })])).toThrow(FormatError);
     expect(() => writeWorkFile([row('a', { target: 'x\ny' })])).toThrow(FormatError);

@@ -28,3 +28,6 @@ jobs:
         env:
           TW_REQUIRE_DATA: '1'
       - run: pnpm tw check data/bases/uk
+      # Frontend bundle of the desktop app. The Rust shell is built and tested locally
+      # (cargo build / cargo test in apps/desktop/src-tauri); Linux CI would need WebKitGTK.
+      - run: pnpm --filter @tw/desktop build

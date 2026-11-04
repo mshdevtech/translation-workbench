@@ -126,7 +126,7 @@ Adapter { id, detect(path), read(file) -> { envelope, rows }, write(envelope, ro
 | Adapter | Milestone | Notes |
 | --- | --- | --- |
 | `tw-loc-tsv` | M1 | Total War loc tables, details below |
-| `csv-generic` | M2 | Column mapping dialog, language suggestions from content |
+| `csv-generic` | M6 | Column mapping dialog, language suggestions from content |
 | `po` | M6 | Standard GNU PO |
 | `lua` | M6 | Strings in table assignments such as `key = "text"`. Use a real Lua parser and write back by byte offsets, never regex rewrite. Keep comments and `PLACEHOLDER` values |
 | `skyrim` | M6 | Via xTranslator XML first. STRINGS and ESP later |
@@ -275,7 +275,7 @@ Eight milestones in order; each ends with an acceptance check that must pass bef
 | M3 Autoprepare and TM | Skip rules, masking, grouping, exact and fuzzy TM, report | Report counts match an independent script on the reference mod (3,729 placeholder or empty rows skipped, about 42% duplicate rows grouped) |
 | M4 QA, glossary, Global queue | Rule engine with the Ukrainian pack, glossary highlighting, cross-file queue, bulk replace with preview | Planted-error fixtures are all detected; export is blocked on errors |
 | M5 DeepL | Dry run, caps, cache, ledger, sample mode, accept-into-target | Estimated characters compared with reported usage on a 100-row sample and the difference recorded; a cap stops a run; a repeated run costs nothing |
-| M6 More formats | `po`, `lua`, `skyrim` adapters one at a time | Each new adapter passes the round-trip test |
+| M6 More formats | `csv-generic`, `po`, `lua`, `skyrim` adapters one at a time | Each new adapter passes the round-trip test |
 
 ## 12. Reference facts, unverified items, open questions
 

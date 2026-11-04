@@ -5,7 +5,7 @@
 // the two characters `\n`, so a real tab or line break in a value is refused on write.
 import { FormatError } from './adapter.ts';
 import { isOrigin, isStatus, type Origin, type Status } from './model.ts';
-import { assertField, decodeUtf8, encodeUtf8, joinLines, splitLines } from './tsv.ts';
+import { assertField, assertLine, decodeUtf8, encodeUtf8, joinLines, splitLines } from './tsv.ts';
 
 export interface WorkRow {
   key: string;
@@ -70,8 +70,11 @@ export function writeWorkFile(rows: readonly WorkRow[]): Uint8Array {
     const r = sorted[i]!;
     if (i > 0 && sorted[i - 1]!.key === r.key) throw new FormatError(`duplicate key "${r.key}"`);
     const cells = [r.key, r.target, r.status, r.origin, r.sourceHash, r.note];
-    cells.forEach((c, j) => assertField(c, `work row "${r.key}", column ${WORK_COLUMNS[j]}`));
-    lines.push(cells.join('\t'));
+    // A CR inside a value is kept (source keys can carry one); a CR ending the line is not.
+    cells.forEach((c, j) => assertField(c, `work row "${r.key}", column ${WORK_COLUMNS[j]}`, true));
+    const line = cells.join('\t');
+    assertLine(line, 'lf', `work row "${r.key}"`);
+    lines.push(line);
   }
   return encodeUtf8(joinLines(lines, 'lf', true));
 }

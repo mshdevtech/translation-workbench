@@ -1,0 +1,226 @@
+// project.yaml, SPEC §4.
+import { parse } from 'yaml';
+import type { LangCode, LanguageConfig, Reference, ReferenceId } from './model.ts';
+
+export const EMPTY_POLICIES = ['fill-source', 'keep-empty', 'fill-reference'] as const;
+export type EmptyPolicy = (typeof EMPTY_POLICIES)[number];
+
+/** A folder inside each language folder, and the adapter that reads the files under it. */
+export interface FolderConfig {
+  path: string;
+  adapter: string;
+}
+
+export interface BaseConfig {
+  name: string;
+  /** Folder relative to the project root. Default `bases/<name>`. */
+  folder: string;
+  /** Id of the older source version this base was made from (§4). Used by the first import (M2b). */
+  madeFrom?: string;
+}
+
+export interface VersionConfig {
+  id: string;
+  sources: Record<LangCode, string>;
+  refs: Record<ReferenceId, string>;
+}
+
+export interface CreditConfig {
+  base: string;
+  author: string;
+  licence: string;
+  url?: string;
+}
+
+export interface ProjectConfig {
+  game: string;
+  languages: LanguageConfig;
+  folders: FolderConfig[];
+  versions: VersionConfig[];
+  bases: BaseConfig[];
+  emptyPolicy: EmptyPolicy;
+  /** Reference used by `fill-reference`. Default: the first reference. */
+  emptyReference?: ReferenceId;
+  credits: CreditConfig[];
+  /** `tm` and `deepl` sections, kept as read; their milestones define them. */
+  tm?: unknown;
+  deepl?: unknown;
+}
+
+export class ProjectConfigError extends Error {
+  readonly problems: string[];
+  constructor(problems: string[]) {
+    super(`project.yaml: ${problems.join('; ')}`);
+    this.name = 'ProjectConfigError';
+    this.problems = problems;
+  }
+}
+
+/** Folder of the current source language, relative to the project root. */
+export const sourceDir = (c: ProjectConfig) => `sources/${c.languages.source}`;
+export const refDir = (id: ReferenceId) => `refs/${id}`;
+export const workDir = (c: ProjectConfig) => `work/${c.languages.target}`;
+export const EXPORT_DIR = 'export';
+
+/** Adapters this build knows; config validation refuses others. */
+export const KNOWN_ADAPTERS = ['tw-loc-tsv'] as const;
+
+const TOP_LEVEL = [
+  'game', 'languages', 'folders', 'versions', 'bases', 'empty_policy', 'empty_reference', 'credits', 'tm', 'deepl',
+];
+
+/** Ids become folder names, so only safe characters. Language codes are BCP-47-like. */
+const ID = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
+
+type Obj = Record<string, unknown>;
+const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** YAML turns `2025-08` into a string but `2025` into a number; ids and codes are always text. */
+const scalar = (v: unknown): string | undefined =>
+  typeof v === 'string' ? v : typeof v === 'number' || v instanceof Date ? String(v) : undefined;
+
+function safeRelative(p: string): boolean {
+  if (p === '' || p.startsWith('/') || p.startsWith('\\') || /^[A-Za-z]:/.test(p)) return false;
+  return !p.split(/[\\/]/).includes('..');
+}
+
+export function parseProjectYaml(text: string): ProjectConfig {
+  let doc: unknown;
+  try {
+    doc = parse(text);
+  } catch (e) {
+    throw new ProjectConfigError([`not valid YAML: ${(e as Error).message.split('\n')[0]}`]);
+  }
+  const problems: string[] = [];
+  const bad = (msg: string) => problems.push(msg);
+  if (!isObj(doc)) throw new ProjectConfigError(['the file must be a mapping of fields']);
+
+  for (const k of Object.keys(doc)) if (!TOP_LEVEL.includes(k)) bad(`unknown field "${k}"`);
+
+  const id = (v: unknown, where: string): string => {
+    const s = scalar(v);
+    if (s === undefined || !ID.test(s)) {
+      bad(`${where} must be a name of letters, digits, "_", "-" or "."`);
+      return '';
+    }
+    return s;
+  };
+  const relPath = (v: unknown, where: string): string => {
+    const s = scalar(v);
+    if (s === undefined || !safeRelative(s)) {
+      bad(`${where} must be a relative path inside the project`);
+      return '';
+    }
+    return s.replaceAll('\\', '/').replace(/\/+$/, '');
+  };
+  const list = (v: unknown, where: string): unknown[] => {
+    if (v === undefined || v === null) return [];
+    if (!Array.isArray(v)) {
+      bad(`${where} must be a list`);
+      return [];
+    }
+    return v;
+  };
+  const pathMap = (v: unknown, where: string): Record<string, string> => {
+    const out: Record<string, string> = {};
+    if (v === undefined) return out;
+    if (!isObj(v)) {
+      bad(`${where} must be a mapping`);
+      return out;
+    }
+    for (const [k, p] of Object.entries(v)) out[id(k, `${where} key`)] = relPath(p, `${where}.${k}`);
+    return out;
+  };
+
+  const game = scalar(doc.game) ?? (bad('game is required'), '');
+
+  // languages
+  const langs = isObj(doc.languages) ? doc.languages : (bad('languages is required'), {} as Obj);
+  const source = id(langs.source, 'languages.source');
+  const target = id(langs.target, 'languages.target');
+  const reference: Reference[] = [];
+  list(langs.reference, 'languages.reference').forEach((r, i) => {
+    if (!isObj(r)) return void bad(`languages.reference[${i}] must be { id, lang }`);
+    const ref = { id: id(r.id, `languages.reference[${i}].id`), lang: id(r.lang, `languages.reference[${i}].lang`) };
+    if (reference.some((x) => x.id === ref.id)) bad(`duplicate reference id "${ref.id}"`);
+    reference.push(ref);
+  });
+
+  // folders
+  const folders: FolderConfig[] = [];
+  list(doc.folders, 'folders').forEach((f, i) => {
+    if (!isObj(f)) return void bad(`folders[${i}] must be { path, adapter }`);
+    const adapter = scalar(f.adapter) ?? '';
+    if (!(KNOWN_ADAPTERS as readonly string[]).includes(adapter)) bad(`folders[${i}]: unknown adapter "${adapter}"`);
+    folders.push({ path: relPath(f.path, `folders[${i}].path`), adapter });
+  });
+  if (doc.folders !== undefined && folders.length === 0 && Array.isArray(doc.folders)) bad('folders must not be empty');
+  if (doc.folders === undefined) bad('folders is required');
+
+  // versions
+  const versions: VersionConfig[] = [];
+  list(doc.versions, 'versions').forEach((v, i) => {
+    if (!isObj(v)) return void bad(`versions[${i}] must be a mapping`);
+    const vid = id(v.id, `versions[${i}].id`);
+    if (versions.some((x) => x.id === vid)) bad(`duplicate version id "${vid}"`);
+    versions.push({ id: vid, sources: pathMap(v.sources, `versions[${i}].sources`), refs: pathMap(v.refs, `versions[${i}].refs`) });
+  });
+
+  // bases
+  const bases: BaseConfig[] = [];
+  list(doc.bases, 'bases').forEach((b, i) => {
+    if (!isObj(b)) return void bad(`bases[${i}] must be a mapping`);
+    const name = id(b.name, `bases[${i}].name`);
+    if (bases.some((x) => x.name === name)) bad(`duplicate base name "${name}"`);
+    const base: BaseConfig = { name, folder: b.folder === undefined ? `bases/${name}` : relPath(b.folder, `bases[${i}].folder`) };
+    if (b.made_from !== undefined) {
+      const m = scalar(b.made_from) ?? '';
+      if (!versions.some((v) => v.id === m)) bad(`bases[${i}]: made_from "${m}" is not a declared version`);
+      base.madeFrom = m;
+    }
+    bases.push(base);
+  });
+
+  // empty policy
+  const policy = doc.empty_policy === undefined ? 'fill-source' : scalar(doc.empty_policy);
+  if (!(EMPTY_POLICIES as readonly (string | undefined)[]).includes(policy)) {
+    bad(`empty_policy must be one of ${EMPTY_POLICIES.join(', ')}`);
+  }
+  let emptyReference: string | undefined;
+  if (doc.empty_reference !== undefined) {
+    emptyReference = scalar(doc.empty_reference) ?? '';
+    if (!reference.some((r) => r.id === emptyReference)) bad(`empty_reference "${emptyReference}" is not a declared reference`);
+  }
+  if (policy === 'fill-reference' && reference.length === 0) bad('fill-reference needs a reference in languages.reference');
+
+  // credits
+  const credits: CreditConfig[] = [];
+  list(doc.credits, 'credits').forEach((c, i) => {
+    if (!isObj(c)) return void bad(`credits[${i}] must be a mapping`);
+    const credit: CreditConfig = {
+      base: scalar(c.base) ?? (bad(`credits[${i}].base is required`), ''),
+      author: scalar(c.author) ?? (bad(`credits[${i}].author is required`), ''),
+      licence: scalar(c.licence) ?? (bad(`credits[${i}].licence is required`), ''),
+    };
+    const url = scalar(c.url);
+    if (url !== undefined) credit.url = url;
+    credits.push(credit);
+  });
+
+  if (problems.length > 0) throw new ProjectConfigError(problems);
+  const config: ProjectConfig = {
+    game,
+    languages: { source, reference, target },
+    folders,
+    versions,
+    bases,
+    emptyPolicy: policy as EmptyPolicy,
+    credits,
+  };
+  if (emptyReference !== undefined) config.emptyReference = emptyReference;
+  if (doc.tm !== undefined) config.tm = doc.tm;
+  if (doc.deepl !== undefined) config.deepl = doc.deepl;
+  return config;
+}
+
+export type { Reference };

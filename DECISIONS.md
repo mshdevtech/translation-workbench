@@ -5,6 +5,95 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 
 ---
 
+## 2026-11-04 · M2 editor MVP: decisions and results
+
+### Acceptance (§11)
+
+The M2 acceptance check is "open the reference mod, edit 10 rows, export; the diff against the original shows only those 10 rows". It passes in two ways:
+
+1. **Automated test** (`packages/core/test/m2-acceptance.corpus.test.ts`).
+   - It loads `data/` with the user's own `work/` and `export/` hidden, edits 10 rows in 10 files, saves the work files, reloads and exports. All writes go to a temp folder.
+   - Result: 186 files are byte-identical to `sources/en`, and in the 10 edited files exactly the 10 edited rows differ.
+2. **In the real UI** (browser pane, dev mode, against a scratch copy of `data/`).
+   - 10 edits across 7 files: 4 in one file, with Enter to commit and move on, and 6 by double-click in 6 other files, switching files right after each edit.
+   - Results:
+     - 7 work files with 10 `edited` rows;
+     - Export wrote 196 files, 189 of them byte-identical;
+     - exactly 10 lines differ, the 10 edits;
+     - a page reload restored the edits from the work files.
+
+- **Load time:** the whole project (196 files, 82,326 units, 2 combined references of 121k and 92k rows, the uk base) loads in about 0.6 s, in Node and in the UI.
+- **Tests:** 480 core tests pass, and 4 Rust unit tests cover path confinement, header decoding and directory walking. Core typechecks with no DOM or Node types. The Tauri shell builds (`cargo build`, 51 s from cold). It was not launched as a native window in this session; the UI was checked in the browser through the dev backend.
+- **CI.** CI has no `data/project.yaml`, so it skips the acceptance test and runs it only where the data exists. CI now also builds the desktop frontend.
+
+### Decisions (decided, within the spec)
+
+1. **`project.yaml`** (`packages/core/src/config.ts`).
+   - Every field from §4 is parsed and validated, and all problems are reported at once.
+   - Unknown top-level fields are errors. This catches typos.
+   - Ids become folder names, so they are limited to `[A-Za-z0-9_.-]`. Paths must stay inside the project.
+   - YAML reads `2025` as a number and `2025-08` as a string; both become text.
+   - `tm` and `deepl` are kept as read, for their own milestones.
+   - A sample is in `examples/mk1212/project.yaml`, and the working copy is `data/project.yaml` (git-ignored).
+2. **`fill-reference`** uses `empty_reference` if set, otherwise the first reference. Where that reference has no text, it falls back to the source, so the game never shows an empty string by accident.
+3. **Folders.** `folders: [{ path, adapter }]` is relative to each language folder. A file is read when it is under a declared path and the adapter detects it. Other files (here 323 `.lua`, `.txt` and `.xml` in `sources/en`) are listed in the report as "no adapter yet". They are not exported.
+4. **Joining in M2.**
+   - References join by exact key. A reference file at a source path joins that file. Any other file is a combined file, split through the key index of the source set (§4), and an ambiguous key fills every file that has it.
+   - Bases fill only the `bases` column. Copying a base into `target` is the first import (§10), which is M2b.
+   - Empty reference and base texts are "no text" (§3).
+   - On `data/`: `ru` attaches 78,091 rows (43,101 not in the source, 35 ambiguous), `ru_origin` attaches 51,007, and the uk base matches 80,300 by exact key (879 keys not in the source; see the renames above).
+5. **Work files.**
+   - A work file holds every key of its source file (owner, answer 4) and is written only for files that have been edited.
+   - Rows whose key has left the source are kept and written back. They are reported, not dropped. M2b moves them to `_obsolete/`.
+   - Stray CRs inside keys (the 2 `islam_hajj` keys) are kept exactly as they are. Only a CR that would end a line is refused.
+   - `.loc.tsv` counts as one extension: `text/db/names.loc.tsv` → `work/uk/text/db/names.work.tsv`.
+6. **Editing rules (core, `editTarget`).**
+   - A real line break typed into a target becomes the literal `\n` that game text uses, and a tab becomes a space.
+   - An edit sets `edited`, origin `manual` and `sourceHash` of the current source. Clearing the target makes the row `untranslated`.
+   - The status can be set by hand to `edited`, `reviewed` or `needs-review`, and only when the target is not empty.
+7. **Export.**
+   - Output goes to `export/<path>`, with the source envelope and in source order, so an untouched file is byte-identical to its source.
+   - A row is translated by status, not by comparing its text with the source (§3).
+8. **Desktop shell (Tauri 2).**
+   - The Rust side has 4 commands: `open_project`, `list_files`, `read_file` (raw bytes) and `write_file` (raw body, path in a header).
+   - They are confined to the folder the user opened, refuse absolute paths, `..` and drive prefixes, and write atomically.
+   - Capabilities: `core:default`, `dialog:allow-open`, and `core:window:allow-destroy` so the window can close after a final autosave.
+9. **Dev mode in a browser.** `npm run dev:web` serves one project folder through the Vite dev server (`dev-fs-plugin.ts`), with the same `ProjectFs` contract and path rules as the Rust side.
+   - It exists only in `--mode web`, so it is never in a build.
+   - It lets the real UI be checked in a browser, which is how the acceptance check above was run.
+   - The root comes from `TW_DEV_PROJECT`, in the environment or in a git-ignored `.env.web.local`, and defaults to `data/`.
+10. **UI.**
+    - The file list shows translated and total counts per file. The grid columns are key, source, one per reference, one per base, target and status, and every column except target can be toggled.
+    - Empty targets show the source as grey ghost text. A literal `\n` is shown as a dim ↵.
+    - Ctrl+F searches the current file. Enter opens the editor, and Enter while editing commits and moves down. Undo and redo use AG Grid's per-grid cell undo.
+    - Autosave runs 600 ms after an edit, on file switch, before export and on window close.
+    - shadcn/ui is not used yet: a few Tailwind elements were enough. It comes in when a real component (dialog, menu) is needed.
+11. **AG Grid 36.2.0, not 36.3.0.** 36.3.0, the version M0 tested, was published on 2026-11-04 and is rejected by pnpm 12's minimum-release-age policy. I did not add an exception. 36.2.0 (2026-09-16) has the same API for everything used here.
+12. **Bug found and fixed in the browser check.** 3 of 10 edits were exported but never autosaved, because AG Grid does not fire `cellValueChanged` for a commit that happens while the grid is being torn down on a file switch. The file is now marked dirty from the value setter itself, which runs on every committed value, and an open editor is committed before the grid unmounts. The re-run saved all 10.
+
+### Open (owner)
+
+- ~~**`csv-generic` adapter.** §5 listed it under milestone M2, but §11's M2 deliverable and acceptance test did not mention it.~~ **Decided by the owner (2026-11-04):** it moves to M6, in the §5 table and in the M6 row of §11, with the other adapters. M2 does not build it.
+
+### Note for M2b: whitespace-only source changes (decided, with one storage question)
+
+On the current data there are 5 such rows between `2025-08` and the current en. Four of them are double spaces added or removed in `land_units` names, e.g. `Spiesser··(Early)` → `Spiesser·(Early)`. The fifth is the stray CR in `…unlawful_territory`.
+
+**Rule:**
+- **What counts as whitespace-only.** The old and new source texts differ, but are equal after collapsing every run of whitespace to one space and trimming both ends. Whitespace here means space, tab, CR, NBSP and other Unicode spaces.
+- **`\n` is not whitespace.** The literal two-character `\n` is markup, a line break in the game, so a change in it is a real change.
+- **Effect on the row.** The row keeps its status and target, its `sourceHash` is updated to the new source, and it gets the flag `source-whitespace`.
+- **Queue and report.** The row stays out of the work queue. The load-time report counts it separately from "changed": on this data 116 changed and 5 whitespace-only, instead of 121 changed.
+- **QA.** The target text is never rewritten. If leading or trailing spaces matter, the QA rule "leading, trailing or double spaces" (§9, M4) compares the target with the new source.
+
+**Why:** these changes do not alter what the translator has to write, and sending them to review would cost attention for nothing. The flag keeps them visible.
+
+**Storage (proposed, touches §10, needs the owner's OK).**
+- The comparison needs the old source text, not just its hash. The first import has it, from the `made_from` version.
+- For later updates, the update flow would keep the replaced `sources/` as a new `versions/<id>/` instead of discarding it. The diff view in §10 step 5 needs the old text too, so it is needed anyway.
+
+---
+
 ## 2026-11-04 · Analysis: previous versions `sources/en_old` and `refs/ru_old`
 
 This was an analysis only. I used throwaway scripts in the scratchpad and changed no repo code.
