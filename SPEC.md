@@ -86,6 +86,8 @@ project/
   project.yaml        game adapter, languages, folders, policies, caps, credits
   sources/<lang>/     original files, replaced wholesale on update
   refs/<id>/          references, one folder per reference id (a single combined file is allowed)
+  versions/<id>/sources/<lang>/   an older source version, immutable, used by the first import
+  versions/<id>/refs/<ref-id>/    optional older references, for display in the diff view only
   bases/<name>/       existing translations used as a starting point
   work/<target>/      one work file per source file
   glossary.tsv        source, target, note
@@ -96,7 +98,20 @@ project/
 
 **Work file:** `work/<target>/<path>.work.tsv`, where `<path>` is the source file's path without its extension (for example `work/uk/text/db/names.work.tsv`), so that work files are never taken for game files. TSV, UTF-8, LF, one row per key for every key of the source file, sorted by key, columns `key`, `target`, `status`, `origin`, `sourceHash`, `note`. Source text is not duplicated, which keeps Git diffs to the edited rows.
 
-**`project.yaml` fields:** `game`, `languages` (`source`, `reference[]` as `{ id, lang }`, `target`), `folders` with an adapter per folder, `empty_policy`, `tm` thresholds, `deepl` caps, `credits` (authors and licences of every base).
+**`project.yaml` fields:** `game`, `languages` (`source`, `reference[]` as `{ id, lang }`, `target`), `folders` with an adapter per folder, `versions` (older source versions, oldest first), `bases` (each with `name`, `folder` and an optional `made_from`), `empty_policy`, `tm` thresholds, `deepl` caps, `credits` (authors and licences of every base).
+
+**Older source versions:** `sources/` and `refs/` always hold the current version. An older version is declared with a free label as its id, its source folders and, optionally, its reference folders. `made_from` on a base names the version that base was translated against; when it is omitted, the base is taken to match the current version. The folder paths in `project.yaml` are free; the `versions/<id>/` layout above is the convention.
+
+```yaml
+versions:
+  - id: 2025-08
+    sources: { en: versions/2025-08/sources/en }
+    refs: { ru: versions/2025-08/refs/ru, ru_origin: versions/2025-08/refs/ru_origin }
+bases:
+  - name: uk
+    folder: bases/uk
+    made_from: 2025-08
+```
 
 **Combined reference file:** its keys are mapped to files through an index built from the source set. Keys missing from the source set are flagged.
 
@@ -111,7 +126,7 @@ Adapter { id, detect(path), read(file) -> { envelope, rows }, write(envelope, ro
 | Adapter | Milestone | Notes |
 | --- | --- | --- |
 | `tw-loc-tsv` | M1 | Total War loc tables, details below |
-| `csv-generic` | M2 | Column mapping dialog, language suggestions from content |
+| `csv-generic` | M6 | Column mapping dialog, language suggestions from content |
 | `po` | M6 | Standard GNU PO |
 | `lua` | M6 | Strings in table assignments such as `key = "text"`. Use a real Lua parser and write back by byte offsets, never regex rewrite. Keep comments and `PLACEHOLDER` values |
 | `skyrim` | M6 | Via xTranslator XML first. STRINGS and ESP later |
@@ -224,9 +239,11 @@ A new source version sends only changed and new rows back to the queue; teamwork
 
 **First import of an existing translation**
 
-1. Load the source and the base. For every key present in both, set `target` from the base, `status` to `inherited` (the user may choose `reviewed` for the whole import), `origin` to `base:<name>`, and `sourceHash` from the current source.
+1. Load the base and the source version it was made from: its `made_from` version, or the current source when `made_from` is omitted. For every key present in both, set `target` from the base, `status` to `inherited` (the user may choose `reviewed` for the whole import), `origin` to `base:<name>`, and `sourceHash` from that source.
 2. Rows with no match in the base stay `untranslated`. Base keys with no source key go to `work/_obsolete/`.
-3. Limit: whether the base was made from this exact source version is unknown. If an older source version is available, for example from Git history, import it first, then update to the current one, and the changes are found correctly.
+3. If `made_from` names an older version, run the update flow below from that version to the current `sources/`, so changed rows become `needs-review` and the load-time report shows the counts.
+4. Key renames: a key with no counterpart is matched to a key in the same file whose `_`-separated parts are the same multiset, if that match is unique in both directions. The row keeps its target with status `needs-review` and flag `key-renamed:<old key>`. This applies in the first import and in every update.
+5. Limit: without `made_from`, whether the base matches the current source exactly is unknown, and changed source rows cannot be detected.
 
 **Update flow**
 
@@ -258,7 +275,7 @@ Eight milestones in order; each ends with an acceptance check that must pass bef
 | M3 Autoprepare and TM | Skip rules, masking, grouping, exact and fuzzy TM, report | Report counts match an independent script on the reference mod (3,729 placeholder or empty rows skipped, about 42% duplicate rows grouped) |
 | M4 QA, glossary, Global queue | Rule engine with the Ukrainian pack, glossary highlighting, cross-file queue, bulk replace with preview | Planted-error fixtures are all detected; export is blocked on errors |
 | M5 DeepL | Dry run, caps, cache, ledger, sample mode, accept-into-target | Estimated characters compared with reported usage on a 100-row sample and the difference recorded; a cap stops a run; a repeated run costs nothing |
-| M6 More formats | `po`, `lua`, `skyrim` adapters one at a time | Each new adapter passes the round-trip test |
+| M6 More formats | `csv-generic`, `po`, `lua`, `skyrim` adapters one at a time | Each new adapter passes the round-trip test |
 
 ## 12. Reference facts, unverified items, open questions
 

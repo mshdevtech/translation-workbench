@@ -1,0 +1,9 @@
+# Work files and project text stay LF whatever core.autocrlf says (SPEC §4, §5).
+*.work.tsv text eol=lf
+project.yaml text eol=lf
+# Game files are kept byte for byte.
+sources/** -text
+refs/** -text
+bases/** -text
+versions/** -text
+export/** -text

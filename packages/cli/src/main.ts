@@ -4,16 +4,23 @@
 //   tw check <dir>...                       round-trip every file an adapter handles
 //   tw join <left> <right> [--ref <file>]   files on both sides / one side only, and how a
 //                                           combined reference file maps to <left>'s tables
+//   tw load <project>                       load a project and print the import report
+//   tw export <project>                     write export/ with the project's empty_policy
 import fs from 'node:fs';
 import path from 'node:path';
 import {
   type Adapter,
   buildKeyIndex,
+  exportProject,
+  fileProgress,
   findStrayCr,
   joinFiles,
+  loadProject,
+  type Project,
   splitCombined,
   twLocTsv,
 } from '@tw/core';
+import { NodeProjectFs } from './nodefs.ts';
 
 const ADAPTERS: Adapter[] = [twLocTsv as Adapter];
 
@@ -104,8 +111,36 @@ function join(left: string, right: string, ref: string | undefined): number {
   return 0;
 }
 
-function main(argv: string[]): number {
+function printReport(p: Project, ms: number): void {
+  const r = p.report;
+  const translated = p.files.reduce((n, f) => n + fileProgress(f).translated, 0);
+  console.log(`project ${p.config.game}: ${p.config.languages.source} → ${p.config.languages.target}, loaded in ${ms} ms`);
+  console.log(`  sources: ${r.files} files, ${r.units} rows, ${translated} translated; ${r.skippedFiles.length} files with no adapter yet`);
+  for (const x of r.refs) {
+    console.log(`  ref ${x.id}: ${x.files} files (${x.combinedFiles} combined), ${x.rows} rows, mapped ${x.mapped}, ambiguous ${x.ambiguous}, unmapped ${x.unmapped}`);
+  }
+  for (const b of r.bases) {
+    console.log(`  base ${b.name}: ${b.files} files, ${b.rows} rows, matched ${b.matched}, keys without source ${b.keysWithoutSource}, files without source ${b.filesWithoutSource.length}`);
+  }
+  console.log(`  work files: ${r.workFiles}, obsolete work rows: ${r.obsoleteWorkRows}`);
+  for (const w of r.warnings) console.log(`  note: ${w}`);
+}
+
+async function load(dir: string, andExport: boolean): Promise<number> {
+  const pfs = new NodeProjectFs(dir);
+  const t0 = performance.now();
+  const project = await loadProject(pfs);
+  printReport(project, Math.round(performance.now() - t0));
+  if (andExport) {
+    const s = await exportProject(pfs, project);
+    console.log(`exported ${s.files} files to ${path.join(dir, 'export')}: ${s.translated} translated rows, ${s.fallback} filled by ${project.config.emptyPolicy}`);
+  }
+  return 0;
+}
+
+async function main(argv: string[]): Promise<number> {
   const [cmd, ...args] = argv;
+  if ((cmd === 'load' || cmd === 'export') && args.length === 1) return load(args[0]!, cmd === 'export');
   if (cmd === 'check' && args.length > 0) return check(args);
   if (cmd === 'join' && args.length >= 2) {
     const refAt = args.indexOf('--ref');
@@ -113,8 +148,16 @@ function main(argv: string[]): number {
     const [left, right] = args.filter((_, i) => i !== refAt && i !== refAt + 1);
     return join(left!, right!, ref);
   }
-  console.error('usage: tw check <dir>...\n       tw join <left> <right> [--ref <combined.loc.tsv>]');
+  console.error(
+    'usage: tw check <dir>...\n       tw join <left> <right> [--ref <combined.loc.tsv>]\n       tw load <project>\n       tw export <project>',
+  );
   return 2;
 }
 
-process.exitCode = main(process.argv.slice(2));
+main(process.argv.slice(2)).then(
+  (code) => (process.exitCode = code),
+  (e: Error) => {
+    console.error(`error: ${e.message}`);
+    process.exitCode = 1;
+  },
+);

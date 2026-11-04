@@ -1,0 +1,26 @@
+# Medieval Kingdoms 1212 AD (Total War: Attila), Ukrainian. SPEC §4.
+game: attila-mk1212
+
+languages:
+  source: en
+  reference:
+    - { id: ru, lang: ru }          # the mod's Russian (combined file)
+    - { id: ru_origin, lang: ru }   # vanilla Russian (combined file)
+  target: uk
+
+folders:
+  - { path: text, adapter: tw-loc-tsv }
+
+versions:
+  - id: 2025-08
+    sources: { en: versions/2025-08/sources/en }
+    refs: { ru: versions/2025-08/refs/ru, ru_origin: versions/2025-08/refs/ru_origin }
+
+bases:
+  - name: uk
+    folder: bases/uk
+    made_from: 2025-08              # used by the first import (M2b)
+
+empty_policy: fill-source
+
+# credits: add author and licence of every base before publishing an export (§10).

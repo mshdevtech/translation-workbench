@@ -5,3 +5,7 @@ export * from './hash.ts';
 export * from './workfile.ts';
 export * from './keyindex.ts';
 export * from './join.ts';
+export * from './fs.ts';
+export * from './config.ts';
+export * from './project.ts';
+export * from './export.ts';
