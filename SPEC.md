@@ -4,9 +4,11 @@ Nov 4, 2026 · @Maksym
 
 ## 1. Goal, constraints, how to use this spec
 
-A free desktop app that lets one translator adapt and edit existing game translations into a reviewed, personal-style version, and spends paid machine translation only on explicit request.
+A free desktop app that lets one translator translate game text into a new language, or adapt and edit an existing translation into a reviewed, personal-style version, and spends paid machine translation only on explicit request.
 
-**Non-goals.** Not a pack tool (RPFM unpacks and packs outside the app). Not an automatic translator. No server, no accounts, no hosting in v1.
+Two use cases share one pipeline. **Adapting** starts from one or more existing translations (bases), which are imported, reviewed and corrected; it is the simpler case. **Translating into a new language** has no base, so drafts come from the translation memory and, on request, from DeepL, and a human edits and reviews them. When the source changes, the app finds which rows changed and which can stay (section 10).
+
+**Non-goals.** Not a pack tool (RPFM unpacks and packs outside the app). Not a one-click automatic translator: machine output is only a draft that a human reviews. No server, no accounts, no hosting in v1.
 
 **Hard constraints**
 
@@ -15,6 +17,7 @@ A free desktop app that lets one translator adapt and edit existing game transla
 - Languages are data: one source, any number of reference languages, one target. Nothing is hard-wired to English, Russian or Ukrainian.
 - Untranslated rows fall back to the source text on export, so the game stays playable with partial translation.
 - Paid API (DeepL) runs only on an explicit user action, behind a budget gate.
+- Loading a new version of a source must show at once what changed and what can stay untouched.
 - Project files are plain text and Git-friendly.
 
 **Primary user:** one enthusiast. Teams later, through Git.
@@ -168,6 +171,7 @@ DeepL runs only when the user starts it, only on rows still untranslated after a
 - Supported pairs come from the API language list. The button is disabled for unsupported pairs.
 - Per-key character limits are a second guard. Extra keys in one account do not add credit.
 - The optional `context` parameter is unverified for billing; test in M0.
+- With no base translation, DeepL is the main draft source, so the dry run also shows how much of the whole project the remaining credit covers.
 - DeepL blocks direct browser calls (HTTP 403 on CORS), so all calls go from the Rust side. A web build needs its own proxy.
 
 ## 8. Editor UX
@@ -218,12 +222,18 @@ QA runs only on rows whose status is not `untranslated`, and an error blocks exp
 
 A new source version sends only changed and new rows back to the queue; teamwork runs through Git, with no server in v1.
 
+**First import of an existing translation**
+
+1. Load the source and the base. For every key present in both, set `target` from the base, `status` to `inherited` (the user may choose `reviewed` for the whole import), `origin` to `base:<name>`, and `sourceHash` from the current source.
+2. Rows with no match in the base stay `untranslated`. Base keys with no source key go to `work/_obsolete/`.
+3. Limit: whether the base was made from this exact source version is unknown. If an older source version is available, for example from Git history, import it first, then update to the current one, and the changes are found correctly.
+
 **Update flow**
 
 1. Replace `sources/` with the new version and recompute `sourceHash` for every row.
 2. Changed source with a non-empty target becomes `needs-review`.
 3. New keys become `untranslated`. Removed keys move to `work/_obsolete/`.
-4. Show a report with the counts of each case. Key changes fall back to matching by source text.
+4. Show a report at load time with the counts of each case: unchanged, changed, new, removed. Unchanged rows stay out of the work queue. Key changes fall back to matching by source text.
 5. The diff view shows old and new source with a word diff beside the target.
 
 **Team**
@@ -237,17 +247,18 @@ A new source version sends only changed and new rows back to the queue; teamwork
 
 ## 11. Milestones
 
-Seven milestones in order; each ends with an acceptance check that must pass before the next starts.
+Eight milestones in order; each ends with an acceptance check that must pass before the next starts.
 
 | Milestone | Deliverable | Acceptance |
 | --- | --- | --- |
 | M0 Spike | Verify the unknowns in section 12 with throwaway code: DeepL usage endpoint, tag billing, glossary support for the target language, Tauri with AG Grid editing 5,000 rows, SQLite FTS5 trigram, fuzzy-match speed on 80,000 rows | Results written to `DECISIONS.md`; go or no-go on the stack; time budget for fuzzy pass set |
 | M1 Core and loc adapter | Monorepo, core models, `tw-loc-tsv` adapter, work-file format, CLI `check <dir>` | Byte-identical round trip on all 188 reference files, tests green in CI |
 | M2 Editor MVP | `project.yaml`, import of sources, references and bases by key, Files view, grid with statuses, autosave, ghost text, export with `empty_policy` | Open the reference mod, edit 10 rows, export; the diff against the original shows only those 10 rows |
+| M2b Import and source update | First import of an existing translation, source update flow with the load-time report, status filter and the diff view (old and new source with word diff) in the Files view | Import the reference mod against the current sources. Then load a simulated new source with planted changed, new and removed keys: the report counts are exact, unchanged rows stay untouched and out of the queue, and work files differ only on the changed rows |
 | M3 Autoprepare and TM | Skip rules, masking, grouping, exact and fuzzy TM, report | Report counts match an independent script on the reference mod (3,729 placeholder or empty rows skipped, about 42% duplicate rows grouped) |
 | M4 QA, glossary, Global queue | Rule engine with the Ukrainian pack, glossary highlighting, cross-file queue, bulk replace with preview | Planted-error fixtures are all detected; export is blocked on errors |
 | M5 DeepL | Dry run, caps, cache, ledger, sample mode, accept-into-target | Estimated characters compared with reported usage on a 100-row sample and the difference recorded; a cap stops a run; a repeated run costs nothing |
-| M6 Update, diff, more formats | Source update flow, diff view, then `po`, `lua`, `skyrim` adapters one at a time | A simulated source update yields correct new, changed and removed counts; each new adapter passes the round-trip test |
+| M6 More formats | `po`, `lua`, `skyrim` adapters one at a time | Each new adapter passes the round-trip test |
 
 ## 12. Reference facts, unverified items, open questions
 
@@ -288,6 +299,7 @@ The author's earlier framework is [tsv\_translation\_framework](https://github.c
 - Which existing Ukrainian translations of Skyrim and Attila will be used as bases, and in which format.
 - The user's list of disliked words and style rules, which becomes the first `glossary.tsv` and `style.yaml`.
 - Permission and licence terms of every community base.
+- Whether `data/sources/en` is the mod's own English or the vanilla game's, and whether English text exists for the 25 tables that only the Ukrainian mod ships (`mkscript_*`, `f2p_*` and others). See `DECISIONS.md`, M1 pre-code check.
 
 **Sources**
 
