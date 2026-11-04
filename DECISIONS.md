@@ -50,7 +50,7 @@ The keys are kept exactly as they are, CR included. The uk copy of `mkscript_dil
 5. `data/` is the development project. `project.yaml` goes there, and a sample is committed (decided).
 6. `refs/ru_origin` (vanilla ru) beside `refs/ru` (mod ru): see the proposal below.
 
-**Proposed (touches §3 and §4, needs the owner's OK).** §3 defines `refs` as a "map lang to text" and §4 uses `refs/<lang>/`. Two references in the same language would collide. The proposal is to give each reference an **id** (its folder name) and declare its language in `project.yaml`:
+**Decided by the owner (2026-11-04), applied to §3 and §4 and to `Reference` and `Unit.refs` in `model.ts`.** §4 now also records the work-file name from answer 3 and "every key" from answer 4. §3 defined `refs` as a "map lang to text" and §4 uses `refs/<lang>/`. Two references in the same language would collide. The proposal is to give each reference an **id** (its folder name) and declare its language in `project.yaml`:
 - `reference: [{ id: ru, lang: ru }, { id: ru_origin, lang: ru }]`;
 - `Unit.refs` keyed by reference id;
 - the folder stays `refs/<id>/`.

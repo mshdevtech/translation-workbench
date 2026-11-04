@@ -3,17 +3,26 @@
 /** BCP-47 language code, e.g. "en", "uk", "ru". Languages are data, never hard-wired. */
 export type LangCode = string;
 
+/** Id of a reference: its folder name under `refs/`, e.g. "ru" or "ru_origin". */
+export type ReferenceId = string;
+
+/** A reference text set. Two references may share a language (§3). */
+export interface Reference {
+  id: ReferenceId;
+  lang: LangCode;
+}
+
 /** Languages configured for a project. Exactly one source, 0..n references, one target. */
 export interface LanguageConfig {
   source: LangCode;
-  reference: LangCode[];
+  reference: Reference[];
   target: LangCode;
 }
 
 /** Role an imported column takes (§3). */
 export type ColumnRole =
   | 'source'
-  | `reference:${LangCode}`
+  | `reference:${ReferenceId}`
   | `base:${string}`
   | `mt:${string}`
   | 'target';
@@ -45,7 +54,8 @@ export interface Unit {
   /** Origin file (path relative to its language folder), used to split output back. */
   file: string;
   source: string;
-  refs: Record<LangCode, string>;
+  /** Reference texts by reference id (not by language: two references may share one). */
+  refs: Record<ReferenceId, string>;
   bases: Record<string, string>;
   mt: Record<string, string>;
   /** The user's translation. Empty means untranslated. */

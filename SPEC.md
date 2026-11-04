@@ -51,14 +51,14 @@ Tauri 2 shell, React and TypeScript UI, AG Grid Community for the table, a pure-
 
 Every row is a Unit keyed by `key`; languages are configured per project and attach to columns by role.
 
-**Language roles** (BCP-47 codes): `source` (exactly 1), `reference` (0 to n), `target` (1). Imported columns take a role: `source`, `reference:<lang>`, `base:<name>` (an existing translation), `mt:<provider>`, `target`.
+**Language roles** (BCP-47 codes): `source` (exactly 1), `reference` (0 to n), `target` (1). Each reference has an id (its folder name under `refs/`) and a language, so two references may share a language, for example `ru` (the mod's Russian) and `ru_origin` (the vanilla Russian). Imported columns take a role: `source`, `reference:<id>`, `base:<name>` (an existing translation), `mt:<provider>`, `target`.
 
 | Field | Meaning |
 | --- | --- |
 | `key` | Stable id from the game file |
 | `file` | Origin file, used to split output back |
 | `source` | Original text |
-| `refs` | Map lang to text, from reference languages |
+| `refs` | Map reference id to text; each id's language is declared in `project.yaml` |
 | `bases` | Map name to text, from existing translations |
 | `mt` | Map provider to machine draft |
 | `target` | The user's translation. Empty means untranslated |
@@ -85,7 +85,7 @@ One folder per project; sources are immutable, work files are small and diff-fri
 project/
   project.yaml        game adapter, languages, folders, policies, caps, credits
   sources/<lang>/     original files, replaced wholesale on update
-  refs/<lang>/        reference languages (a single combined file is allowed)
+  refs/<id>/          references, one folder per reference id (a single combined file is allowed)
   bases/<name>/       existing translations used as a starting point
   work/<target>/      one work file per source file
   glossary.tsv        source, target, note
@@ -94,9 +94,9 @@ project/
   .cache/             derived index, DeepL cache, ledger (git-ignored)
 ```
 
-**Work file:** TSV, UTF-8, LF, one row per key sorted by key, columns `key`, `target`, `status`, `origin`, `sourceHash`, `note`. Source text is not duplicated, which keeps Git diffs to the edited rows.
+**Work file:** `work/<target>/<path>.work.tsv`, where `<path>` is the source file's path without its extension (for example `work/uk/text/db/names.work.tsv`), so that work files are never taken for game files. TSV, UTF-8, LF, one row per key for every key of the source file, sorted by key, columns `key`, `target`, `status`, `origin`, `sourceHash`, `note`. Source text is not duplicated, which keeps Git diffs to the edited rows.
 
-**`project.yaml` fields:** `game`, `languages` (`source`, `reference[]`, `target`), `folders` with an adapter per folder, `empty_policy`, `tm` thresholds, `deepl` caps, `credits` (authors and licences of every base).
+**`project.yaml` fields:** `game`, `languages` (`source`, `reference[]` as `{ id, lang }`, `target`), `folders` with an adapter per folder, `empty_policy`, `tm` thresholds, `deepl` caps, `credits` (authors and licences of every base).
 
 **Combined reference file:** its keys are mapped to files through an index built from the source set. Keys missing from the source set are flagged.
 
