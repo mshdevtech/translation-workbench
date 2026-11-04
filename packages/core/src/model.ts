@@ -1,0 +1,68 @@
+// Core data model, SPEC §3. Pure types, no runtime dependencies.
+
+/** BCP-47 language code, e.g. "en", "uk", "ru". Languages are data, never hard-wired. */
+export type LangCode = string;
+
+/** Languages configured for a project. Exactly one source, 0..n references, one target. */
+export interface LanguageConfig {
+  source: LangCode;
+  reference: LangCode[];
+  target: LangCode;
+}
+
+/** Role an imported column takes (§3). */
+export type ColumnRole =
+  | 'source'
+  | `reference:${LangCode}`
+  | `base:${string}`
+  | `mt:${string}`
+  | 'target';
+
+export const STATUSES = [
+  'untranslated',
+  'inherited',
+  'mt',
+  'edited',
+  'reviewed',
+  'needs-review',
+] as const;
+export type Status = (typeof STATUSES)[number];
+
+export function isStatus(value: string): value is Status {
+  return (STATUSES as readonly string[]).includes(value);
+}
+
+/** Where a target came from. Empty string means no target yet. */
+export type Origin = `base:${string}` | 'tm' | 'deepl' | 'manual';
+
+export function isOrigin(value: string): value is Origin {
+  return value === 'tm' || value === 'deepl' || value === 'manual' || /^base:.+/.test(value);
+}
+
+/** One translatable row, joined from all columns (§3). */
+export interface Unit {
+  key: string;
+  /** Origin file (path relative to its language folder), used to split output back. */
+  file: string;
+  source: string;
+  refs: Record<LangCode, string>;
+  bases: Record<string, string>;
+  mt: Record<string, string>;
+  /** The user's translation. Empty means untranslated. */
+  target: string;
+  status: Status;
+  origin: Origin | '';
+  sourceHash: string;
+  flags: string[];
+  note: string;
+  /** Format-specific columns kept for export, such as `tooltip`. */
+  extra: Record<string, string>;
+}
+
+/** A row as an adapter reads it from a game file, before any joining. */
+export interface SourceRow {
+  key: string;
+  text: string;
+  /** Other columns of the file, by column name (e.g. `tooltip`). */
+  extra: Record<string, string>;
+}

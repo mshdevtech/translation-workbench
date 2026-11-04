@@ -1,0 +1,30 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      # data/ is git-ignored. The public reference mod is the bases/uk corpus (SPEC §5, §12).
+      # The round-trip tests also derive LF and CRLF copies of every file in memory.
+      - name: Fetch reference mod
+        run: |
+          git clone --depth 1 https://github.com/mshdevtech/mk1212ad_ukrainization data/bases/uk
+          rm -rf data/bases/uk/.git
+
+      - run: pnpm typecheck
+      - run: pnpm test
+        env:
+          TW_REQUIRE_DATA: '1'
+      - run: pnpm tw check data/bases/uk

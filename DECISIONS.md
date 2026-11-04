@@ -5,6 +5,131 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 
 ---
 
+## 2026-11-04 · M1 follow-up: updated data, stray CRs, owner answers before M2
+
+**Data update.** The owner added the mod's own en files and a vanilla ru reference.
+
+| Folder | Loc files | Rows | Other text files |
+| --- | ---: | ---: | --- |
+| `sources/en` | 190 (was 171) | 54,936 | 155 `.lua`, 2 `.xml`, 1 `.html`, 1 `.txt` |
+| `bases/uk` | 188 | 81,180 | 53 `.lua` |
+| `refs/ru` (mod ru, combined) | 1 | 121,208 | 63 `.lua` |
+| `refs/ru_origin` (vanilla ru, combined) | 1 | 91,746 | 1 `.xml` |
+
+- `tw check` on all four folders reports 380 files, 349,070 rows, 379 LF and 1 CRLF, round trip OK.
+- Join, en against uk:
+  - 235 files on both sides.
+  - Only in en: 8 loc tables, unchanged from before, plus 106 text files with no adapter yet.
+  - Only in uk: 6 loc tables (`f2p_*` ×3, `names_royalty`, `old_fertility_levels`, `vo_unit_texts`).
+- The en source set now has **11 ambiguous keys**: `mkscript_prologue_chapters`/`prologue_chapters` 6, `mkscript_uied_component_texts`/`uied_component_texts` 5. The corpus test now checks invariants instead of "no ambiguity".
+- The combined refs, mapped through the en index:
+
+| Ref | Rows | Mapped | Ambiguous | Unmapped | en keys with no ref row |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `ru` | 121,208 | 49,874 | 11 | 71,334 | 5,051 |
+| `ru_origin` | 91,746 | 49,991 | 11 | 41,755 | 4,934 |
+
+- `ru` and `ru_origin` share 90,132 keys, and 86,211 of those have identical text. 31,076 keys are only in `ru` and 1,614 only in `ru_origin`.
+
+**Finding (open, owner).** **28,352 uk keys exist in no en file.** In `factions`, en has 2,703 rows and uk has 8,405. The figures for the other big tables are `names` 5,809 vs 10,930, `land_units` 1,117 vs 5,347 and `building_culture_variants` 1,538 vs 5,370, and 49 more tables have smaller gaps. 28,194 of those keys are in the mod's ru file. Most are mod content (`mk_*` keys). Either the mod's en text for them was not extracted, or these rows have no en original. With en as the only source, these rows have no source text and would drop out of the project.
+
+**Stray CR (decided, within §5).** `sources/en` has 3 CR characters inside lines, in an LF file. Two are at the end of a key (`dilemmas_localised_*_mk_dilemma_islam_hajj\r` in `mkscript_dilemmas`) and one is at the end of a text (`..._unlawful_territory` in `mkscript_effect_bundles`). The first version of the reader rejected these files as mixed line endings. Now:
+- A CR inside a line is data. It is kept and round-trips.
+- Only a real line ending of the other kind is an error.
+- The writer refuses a value that would make an LF line end in CR.
+- `findStrayCr` lists such rows, and `tw check` prints them as `WARN`.
+
+The keys are kept exactly as they are, CR included. The uk copy of `mkscript_dilemmas` is CRLF, so in uk the CR becomes part of the line ending and the key has no CR. As a result, those 2 keys do not join en to uk by exact key. M2 should flag them and leave them alone. Fixing them is a matter for the source data.
+
+**Owner answers for M2**
+
+1. "The original" in the M2 acceptance test is the en source, meaning vanilla en plus the mod's own en files. An export with `fill-source` and 10 edited rows must differ from `sources/en` in exactly those 10 rows (decided).
+2. The missing tables were an extraction gap and are fixed. The key-level gap above is still open.
+3. Work file name: `work/<target>/<path>.work.tsv`, for example `work/uk/text/db/names.work.tsv`. This keeps work files from being detected as game files (decided by the owner; §4 wording to be updated in M2).
+4. Work files keep **one row per key, for all keys**, as §4 already says. The grid always shows every source row and filters by status, whatever the storage holds (decided by the owner).
+5. `data/` is the development project. `project.yaml` goes there, and a sample is committed (decided).
+6. `refs/ru_origin` (vanilla ru) beside `refs/ru` (mod ru): see the proposal below.
+
+**Proposed (touches §3 and §4, needs the owner's OK).** §3 defines `refs` as a "map lang to text" and §4 uses `refs/<lang>/`. Two references in the same language would collide. The proposal is to give each reference an **id** (its folder name) and declare its language in `project.yaml`:
+- `reference: [{ id: ru, lang: ru }, { id: ru_origin, lang: ru }]`;
+- `Unit.refs` keyed by reference id;
+- the folder stays `refs/<id>/`.
+
+With that change, `ru_origin` can keep its name.
+
+---
+
+## 2026-11-04 · M1 core and `tw-loc-tsv` adapter: implementation decisions and results
+
+**Results**
+
+- The round-trip tests were written first and run against stubs: 398 tests failed. The adapter was written after that.
+- The suite now passes: 421 tests in 5 files, about 1.7 s. Each `.loc.tsv` file is checked three ways: as it is on disk, as an LF copy and as a CRLF copy, with the copies made in memory. The corpus is `data/sources/en` (171 files), `data/bases/uk` (188), the combined `data/refs/ru/text/localisation.loc.tsv` (1, 20.7 MB) and `fixtures/` (6).
+- `tw check data/sources/en data/bases/uk data/refs/ru` reported 360 files, 255,814 rows, 359 LF and 1 CRLF, round trip OK. The CRLF file is `bases/uk/text/db/mkscript_dilemmas.loc.tsv`. It is the only CRLF file, and no file mixes the two line endings.
+- The §12 figures were confirmed by a test: 188 files and 81,180 rows in `bases/uk`.
+- Join report from `tw join data/sources/en data/bases/uk`: 163 files on both sides.
+  - Only in en (8): `battle_script_advice_strings`, `battlefield_buildings`, `empires`, `experience_triggers`, `multiplayer_faction_descriptions`, `regions_sea`, `subtitles`, `unit_description_gameplay_texts`.
+  - Only in uk: 25 loc tables (`mkscript_*` ×19, `f2p_*` ×3, `names_royalty`, `old_fertility_levels`, `vo_unit_texts`) and 53 `.lua` files, which have no adapter until M6.
+  - Ignored as non-text: 34 files in uk (31 `.cuf`, 1 `.png`, 2 `*.rpfm_reserved.*`).
+
+**Decisions (decided, within the spec)**
+
+1. **Layout.** This is a pnpm workspace. `packages/core` holds the models, the adapter contract, `tw-loc-tsv`, the work file, the key index and the join report. `packages/cli` holds the `tw` command, which only reads files and calls core. `apps/desktop` is not created yet; it belongs to M2.
+2. **Toolchain.** TypeScript 7.0, Vitest 5.1, Node 24 and pnpm 12.16.1. pnpm is pinned in `packageManager`. Corepack's pnpm cache is broken on this machine, so I ran pnpm through `npx pnpm@12.16.1`. The CLI runs `.ts` directly through Node's built-in type stripping. That is why the code is restricted to erasable syntax (`erasableSyntaxOnly`), and there is no build step.
+3. **Core purity is checked by the compiler.** `packages/core/tsconfig.json` has `types: []` and `lib: ES2023`, so an import of `node:*` or a DOM call fails the typecheck. Only `TextEncoder` and `TextDecoder` are declared, in `src/globals.d.ts`. Tests use a separate tsconfig that includes Node types.
+4. **Adapter rows.** A row is `{ key, text, extra }`. `extra` holds every column after `text` by name, so for loc tables it holds `tooltip`. This is the `extra` field from §3.
+5. **`tw-loc-tsv` envelope.** It holds the header columns, line 2 verbatim, the line ending (`lf` or `crlf`), whether there is a BOM, and whether the file ends with a newline. The reader is strict, so it can never silently fail to round-trip a file. It throws `FormatError`, with the line number, on any of these:
+   - invalid UTF-8;
+   - mixed line endings or a stray CR;
+   - a row with the wrong number of columns, including an empty line;
+   - a header that does not start with `key<TAB>text`;
+   - a line 2 that does not start with `#Loc;`.
+
+   The writer refuses tabs and line breaks inside values.
+6. **Work file (§4).** It has the header line `key target status origin sourceHash note`. Values are written verbatim, with no quoting or escaping, because game text already writes line breaks as the two characters `\n`. A tab or a real line break in a value is therefore refused on write. Rows are sorted by UTF-16 code unit, which gives the same order on every machine and in every locale. Duplicate keys, an unknown `status` or `origin`, and leftover merge conflict markers (§10) are read errors. The writer always writes LF. The reader also accepts CRLF, because an autocrlf checkout produces it. Which rows go into a work file is decided in M2.
+7. **`sourceHash`** is FNV-1a 64 over the UTF-8 bytes, written as 16 hex digits. It is pure TS. Hashing all 81,180 rows takes 0.36 s. It only has to detect a changed source for one key, so a cryptographic hash is not needed.
+8. **Join report.** A pure function in core compares two lists of relative paths. Non-text files (`.cuf`, `.png`, `*.rpfm_reserved.*`) are listed separately and never count as "only on one side". Other text files, such as `.lua`, are reported, and the CLI marks them "no adapter yet".
+9. **CI** (`.github/workflows/ci.yml`). The workflow clones the public reference mod into `data/bases/uk` and runs typecheck and tests with `TW_REQUIRE_DATA=1`, then `tw check`. Corpus suites skip when their folder is missing. `bases/uk` is the exception: with `TW_REQUIRE_DATA=1` it must exist, or the run fails. The en and ru folders are not public, so CI covers them only when they are provided. The repository has no git remote yet, so CI has never run.
+
+---
+
+## 2026-11-04 · M1 pre-code check: combined reference file `data/refs/ru/text/localisation.loc.tsv`
+
+Checked with a throwaway script (scratchpad, not in the repo) before any code for the combined file.
+Data: `data/sources/en` (171 loc files, 53,426 rows), `data/bases/uk` (188 loc files, 81,180 rows), the ru file (1 file, 121,208 rows).
+
+**Format.** Same `tw-loc-tsv` shape as the per-file tables: header `key text tooltip`, line 2 `#Loc;1;text/localisation.loc` plus two empty columns, 3 columns on every row, LF, no BOM, trailing newline. So it is read by the same adapter.
+
+**Are its keys globally unique?**
+
+| Check | Result |
+| --- | --- |
+| Duplicate keys inside the ru file | **0** (121,208 rows, 121,208 distinct keys) |
+| en: keys that occur in more than one table | **0** |
+| uk: keys that occur in more than one table | 36 |
+| en ∪ uk: keys whose table differs (ambiguous) | **48**, all pairs of a vanilla table and its mod copy: `fertility_levels`/`old_fertility_levels` 34, `prologue_chapters`/`mkscript_prologue_chapters` 6, `uied_component_texts`/`mkscript_uied_component_texts` 5, `effect_bundles`/`mkscript_effect_bundles` 2, `effects`/`mkscript_effects` 1 |
+
+So the combined file itself has unique keys, and the source set (en) maps every key to exactly one table. Ambiguity appears only if base tables are added to the index.
+
+**Can they be mapped to the per-file tables?**
+
+| Index built from | ru keys mapped | ambiguous | unmapped |
+| --- | ---: | ---: | ---: |
+| source set (en) only, as §4 says | **48,378** (39.9%) | 0 | 72,830 |
+| en ∪ uk | 78,060 (64.4%) | 48 | 43,148 |
+
+- 29,682 ru keys exist only in uk tables, mostly the 25 tables that exist only in uk (`mkscript_*`, `f2p_*`, `names_royalty`, `old_fertility_levels`, `vo_unit_texts`).
+- Most unmapped keys are vanilla game strings the mod never ships: `vo_context` 29,680, `vo_campaign` 5,684, `ui_component` 3,148, then a long tail.
+- 5,048 en keys and 3,550 uk keys have no ru row. 16 ru rows have empty text, and §3 treats those as "no translation".
+- The key prefix is the table stem in 98% of mapped keys (76,570 of 78,060). That is not reliable enough to map by prefix, so the mapping is by key only.
+- The ru order is not grouped by table (327 table switches), so it cannot be split by position either.
+
+**Decision (decided, within §4).** The combined file is read with `tw-loc-tsv`. Core splits it through a key index built from a list of tables. The caller passes the source set, as §4 says. Each ref row goes to every table that holds its key. A key with more than one table is flagged `ambiguous`, and a key with no table is flagged `unmapped`. The index takes any set of tables, so adding the bases to it later is a one-line change in the caller.
+
+**Open (owner).** The en source set lacks 25 tables that the uk mod ships, and 8 en tables have no uk file (see the M1 join report). If the en folder is meant to be the complete source for the mod, it is missing the mod's own `mkscript_*` tables. With en alone, 29,682 ru rows that do match uk tables stay unmapped.
+
+---
+
 ## 2026-11-04 · Owner decisions on M0 proposals 1 to 4
 
 All four are resolved. `SPEC.md` is updated:
