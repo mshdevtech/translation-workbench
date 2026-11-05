@@ -3,11 +3,15 @@
 import {
   exportProject,
   type ExportSummary,
+  firstImport,
+  type ImportReport,
   loadProject,
   type Project,
   ProjectConfigError,
   type ProjectFs,
   saveWorkFile,
+  type UpdateReport,
+  updateSource,
 } from '@tw/core';
 import { create } from 'zustand';
 import { backend } from './backend.ts';
@@ -30,6 +34,14 @@ interface State {
   exporting: boolean;
   exported?: (ExportSummary & { at: Date }) | undefined;
   exportError?: string | undefined;
+  /** First import or source update in progress, and the report of the last one (§10). */
+  running?: 'import' | 'update' | undefined;
+  lastRun?: { kind: 'import'; report: ImportReport } | { kind: 'update'; report: UpdateReport; from: string } | undefined;
+  runError?: string | undefined;
+
+  runImport(base: string, reviewed: boolean): Promise<void>;
+  runUpdate(): Promise<void>;
+  dismissRun(): void;
 
   open(path: string): Promise<void>;
   pickAndOpen(): Promise<void>;
@@ -120,6 +132,44 @@ export const useStore = create<State>((set, get) => ({
     };
     saving = saving.then(run, run);
     await saving;
+  },
+
+  async runImport(base, reviewed) {
+    const { project, fs } = get();
+    if (!project || !fs) return;
+    set({ running: 'import', runError: undefined });
+    try {
+      await get().flush();
+      const r = await firstImport(fs, project, base, { status: reviewed ? 'reviewed' : 'inherited' });
+      set({ project: r.project, lastRun: { kind: 'import', report: r.report }, version: get().version + 1 });
+    } catch (e) {
+      set({ runError: messages(e)[0] });
+    } finally {
+      set({ running: undefined });
+    }
+  },
+
+  async runUpdate() {
+    const { project, fs } = get();
+    if (!project || !fs) return;
+    set({ runError: undefined });
+    try {
+      const picked = await backend.pickNewSource();
+      if (!picked) return;
+      set({ running: 'update' });
+      await get().flush();
+      const next = await backend.openNewSource(picked);
+      const r = await updateSource(fs, project, next.fs);
+      set({ project: r.project, lastRun: { kind: 'update', report: r.report, from: next.root }, version: get().version + 1 });
+    } catch (e) {
+      set({ runError: messages(e)[0] });
+    } finally {
+      set({ running: undefined });
+    }
+  },
+
+  dismissRun() {
+    set({ lastRun: undefined, runError: undefined });
   },
 
   async runExport() {

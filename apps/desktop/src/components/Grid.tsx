@@ -1,11 +1,14 @@
 // The grid for one file (§8 Files view). Columns: key, source, references, bases, target,
-// status. Editing goes through core (editTarget, setStatus); the grid only displays.
-import { editTarget, type ProjectConfig, type ProjectFile, setStatus, type Status, type Unit } from '@tw/core';
+// status, change. Editing goes through core (editTarget, setStatus, acceptRow); the grid only
+// displays. A status filter selects the review queue (§10), and the diff panel shows the
+// focused row's source change.
+import { acceptRow, editTarget, inReview, type ProjectConfig, type ProjectFile, setStatus, STATUSES, type Status, type Unit } from '@tw/core';
 import {
   AllCommunityModule,
   type CellValueChangedEvent,
   type ColDef,
   type GridApi,
+  type IRowNode,
   ModuleRegistry,
   themeQuartz,
 } from 'ag-grid-community';
@@ -13,6 +16,25 @@ import { AgGridReact } from 'ag-grid-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../store.ts';
 import { StatusCell, TargetCell, TextCell } from './cells.tsx';
+import { DiffPanel, renamedFrom } from './DiffPanel.tsx';
+
+/** Status filter values: a status, or a group defined by the review state. */
+export const FILTERS = {
+  all: { label: 'All rows', test: () => true },
+  queue: { label: 'Review queue', test: (u: Unit) => u.status === 'needs-review' },
+  changed: { label: 'Source changed', test: (u: Unit) => u.prevSource !== '' && !u.flags.includes('source-whitespace') },
+  renamed: { label: 'Key renamed', test: (u: Unit) => renamedFrom(u) !== undefined },
+  whitespace: { label: 'Whitespace-only change', test: (u: Unit) => u.flags.includes('source-whitespace') },
+  ...Object.fromEntries(STATUSES.map((s) => [s, { label: `Status: ${s}`, test: (u: Unit) => u.status === s }])),
+} as Record<string, { label: string; test: (u: Unit) => boolean }>;
+
+function changeLabel(u: Unit): string {
+  if (renamedFrom(u) !== undefined) return 'renamed';
+  if (u.flags.includes('source-whitespace')) return 'whitespace';
+  if (u.flags.includes('source-changed')) return 'changed (outside)';
+  if (u.prevSource !== '') return 'changed';
+  return '';
+}
 
 ModuleRegistry.registerModules([AllCommunityModule]);
 
@@ -38,11 +60,16 @@ function loadHidden(): Set<string> {
   }
 }
 
-export function Grid({ file, config }: { file: ProjectFile; config: ProjectConfig }) {
+export function Grid({ file, config, filter, onFilter }: { file: ProjectFile; config: ProjectConfig; filter: string; onFilter: (f: string) => void }) {
   const changed = useStore((s) => s.changed);
   const [search, setSearch] = useState('');
   const [hidden, setHidden] = useState(loadHidden);
+  const [focused, setFocused] = useState<Unit | undefined>();
+  const [tick, rerender] = useState(0);
+  const version = useStore((s) => s.version);
   const searchRef = useRef<HTMLInputElement>(null);
+  const filterRef = useRef(filter);
+  filterRef.current = filter;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -119,6 +146,14 @@ export function Grid({ file, config }: { file: ProjectFile; config: ProjectConfi
           return true;
         },
       },
+      {
+        colId: 'change',
+        headerName: 'Change',
+        width: 118,
+        valueGetter: (p) => (p.data ? changeLabel(p.data) : ''),
+        tooltipValueGetter: (p) => (p.data && renamedFrom(p.data) ? `was ${renamedFrom(p.data)}` : (p.data?.prevSource ?? '')),
+        cellClass: 'text-xs text-slate-600',
+      },
     ];
     return all.map((c) => ({ ...c, hide: hidden.has(c.colId!) }));
   }, [config, hidden, changed, file.path]);
@@ -135,10 +170,32 @@ export function Grid({ file, config }: { file: ProjectFile; config: ProjectConfi
     }
   };
 
-  // Display only: the status chip of the edited row follows the new target.
+  // Display only: the status chip and change column of the edited row follow the new target.
   const onChanged = (e: CellValueChangedEvent<Unit>) => {
     e.api.refreshCells({ rowNodes: [e.node], force: true });
+    rerender((n) => n + 1);
   };
+
+  useEffect(() => {
+    apiRef.current?.onFilterChanged();
+  }, [filter]);
+
+  const accept = () => {
+    const api = apiRef.current;
+    if (!focused || !api) return;
+    Object.assign(focused, acceptRow(focused));
+    queueMicrotask(() => changed(file.path));
+    const node = api.getRowNode(focused.key);
+    if (node) api.refreshCells({ rowNodes: [node], force: true });
+    api.onFilterChanged();
+    rerender((n) => n + 1);
+  };
+
+  const counts = useMemo(() => {
+    const out: Record<string, number> = {};
+    for (const [id, f] of Object.entries(FILTERS)) out[id] = file.units.filter(f.test).length;
+    return out;
+  }, [file, version, tick]);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -151,6 +208,21 @@ export function Grid({ file, config }: { file: ProjectFile; config: ProjectConfi
           aria-label="Search this file"
           className="w-72 rounded-md border border-slate-300 px-2.5 py-1 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
         />
+        <label className="flex items-center gap-1.5 text-xs text-slate-600">
+          Show
+          <select
+            value={filter}
+            onChange={(e) => onFilter(e.target.value)}
+            aria-label="Status filter"
+            className="rounded-md border border-slate-300 bg-white px-2 py-1 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+          >
+            {Object.entries(FILTERS).map(([id, f]) => (
+              <option key={id} value={id} disabled={id !== 'all' && counts[id] === 0 && id !== filter}>
+                {f.label} ({counts[id]})
+              </option>
+            ))}
+          </select>
+        </label>
         <div className="flex flex-wrap items-center gap-1 text-xs text-slate-600" role="group" aria-label="Columns">
           <span className="mr-1 text-slate-400">Columns</span>
           {columns
@@ -183,8 +255,15 @@ export function Grid({ file, config }: { file: ProjectFile; config: ProjectConfi
           tooltipShowDelay={600}
           onCellValueChanged={onChanged}
           onGridReady={(e) => (apiRef.current = e.api)}
+          isExternalFilterPresent={() => filterRef.current !== 'all'}
+          doesExternalFilterPass={(node: IRowNode<Unit>) => !!node.data && (FILTERS[filterRef.current]?.test(node.data) ?? true)}
+          onCellFocused={(e) => {
+            const row = e.rowIndex === null || e.rowIndex === undefined ? undefined : e.api.getDisplayedRowAtIndex(e.rowIndex);
+            setFocused(row?.data);
+          }}
         />
       </div>
+      {focused && inReview(focused) && <DiffPanel unit={focused} onAccept={accept} />}
     </div>
   );
 }

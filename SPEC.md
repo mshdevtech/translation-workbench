@@ -65,6 +65,7 @@ Every row is a Unit keyed by `key`; languages are configured per project and att
 | `status` | `untranslated`, `inherited`, `mt`, `edited`, `reviewed`, `needs-review` |
 | `origin` | Where target came from: `base:<name>`, `tm`, `deepl`, `manual` |
 | `sourceHash` | Hash of source when target was set or inherited |
+| `prevSource` | Source text before the last update changed it; empty otherwise, cleared when the row is accepted |
 | `flags` | QA and pipeline flags |
 | `note` | Free text |
 | `extra` | Format-specific columns kept for export, such as `tooltip` |
@@ -96,7 +97,7 @@ project/
   .cache/             derived index, DeepL cache, ledger (git-ignored)
 ```
 
-**Work file:** `work/<target>/<path>.work.tsv`, where `<path>` is the source file's path without its extension (for example `work/uk/text/db/names.work.tsv`), so that work files are never taken for game files. TSV, UTF-8, LF, one row per key for every key of the source file, sorted by key, columns `key`, `target`, `status`, `origin`, `sourceHash`, `note`. Source text is not duplicated, which keeps Git diffs to the edited rows.
+**Work file:** `work/<target>/<path>.work.tsv`, where `<path>` is the source file's path without its extension (for example `work/uk/text/db/names.work.tsv`), so that work files are never taken for game files. TSV, UTF-8, LF, one row per key for every key of the source file, sorted by key, columns `key`, `target`, `status`, `origin`, `sourceHash`, `note`, `prevSource`, `flags`. `prevSource` holds the previous source text of a row whose source changed at the last update; it is empty otherwise and is cleared when the row is accepted. `flags` holds pipeline flags that cannot be recomputed, separated by spaces, each `name` or `name:value`; QA flags are not stored. Source text is not duplicated, which keeps Git diffs to the edited rows.
 
 **`project.yaml` fields:** `game`, `languages` (`source`, `reference[]` as `{ id, lang }`, `target`), `folders` with an adapter per folder, `versions` (older source versions, oldest first), `bases` (each with `name`, `folder` and an optional `made_from`), `empty_policy`, `tm` thresholds, `deepl` caps, `credits` (authors and licences of every base).
 
@@ -207,6 +208,7 @@ Two views over one data model: Files for per-file work, Global queue for cross-f
 - Length gauge against the source, in characters or display width per language.
 - Glossary hits highlighted. Side panel with fuzzy matches, other bases and machine drafts.
 - Autosave to work files. Undo and redo per file.
+- **Find and replace across the project** (M2c). It searches the target text of all files or of a filtered set. Matching is by whole word with Unicode-aware boundaries, so Cyrillic works, and the replacement keeps the case (`Вождь` to `Ватажок`, `вождь` to `ватажок`, `ВОЖДЬ` to `ВАТАЖОК`). Word forms are given as pairs (`вождя` to `ватажка`, `вождю` to `ватажку`), and every form is found. Keys and markup (`[[...]]`, `%n`, `<...>`, `\n`) are never changed. A preview lists each hit with context and a checkbox, and applying the selection is one undoable operation. Changed rows get the flag `bulk-replace`, and a `reviewed` row becomes `edited` so the change stays visible. Automatic inflection of Ukrainian words is not part of v1; a morphology dictionary may be added later, after its licence is checked.
 
 **Keyboard:** Enter accepts and moves on, Ctrl+Enter takes the selected base or draft, Alt+Down jumps to the next flagged row, Ctrl+F searches.
 
@@ -247,11 +249,11 @@ A new source version sends only changed and new rows back to the queue; teamwork
 
 **Update flow**
 
-1. Replace `sources/` with the new version and recompute `sourceHash` for every row.
+1. Compare the stored `sourceHash` of every row with the hash of the new source. For each row whose source changed, copy the old text from the current `sources/` into `prevSource`, then replace `sources/` with the new version and update `sourceHash`. The replaced `sources/` is not archived; `versions/` is used by the first import only.
 2. Changed source with a non-empty target becomes `needs-review`.
 3. New keys become `untranslated`. Removed keys move to `work/_obsolete/`.
 4. Show a report at load time with the counts of each case: unchanged, changed, new, removed. Unchanged rows stay out of the work queue. Key changes fall back to matching by source text.
-5. The diff view shows old and new source with a word diff beside the target.
+5. The diff view shows `prevSource` and the new source with a word diff beside the target.
 
 **Team**
 
@@ -264,7 +266,7 @@ A new source version sends only changed and new rows back to the queue; teamwork
 
 ## 11. Milestones
 
-Eight milestones in order; each ends with an acceptance check that must pass before the next starts.
+Nine milestones in order; each ends with an acceptance check that must pass before the next starts.
 
 | Milestone | Deliverable | Acceptance |
 | --- | --- | --- |
@@ -272,8 +274,9 @@ Eight milestones in order; each ends with an acceptance check that must pass bef
 | M1 Core and loc adapter | Monorepo, core models, `tw-loc-tsv` adapter, work-file format, CLI `check <dir>` | Byte-identical round trip on all 188 reference files, tests green in CI |
 | M2 Editor MVP | `project.yaml`, import of sources, references and bases by key, Files view, grid with statuses, autosave, ghost text, export with `empty_policy` | Open the reference mod, edit 10 rows, export; the diff against the original shows only those 10 rows |
 | M2b Import and source update | First import of an existing translation, source update flow with the load-time report, status filter and the diff view (old and new source with word diff) in the Files view | Import the reference mod against the current sources. Then load a simulated new source with planted changed, new and removed keys: the report counts are exact, unchanged rows stay untouched and out of the queue, and work files differ only on the changed rows |
+| M2c Find and replace across files | Project-wide find and replace on target text with word forms, case rules, a preview with per-hit selection, one-step undo and a log of applied replacements in `.cache/` | Planted test: one word with 6 forms replaced in 20 files; the preview count equals the applied count; keys and markup are untouched; one undo restores byte-identical work files |
 | M3 Autoprepare and TM | Skip rules, masking, grouping, exact and fuzzy TM, report | Report counts match an independent script on the reference mod (3,729 placeholder or empty rows skipped, about 42% duplicate rows grouped) |
-| M4 QA, glossary, Global queue | Rule engine with the Ukrainian pack, glossary highlighting, cross-file queue, bulk replace with preview | Planted-error fixtures are all detected; export is blocked on errors |
+| M4 QA, glossary, Global queue | Rule engine with the Ukrainian pack, glossary highlighting, cross-file queue, glossary-driven bulk replace (builds on M2c) | Planted-error fixtures are all detected; export is blocked on errors |
 | M5 DeepL | Dry run, caps, cache, ledger, sample mode, accept-into-target | Estimated characters compared with reported usage on a 100-row sample and the difference recorded; a cap stops a run; a repeated run costs nothing |
 | M6 More formats | `csv-generic`, `po`, `lua`, `skyrim` adapters one at a time | Each new adapter passes the round-trip test |
 

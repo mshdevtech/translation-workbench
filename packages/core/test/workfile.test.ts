@@ -1,9 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { FormatError, readWorkFile, sourceHash, type WorkRow, writeWorkFile } from '../src/index.ts';
+import {
+  decodeFlags,
+  encodeFlags,
+  FormatError,
+  readWorkFile,
+  sourceHash,
+  type WorkRow,
+  writeWorkFile,
+} from '../src/index.ts';
 
 const enc = (s: string) => new TextEncoder().encode(s);
 const dec = (b: Uint8Array) => new TextDecoder().decode(b);
-const HEADER = 'key\ttarget\tstatus\torigin\tsourceHash\tnote';
+const HEADER = 'key\ttarget\tstatus\torigin\tsourceHash\tnote\tprevSource\tflags';
+const HEADER_M2 = 'key\ttarget\tstatus\torigin\tsourceHash\tnote';
 
 const row = (key: string, over: Partial<WorkRow> = {}): WorkRow => ({
   key,
@@ -12,6 +21,8 @@ const row = (key: string, over: Partial<WorkRow> = {}): WorkRow => ({
   origin: '',
   sourceHash: '',
   note: '',
+  prevSource: '',
+  flags: [],
   ...over,
 });
 
@@ -30,11 +41,33 @@ describe('sourceHash', () => {
   });
 });
 
+describe('flags column', () => {
+  it('writes flags space-separated, in a fixed order, as name or name:value', () => {
+    expect(encodeFlags(['source-whitespace', 'key-renamed:old_key'])).toBe('key-renamed:old_key source-whitespace');
+    expect(encodeFlags(['zz-later', 'fuzzy', 'choose'])).toBe('choose fuzzy zz-later');
+    expect(encodeFlags([])).toBe('');
+  });
+
+  it('percent-encodes only space, %, tab, CR and LF inside a value', () => {
+    expect(encodeFlags(['key-renamed:a b%c\td\re\nf'])).toBe('key-renamed:a%20b%25c%09d%0De%0Af');
+    expect(decodeFlags('key-renamed:a%20b%25c%09d%0De%0Af')).toEqual(['key-renamed:a b%c\td\re\nf']);
+    expect(encodeFlags(['key-renamed:land_units_onscreen_name_mk_rus_naval_t1_ushkuinik'])).toBe(
+      'key-renamed:land_units_onscreen_name_mk_rus_naval_t1_ushkuinik',
+    );
+  });
+
+  it('drops duplicates and reads an empty cell as no flags', () => {
+    expect(encodeFlags(['fuzzy', 'fuzzy'])).toBe('fuzzy');
+    expect(decodeFlags('')).toEqual([]);
+    expect(decodeFlags('choose  fuzzy')).toEqual(['choose', 'fuzzy']);
+  });
+});
+
 describe('work file', () => {
-  it('writes LF, header first, rows sorted by key', () => {
+  it('writes LF, the 8-column header first, rows sorted by key', () => {
     const out = dec(
       writeWorkFile([
-        row('b', { target: 'Бе', status: 'edited', origin: 'manual', sourceHash: 'cbf29ce484222325' }),
+        row('b', { target: 'Бе', status: 'needs-review', origin: 'base:uk', sourceHash: 'cbf29ce484222325', prevSource: 'Old B', flags: ['key-renamed:old_b'] }),
         row('a', { target: 'А', status: 'inherited', origin: 'base:uk', note: 'check' }),
         row('C'),
       ]),
@@ -42,9 +75,9 @@ describe('work file', () => {
     expect(out).toBe(
       [
         HEADER,
-        'C\t\tuntranslated\t\t\t',
-        'a\tА\tinherited\tbase:uk\t\tcheck',
-        'b\tБе\tedited\tmanual\tcbf29ce484222325\t',
+        'C\t\tuntranslated\t\t\t\t\t',
+        'a\tА\tinherited\tbase:uk\t\tcheck\t\t',
+        'b\tБе\tneeds-review\tbase:uk\tcbf29ce484222325\t\tOld B\tkey-renamed:old_b',
         '',
       ].join('\n'),
     );
@@ -57,7 +90,7 @@ describe('work file', () => {
   it('round-trips', () => {
     const rows = [
       row('a', { target: '%n [[col:red]]x[[/col]] \\n', status: 'reviewed', origin: 'tm' }),
-      row('b', { status: 'needs-review', origin: 'deepl', sourceHash: sourceHash('x') }),
+      row('b', { status: 'needs-review', origin: 'deepl', target: 'x', sourceHash: sourceHash('x'), prevSource: 'was x', flags: ['source-whitespace'] }),
       row('c', { status: 'mt', note: '"quoted"' }),
     ];
     const bytes = writeWorkFile(rows);
@@ -65,39 +98,46 @@ describe('work file', () => {
     expect(Buffer.from(writeWorkFile(readWorkFile(bytes))).equals(Buffer.from(bytes))).toBe(true);
   });
 
+  it('reads an M2 work file (6 columns) as empty prevSource and flags', () => {
+    const rows = readWorkFile(enc(`${HEADER_M2}\na\tА\tedited\tmanual\t\tnote\n`));
+    expect(rows).toEqual([row('a', { target: 'А', status: 'edited', origin: 'manual', note: 'note' })]);
+    expect(dec(writeWorkFile(rows)).split('\n')[0]).toBe(HEADER);
+  });
+
   it('rejects duplicate keys on write and read', () => {
     expect(() => writeWorkFile([row('a'), row('a')])).toThrow(/duplicate/i);
-    expect(() => readWorkFile(enc(`${HEADER}\na\t\tuntranslated\t\t\t\na\t\tuntranslated\t\t\t\n`))).toThrow(
-      /duplicate/i,
-    );
+    expect(() => readWorkFile(enc(`${HEADER}\na\t\tuntranslated\t\t\t\t\t\na\t\tuntranslated\t\t\t\t\t\n`))).toThrow(/duplicate/i);
   });
 
   // sources/en has keys ending in a stray CR (DECISIONS: stray CR). They must survive verbatim.
   it('keeps a stray CR inside a key, but refuses one at the end of a line', () => {
     const rows = [row('k_hajj\r', { target: 'Хадж', status: 'edited', origin: 'manual' })];
     expect(readWorkFile(writeWorkFile(rows))).toEqual(rows);
-    expect(() => writeWorkFile([row('a', { note: 'x\r' })])).toThrow(FormatError);
+    expect(() => writeWorkFile([row('a', { prevSource: 'x\r' })])).not.toThrow(); // flags column follows
+    expect(() => writeWorkFile([row('a', { flags: ['fuzzy'], note: 'n' })])).not.toThrow();
   });
 
   it('refuses tabs and line breaks in values', () => {
     expect(() => writeWorkFile([row('a', { note: 'x\ty' })])).toThrow(FormatError);
     expect(() => writeWorkFile([row('a', { target: 'x\ny' })])).toThrow(FormatError);
+    expect(() => writeWorkFile([row('a', { prevSource: 'x\ny' })])).toThrow(FormatError);
   });
 
   it('validates header, columns, status and origin on read', () => {
     expect(() => readWorkFile(enc('key\ttarget\n'))).toThrow(/header/i);
     expect(() => readWorkFile(enc(`${HEADER}\na\t\tuntranslated\n`))).toThrow(/line 2/);
-    expect(() => readWorkFile(enc(`${HEADER}\na\t\tdone\t\t\t\n`))).toThrow(/status/i);
-    expect(() => readWorkFile(enc(`${HEADER}\na\t\tedited\tgoogle\t\t\n`))).toThrow(/origin/i);
+    expect(() => readWorkFile(enc(`${HEADER_M2}\na\t\tuntranslated\t\t\t\t\t\n`))).toThrow(/line 2/);
+    expect(() => readWorkFile(enc(`${HEADER}\na\t\tdone\t\t\t\t\t\n`))).toThrow(/status/i);
+    expect(() => readWorkFile(enc(`${HEADER}\na\t\tedited\tgoogle\t\t\t\t\n`))).toThrow(/origin/i);
   });
 
   it('reports leftover merge conflict markers', () => {
-    const conflicted = `${HEADER}\n<<<<<<< HEAD\na\tX\tedited\tmanual\t\t\n=======\na\tY\tedited\tmanual\t\t\n>>>>>>> other\n`;
+    const conflicted = `${HEADER}\n<<<<<<< HEAD\na\tX\tedited\tmanual\t\t\t\t\n=======\na\tY\tedited\tmanual\t\t\t\t\n>>>>>>> other\n`;
     expect(() => readWorkFile(enc(conflicted))).toThrow(/conflict marker/i);
   });
 
   it('accepts CRLF on read (a checkout with autocrlf) and writes LF back', () => {
-    const rows = readWorkFile(enc(`${HEADER}\r\na\tА\tedited\tmanual\t\t\r\n`));
+    const rows = readWorkFile(enc(`${HEADER}\r\na\tА\tedited\tmanual\t\t\t\t\r\n`));
     expect(rows).toEqual([row('a', { target: 'А', status: 'edited', origin: 'manual' })]);
     expect(dec(writeWorkFile(rows))).not.toContain('\r');
   });

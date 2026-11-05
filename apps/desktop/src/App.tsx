@@ -79,6 +79,11 @@ function Report({ project, loadMs }: { project: Project; loadMs: number | undefi
             source{b.filesWithoutSource.length > 0 && `, ${b.filesWithoutSource.length} files not in the source`}.
           </li>
         ))}
+        <li>
+          Review queue: <b>{r.review.needsReview.toLocaleString()}</b> rows need review ({r.review.changedSource.toLocaleString()} with a changed source,{' '}
+          {r.review.renamed.toLocaleString()} with a renamed key); {r.review.whitespaceOnly} whitespace-only changes kept their status.
+          {r.obsoleteWorkRows > 0 && ` ${r.obsoleteWorkRows} work rows have no source key.`}
+        </li>
         {r.warnings.map((w) => (
           <li key={w} className="text-amber-700">
             {w}
@@ -89,10 +94,105 @@ function Report({ project, loadMs }: { project: Project; loadMs: number | undefi
   );
 }
 
+/** The counts of a first import or update, as §10 asks (shown right after the run). */
+function RunReport() {
+  const { lastRun, runError, dismissRun } = useStore();
+  if (!lastRun && !runError) return null;
+  if (runError) {
+    return (
+      <div role="alert" className="flex items-start gap-3 border-b border-rose-200 bg-rose-50 px-4 py-2 text-xs text-rose-800">
+        <span className="flex-1">{runError}</span>
+        <button type="button" onClick={dismissRun} className="underline">
+          Dismiss
+        </button>
+      </div>
+    );
+  }
+  const r = lastRun!.report;
+  const rows: [string, number][] = [
+    ['unchanged', r.unchanged],
+    ['changed → needs-review', r.changed],
+    ['whitespace-only (status kept)', r.whitespaceOnly],
+    ['key renamed → needs-review', r.renamed],
+    ['new → untranslated', r.added],
+    ['removed → work/_obsolete/', r.removed],
+  ];
+  return (
+    <div role="status" className="border-b border-sky-200 bg-sky-50 px-4 py-2 text-xs text-sky-900">
+      <div className="flex items-start gap-3">
+        <p className="flex-1 font-medium">
+          {lastRun!.kind === 'import'
+            ? `First import of base ${lastRun!.report.base} against ${lastRun!.report.fromVersion ? `version ${lastRun!.report.fromVersion}` : 'the current source'}: ${lastRun!.report.imported.toLocaleString()} rows imported as ${lastRun!.report.status}.`
+            : `Source updated from ${lastRun!.from}.`}
+        </p>
+        <button type="button" onClick={dismissRun} className="text-sky-700 underline">
+          Dismiss
+        </button>
+      </div>
+      <ul className="mt-1 flex flex-wrap gap-x-5 gap-y-0.5" aria-label="Update counts">
+        {rows.map(([label, n]) => (
+          <li key={label}>
+            {label}: <b className="tabular-nums">{n.toLocaleString()}</b>
+          </li>
+        ))}
+        {r.removedEmpty > 0 && <li>removed untranslated: {r.removedEmpty.toLocaleString()}</li>}
+        {lastRun!.kind === 'import' && lastRun!.report.baseKeysWithoutSource > 0 && (
+          <li>base keys with no source key → work/_obsolete/: {lastRun!.report.baseKeysWithoutSource.toLocaleString()}</li>
+        )}
+      </ul>
+    </div>
+  );
+}
+
+function ImportPanel({ project, onClose }: { project: Project; onClose: () => void }) {
+  const { runImport, running } = useStore();
+  const [base, setBase] = useState(project.config.bases[0]?.name ?? '');
+  const [reviewed, setReviewed] = useState(false);
+  const b = project.config.bases.find((x) => x.name === base);
+  return (
+    <div className="border-b border-slate-200 bg-white px-4 py-3 text-sm">
+      <p className="font-medium text-slate-900">First import of an existing translation</p>
+      <p className="mt-1 text-xs text-slate-600">
+        Copies the base into the targets and writes every work file.{' '}
+        {b?.madeFrom
+          ? `The base is joined to version ${b.madeFrom}, then updated to the current source, so rows whose source changed go to the review queue.`
+          : 'The base has no made_from version, so it is joined to the current source and changed rows cannot be detected.'}
+      </p>
+      <div className="mt-2 flex flex-wrap items-center gap-4">
+        <label className="flex items-center gap-1.5 text-xs">
+          Base
+          <select value={base} onChange={(e) => setBase(e.target.value)} className="rounded-md border border-slate-300 px-2 py-1 text-sm">
+            {project.config.bases.map((x) => (
+              <option key={x.name} value={x.name}>
+                {x.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="flex items-center gap-1.5 text-xs">
+          <input type="checkbox" checked={reviewed} onChange={(e) => setReviewed(e.target.checked)} />
+          Mark imported rows as reviewed
+        </label>
+        <Button
+          primary
+          disabled={!base || running !== undefined}
+          onClick={() => void runImport(base, reviewed).then(onClose)}
+        >
+          {running === 'import' ? 'Importing…' : 'Import'}
+        </Button>
+        <Button onClick={onClose}>Cancel</Button>
+      </div>
+    </div>
+  );
+}
+
 function Workspace({ project }: { project: Project }) {
-  const { root, selected, save, saveError, exporting, exported, exportError, runExport, loadMs } = useStore();
+  const { root, selected, save, saveError, exporting, exported, exportError, runExport, loadMs, running, runUpdate } = useStore();
   useStore((s) => s.version);
   const [showReport, setShowReport] = useState(false);
+  const [showImport, setShowImport] = useState(false);
+  const [filter, setFilter] = useState('all');
+  const hasTranslations = project.files.some((f) => f.units.some((u) => u.status !== 'untranslated'));
   const file = project.files.find((f) => f.path === selected);
   const totals = project.files.reduce(
     (a, f) => {
@@ -133,6 +233,14 @@ function Workspace({ project }: { project: Project }) {
           {saveError && `: ${saveError}`}
         </span>
         <div className="ml-auto flex items-center gap-2">
+          {project.config.bases.length > 0 && !hasTranslations && (
+            <Button onClick={() => setShowImport((v) => !v)} aria-expanded={showImport} disabled={running !== undefined}>
+              First import…
+            </Button>
+          )}
+          <Button onClick={() => void runUpdate()} disabled={running !== undefined} title="Load a new version of the source files (§10 update flow)">
+            {running === 'update' ? 'Updating…' : 'Update source…'}
+          </Button>
           <Button onClick={() => setShowReport((v) => !v)} aria-expanded={showReport}>
             Import report
           </Button>
@@ -151,12 +259,14 @@ function Workspace({ project }: { project: Project }) {
             : `Exported ${exported!.files} files to export/ at ${exported!.at.toLocaleTimeString()}: ${exported!.translated.toLocaleString()} translated rows, ${exported!.fallback.toLocaleString()} filled by ${project.config.emptyPolicy}.`}
         </div>
       )}
+      {showImport && !hasTranslations && <ImportPanel project={project} onClose={() => setShowImport(false)} />}
+      <RunReport />
       {showReport && <Report project={project} loadMs={loadMs} />}
       <div className="flex min-h-0 flex-1">
         <FileList files={project.files} />
         <section className="min-w-0 flex-1" aria-label={file ? `File ${shortName(file.path).name}` : 'No file'}>
           {file ? (
-            <Grid key={file.path} file={file} config={project.config} />
+            <Grid key={file.path} file={file} config={project.config} filter={filter} onFilter={setFilter} />
           ) : (
             <p className="p-6 text-sm text-slate-500">This project has no source files an adapter can read.</p>
           )}

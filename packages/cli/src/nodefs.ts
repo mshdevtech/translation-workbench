@@ -36,4 +36,8 @@ export class NodeProjectFs implements ProjectFs {
     await fs.promises.writeFile(tmp, bytes);
     await fs.promises.rename(tmp, full);
   }
+
+  async remove(p: string): Promise<void> {
+    await fs.promises.rm(this.abs(p), { force: true });
+  }
 }

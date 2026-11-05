@@ -6,11 +6,11 @@
 import { type Adapter, FormatError } from './adapter.ts';
 import { twLocTsv } from './adapters/tw-loc-tsv.ts';
 import { parseProjectYaml, refDir, sourceDir, workDir, type ProjectConfig } from './config.ts';
-import { joinPath, type ProjectFs } from './fs.ts';
+import { joinPath, type ProjectFs, type ReadFs } from './fs.ts';
 import { sourceHash } from './hash.ts';
 import { buildKeyIndex } from './keyindex.ts';
 import type { SourceRow, Status, Unit } from './model.ts';
-import { readWorkFile, type WorkRow, writeWorkFile } from './workfile.ts';
+import { isStoredFlag, readWorkFile, type WorkRow, writeWorkFile } from './workfile.ts';
 
 export interface ProjectFile {
   /** Path relative to the source language folder, e.g. "text/db/names.loc.tsv". */
@@ -55,6 +55,14 @@ export interface LoadReport {
   bases: BaseReport[];
   workFiles: number;
   obsoleteWorkRows: number;
+  /**
+   * Translated rows whose stored sourceHash does not match the current source although no update
+   * recorded it: `sources/` was replaced outside the app. They are sent to review (§10 step 2),
+   * without prevSource, and flagged `source-changed`.
+   */
+  sourceChangedOutside: number;
+  /** The review queue after load (§10): rows in needs-review, and why. */
+  review: { needsReview: number; changedSource: number; renamed: number; whitespaceOnly: number };
   warnings: string[];
 }
 
@@ -77,7 +85,7 @@ function adapterFor(config: ProjectConfig, path: string): Adapter | undefined {
   return undefined;
 }
 
-async function readRows(fs: ProjectFs, adapter: Adapter, path: string): Promise<{ envelope: unknown; rows: SourceRow[] }> {
+async function readRows(fs: ReadFs, adapter: Adapter, path: string): Promise<{ envelope: unknown; rows: SourceRow[] }> {
   try {
     return adapter.read(await fs.read(path));
   } catch (e) {
@@ -86,7 +94,7 @@ async function readRows(fs: ProjectFs, adapter: Adapter, path: string): Promise<
 }
 
 /** Files of one language folder that an adapter handles, read in parallel. */
-async function readFolder(fs: ProjectFs, config: ProjectConfig, dir: string) {
+export async function readFolder(fs: ReadFs, config: ProjectConfig, dir: string) {
   const all = await fs.list(dir);
   const handled = all.flatMap((p) => {
     const adapter = adapterFor(config, p);
@@ -108,6 +116,7 @@ function newUnit(file: string, row: SourceRow): Unit {
     status: 'untranslated',
     origin: '',
     sourceHash: '',
+    prevSource: '',
     flags: [],
     note: '',
     extra: { ...row.extra },
@@ -193,6 +202,7 @@ export async function loadProject(fs: ProjectFs): Promise<Project> {
   // Work files
   let workFiles = 0;
   let obsoleteWorkRows = 0;
+  let sourceChangedOutside = 0;
   const wdir = workDir(config);
   const workPaths = new Set(await fs.list(wdir));
   await Promise.all(
@@ -218,13 +228,36 @@ export async function loadProject(fs: ProjectFs): Promise<Project> {
         u.origin = w.origin;
         u.sourceHash = w.sourceHash;
         u.note = w.note;
+        u.prevSource = w.prevSource;
+        u.flags = [...w.flags];
+        // §10 step 1 compares the stored hash with the source. A mismatch here means the source
+        // was replaced without the update flow: send the row to review, flagged.
+        if (u.sourceHash !== '' && u.status !== 'untranslated' && u.sourceHash !== sourceHash(u.source)) {
+          u.status = 'needs-review';
+          u.flags.push('source-changed');
+          sourceChangedOutside++;
+        }
       }
       obsoleteWorkRows += file.obsoleteWork.length;
     }),
   );
+  if (sourceChangedOutside > 0) {
+    warnings.push(`${sourceChangedOutside} translated rows have a different source than when they were translated; sent to review`);
+  }
+  const review = { needsReview: 0, changedSource: 0, renamed: 0, whitespaceOnly: 0 };
+  for (const f of files) {
+    for (const u of f.units) {
+      if (u.status === 'needs-review') review.needsReview++;
+      if (u.prevSource !== '' && !u.flags.includes('source-whitespace')) review.changedSource++;
+      if (u.flags.some((x) => x.startsWith('key-renamed:'))) review.renamed++;
+      if (u.flags.includes('source-whitespace')) review.whitespaceOnly++;
+    }
+  }
   if (obsoleteWorkRows > 0) warnings.push(`${obsoleteWorkRows} work rows have no source key; kept for review (M2b)`);
-  for (const b of config.bases) {
-    if (b.madeFrom) warnings.push(`base "${b.name}" is made from version ${b.madeFrom}; the first import uses it in M2b`);
+  if (workFiles === 0) {
+    for (const b of config.bases) {
+      warnings.push(`no work files yet: run the first import of base "${b.name}"${b.madeFrom ? ` (made from version ${b.madeFrom})` : ''}`);
+    }
   }
   return {
     config,
@@ -237,33 +270,64 @@ export async function loadProject(fs: ProjectFs): Promise<Project> {
       bases,
       workFiles,
       obsoleteWorkRows,
+      sourceChangedOutside,
+      review,
       warnings,
     },
   };
 }
 
+/** `work/_obsolete/<path without extension>.work.tsv` (§10: removed keys move to work/_obsolete/). */
+export function obsoleteFilePath(path: string): string {
+  return `work/_obsolete/${stemOf(path)}.work.tsv`;
+}
+
+function stemOf(path: string): string {
+  return path.endsWith('.loc.tsv') ? path.slice(0, -'.loc.tsv'.length) : path.replace(/\.[^./]*$/, '');
+}
+
 /** `work/<target>/<path without extension>.work.tsv` (§4). `.loc.tsv` counts as one extension. */
 export function workFilePath(config: ProjectConfig, path: string): string {
-  const stem = path.endsWith('.loc.tsv') ? path.slice(0, -'.loc.tsv'.length) : path.replace(/\.[^./]*$/, '');
-  return `${workDir(config)}/${stem}.work.tsv`;
+  return `${workDir(config)}/${stemOf(path)}.work.tsv`;
+}
+
+/** Flags that belong to a pending review; accepting the row clears them (DECISIONS M2b rule 1). */
+const REVIEW_FLAG = (f: string) => f.startsWith('key-renamed:') || f === 'source-whitespace' || f === 'source-changed';
+
+/** True when the row waits for review of a source change or a rename. */
+export function inReview(unit: Unit): boolean {
+  return unit.status === 'needs-review' || unit.prevSource !== '' || unit.flags.some(REVIEW_FLAG);
+}
+
+/** The row as accepted: prevSource and review flags cleared (§4: prevSource is cleared on accept). */
+function accepted(unit: Unit): Pick<Unit, 'prevSource' | 'flags'> {
+  return { prevSource: '', flags: unit.flags.filter((f) => !REVIEW_FLAG(f)) };
 }
 
 /**
  * The user's edit of a target. Real line breaks become the literal `\n` that game text uses,
- * and tabs become spaces. An empty result marks the row untranslated.
+ * and tabs become spaces. An empty result marks the row untranslated. Editing a row in review
+ * accepts it.
  */
 export function editTarget(unit: Unit, text: string): Unit {
   const target = text.replace(/\r\n|\r|\n/g, '\\n').replaceAll('\t', ' ');
   if (target === unit.target) return unit;
-  if (target === '') return { ...unit, target: '', status: 'untranslated', origin: '', sourceHash: '' };
-  return { ...unit, target, status: 'edited', origin: 'manual', sourceHash: sourceHash(unit.source) };
+  if (target === '') return { ...unit, ...accepted(unit), target: '', status: 'untranslated', origin: '', sourceHash: '' };
+  return { ...unit, ...accepted(unit), target, status: 'edited', origin: 'manual', sourceHash: sourceHash(unit.source) };
 }
 
+/** A status set by hand. Setting a status on a row in review accepts it. */
 export function setStatus(unit: Unit, status: Status): Unit {
-  if (status === unit.status) return unit;
+  if (status === unit.status && !inReview(unit)) return unit;
   if (status === 'untranslated') throw new Error('to mark a row untranslated, clear the target');
   if (unit.target === '') throw new Error(`a row with an empty target cannot be "${status}"`);
-  return { ...unit, status };
+  return { ...unit, ...accepted(unit), status, sourceHash: sourceHash(unit.source) };
+}
+
+/** "Accept": the target stays as it is and is now reviewed against the current source. */
+export function acceptRow(unit: Unit): Unit {
+  if (unit.target === '') return { ...unit, ...accepted(unit) };
+  return setStatus(unit, 'reviewed');
 }
 
 export function isTranslated(unit: Unit): boolean {
@@ -285,6 +349,8 @@ export function toWorkRows(file: ProjectFile): WorkRow[] {
     origin: u.origin,
     sourceHash: u.sourceHash,
     note: u.note,
+    prevSource: u.prevSource,
+    flags: u.flags.filter(isStoredFlag),
   }));
   return [...rows, ...file.obsoleteWork].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 }

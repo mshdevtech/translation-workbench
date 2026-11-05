@@ -6,6 +6,8 @@
 //                                           combined reference file maps to <left>'s tables
 //   tw load <project>                       load a project and print the import report
 //   tw export <project>                     write export/ with the project's empty_policy
+//   tw import <project> <base> [--reviewed] first import of a base (§10), made_from aware
+//   tw update <project> <new-source-dir>    update flow (§10): new source version → review queue
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -14,11 +16,15 @@ import {
   exportProject,
   fileProgress,
   findStrayCr,
+  firstImport,
   joinFiles,
   loadProject,
   type Project,
+  type ReadFs,
   splitCombined,
   twLocTsv,
+  type UpdateCounts,
+  updateSource,
 } from '@tw/core';
 import { NodeProjectFs } from './nodefs.ts';
 
@@ -123,6 +129,9 @@ function printReport(p: Project, ms: number): void {
     console.log(`  base ${b.name}: ${b.files} files, ${b.rows} rows, matched ${b.matched}, keys without source ${b.keysWithoutSource}, files without source ${b.filesWithoutSource.length}`);
   }
   console.log(`  work files: ${r.workFiles}, obsolete work rows: ${r.obsoleteWorkRows}`);
+  console.log(
+    `  review queue: ${r.review.needsReview} needs-review (${r.review.changedSource} changed source, ${r.review.renamed} key-renamed), ${r.review.whitespaceOnly} whitespace-only`,
+  );
   for (const w of r.warnings) console.log(`  note: ${w}`);
 }
 
@@ -138,8 +147,39 @@ async function load(dir: string, andExport: boolean): Promise<number> {
   return 0;
 }
 
+function printCounts(c: UpdateCounts): void {
+  console.log(`  unchanged ${c.unchanged}, changed ${c.changed} (needs-review), whitespace-only ${c.whitespaceOnly}, key-renamed ${c.renamed}`);
+  console.log(`  new ${c.added} (untranslated), removed ${c.removed} (to work/_obsolete/), removed untranslated ${c.removedEmpty}`);
+  if (c.changedUntranslated > 0) console.log(`  changed source of untranslated rows: ${c.changedUntranslated}`);
+  console.log(`  rows written to work/_obsolete/: ${c.obsoleteRows}`);
+}
+
+async function importBase(dir: string, base: string, reviewed: boolean): Promise<number> {
+  const pfs = new NodeProjectFs(dir);
+  const t0 = performance.now();
+  const { report: r } = await firstImport(pfs, await loadProject(pfs), base, { status: reviewed ? 'reviewed' : 'inherited' });
+  console.log(`first import of base ${r.base} against ${r.fromVersion ? `version ${r.fromVersion}` : 'the current source'} in ${Math.round(performance.now() - t0)} ms`);
+  console.log(`  imported ${r.imported} rows as ${r.status}; empty base rows ${r.baseEmpty}; base keys with no source key ${r.baseKeysWithoutSource}`);
+  printCounts(r);
+  return 0;
+}
+
+async function update(dir: string, newSource: string): Promise<number> {
+  const pfs = new NodeProjectFs(dir);
+  const next: ReadFs = new NodeProjectFs(newSource);
+  const t0 = performance.now();
+  const { report: r } = await updateSource(pfs, await loadProject(pfs), next);
+  console.log(`updated sources from ${newSource} in ${Math.round(performance.now() - t0)} ms`);
+  printCounts(r);
+  if (r.filesAdded.length > 0) console.log(`  new files: ${r.filesAdded.join(', ')}`);
+  if (r.filesRemoved.length > 0) console.log(`  removed files: ${r.filesRemoved.join(', ')}`);
+  return 0;
+}
+
 async function main(argv: string[]): Promise<number> {
   const [cmd, ...args] = argv;
+  if (cmd === 'import' && args.length >= 2) return importBase(args[0]!, args[1]!, args.includes('--reviewed'));
+  if (cmd === 'update' && args.length === 2) return update(args[0]!, args[1]!);
   if ((cmd === 'load' || cmd === 'export') && args.length === 1) return load(args[0]!, cmd === 'export');
   if (cmd === 'check' && args.length > 0) return check(args);
   if (cmd === 'join' && args.length >= 2) {
@@ -149,7 +189,8 @@ async function main(argv: string[]): Promise<number> {
     return join(left!, right!, ref);
   }
   console.error(
-    'usage: tw check <dir>...\n       tw join <left> <right> [--ref <combined.loc.tsv>]\n       tw load <project>\n       tw export <project>',
+    'usage: tw check <dir>...\n       tw join <left> <right> [--ref <combined.loc.tsv>]\n       tw load <project>\n       tw export <project>\n' +
+      '       tw import <project> <base> [--reviewed]\n       tw update <project> <new-source-dir>',
   );
   return 2;
 }

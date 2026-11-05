@@ -67,6 +67,7 @@ describe('loadProject', () => {
       sourceHash: '',
       flags: [],
       note: '',
+      prevSource: '',
       extra: { tooltip: 'false' },
     });
   });
@@ -167,7 +168,7 @@ describe('work files', () => {
     expect(written).toBe('work/uk/text/db/a.work.tsv');
     const rows = readWorkFile(fs.files.get(written)!);
     expect(rows.find((r) => r.key === 'a1')).toEqual({
-      key: 'a1', target: '', status: 'untranslated', origin: '', sourceHash: '', note: '',
+      key: 'a1', target: '', status: 'untranslated', origin: '', sourceHash: '', note: '', prevSource: '', flags: [],
     });
     const again = await loadProject(fs);
     expect(again.files[0]!.units).toEqual(f.units);
