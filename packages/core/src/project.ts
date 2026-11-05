@@ -291,12 +291,36 @@ export function workFilePath(config: ProjectConfig, path: string): string {
   return `${workDir(config)}/${stemOf(path)}.work.tsv`;
 }
 
-/** Flags that belong to a pending review; accepting the row clears them (DECISIONS M2b rule 1). */
-const REVIEW_FLAG = (f: string) => f.startsWith('key-renamed:') || f === 'source-whitespace' || f === 'source-changed';
+/**
+ * Flags that belong to a pending review; accepting the row clears them (DECISIONS M2b rule 1).
+ * `bulk-replace` (M2c) is cleared the same way: once the row is accepted or edited by hand,
+ * the replace has been looked at.
+ */
+const REVIEW_FLAG = (f: string) =>
+  f.startsWith('key-renamed:') || f === 'source-whitespace' || f === 'source-changed' || f === 'bulk-replace';
 
 /** True when the row waits for review of a source change or a rename. */
 export function inReview(unit: Unit): boolean {
-  return unit.status === 'needs-review' || unit.prevSource !== '' || unit.flags.some(REVIEW_FLAG);
+  return (
+    unit.status === 'needs-review' ||
+    unit.prevSource !== '' ||
+    unit.flags.some((f) => f.startsWith('key-renamed:') || f === 'source-whitespace' || f === 'source-changed')
+  );
+}
+
+/**
+ * A key-renamed row in review whose source text did not change: the old key's text equals the
+ * new one (no prevSource) and nothing else is pending. Safe to accept in bulk (M2c).
+ */
+export function isUnchangedRename(unit: Unit): boolean {
+  return (
+    unit.status === 'needs-review' &&
+    unit.target !== '' &&
+    unit.prevSource === '' &&
+    unit.flags.some((f) => f.startsWith('key-renamed:')) &&
+    !unit.flags.includes('source-changed') &&
+    !unit.flags.includes('source-whitespace')
+  );
 }
 
 /** The row as accepted: prevSource and review flags cleared (§4: prevSource is cleared on accept). */

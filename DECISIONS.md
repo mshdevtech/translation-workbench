@@ -5,6 +5,73 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 
 ---
 
+## 2026-11-05 · M2c find and replace, bulk accept, close project: results and decisions
+
+### Acceptance (§11)
+
+The check is "one word with 6 forms replaced in 20 files; the preview count equals the applied count; keys and markup are untouched; one undo restores byte-identical work files". It passes three ways:
+
+1. **Planted test** (`packages/core/test/m2c-acceptance.test.ts`; runs everywhere, CI too).
+   - **The project:** 25 files, of which 20 hold «вождь» in 6 forms (вождь, вождя, вождю, вождем, вожді, вождів) in three cases, next to markup and in a row whose key contains the word.
+   - **The traps:** longer words (превождь, вождьовий) and forms inside `[[url:…]]` and `<…>`.
+   - **Counts:** preview 180 hits in exactly the 20 files, applied 180.
+   - **Unchanged:** keys, and the markup of every row.
+   - **Undo:** restores all 20 work files byte for byte.
+2. **Real data** (same test file, when `data/` exists). After the first import of the reference mod, the same 6 pairs give **551 hits in 27 files**, found in 54 ms. Apply, then undo, restores the real work files byte for byte.
+3. **In the UI** (browser pane, scratch copy of the imported project):
+   - **Preview:** 551 hits in 27 files, with context and case kept (Вождь → Ватажок, вождь → ватажок).
+   - **Apply:** with one hit unchecked, 550 hits were applied in 541 rows of 27 files. 541 rows were flagged `bulk-replace`, the unchecked hit was left alone, and there were 27 snapshots and 1 log entry.
+   - **Undo:** all 201 work files matched their SHA-1 from before the apply, and the log recorded the undo.
+
+**Tests:** 528 core tests pass. Typecheck and the desktop build are clean.
+
+### Decisions (within §8)
+
+1. **Word boundaries without `\b`.**
+   - A word character is a Unicode letter, mark, digit or `_`. An apostrophe (`'`, `’`, `ʼ`) counts as part of the word when it sits between two letters, as in `м'ясо`.
+   - A match must not be preceded or followed by a word character.
+   - Finds may be phrases (`великий вождь`), and the longest find wins.
+2. **Markup.** Markup is never matched. Before matching it is blanked to a separator of the same length, so offsets stay the same and markup works as a word boundary.
+   - The patterns are `[[…]]`, `%n`/`%d` with an optional `+`/`-`, `<…>`, the literal two-character `\n`, and `||`.
+   - Consequence: `\nвождь` and `%dвождь` match, while `[[url:вождь]]` and `<вождь>` do not.
+   - A find that contains markup is refused.
+3. **Case.** By default matching is case-insensitive, and the replacement takes the case of each hit:
+   - all lower → as typed;
+   - capitalised (or a single capital letter) → first letter upper;
+   - all upper (two or more letters) → all upper;
+   - mixed case → as typed.
+
+   The option "Match case exactly" matches the find exactly and inserts the replacement as typed.
+4. **Pairs** are written one per line as `find = replace` (also `=>`, `->`, `→`). Blank lines and `#` comments are allowed. The same find twice, ignoring case, is an error. Word forms are separate pairs (§8: no automatic inflection in v1).
+5. **Scope.** The search can cover all files, the current file, or files whose path contains a text. On top of that it can be limited by row status. Rows with an empty target are never searched. Keys are never searched.
+6. **Applying.** Only the checked hits are applied; a row can be partly replaced. A hit whose row changed after the preview is skipped and reported.
+   - A changed row gets `bulk-replace`, which is stored in the flags column (added to the stored-flag list; no §4 change).
+   - `reviewed` becomes `edited` (§8). Other statuses (`inherited`, `needs-review`, `edited`, `mt`) are kept, as are `prevSource`, `sourceHash` and the other flags. A row in review stays in review.
+7. **`bulk-replace` is cleared** when the row is accepted, edited by hand, or given a status by hand, the same way as the review flags. The grid filter "Changed by find and replace" lists flagged rows.
+8. **Log and undo** (`.cache/replace/`).
+   - Each apply appends one JSON line to `log.jsonl`: id, time, pairs, options, scope, counts, the work files with a hash of their new bytes, and every changed row with its full previous work row.
+   - It also saves the previous bytes of each touched work file under `.cache/replace/<id>/`.
+   - **Undo** writes a snapshot back when the work file still has the bytes the apply wrote, which makes it byte-identical. If a file was edited since, undo reverts only the rows that still hold the replaced text, keeps the others, and reports them as conflicts.
+   - An undo appends `{"undo": id}`; a second undo of the same entry is refused.
+   - The panel lists the last 10 operations with an Undo button each.
+   - The example project now has a `.gitignore` with `.cache/` (§4: derived data is git-ignored).
+9. **Preview size.** The preview renders the first 400 hits, with "Show all". The selection always covers every hit, so applying never depends on what is on screen.
+
+### Additions asked for in this step
+
+10. **Bulk accept in the grid.**
+    - The grid has a checkbox column, and the header checkbox selects only the filtered rows.
+    - "Accept selected (n)" and "Accept all shown" act only on rows in review. They ask first, with the exact count.
+    - Accepting is the M2b Accept rule: status `reviewed`, target unchanged, `prevSource` and review flags cleared, autosaved.
+11. **"Accept unchanged renames (n)"**, in the header, across the whole project.
+    - It covers rows in `needs-review` with a target, a `key-renamed` flag, an empty `prevSource` (the old key's text equals the new one), and no `source-changed` or `source-whitespace` flag. Rows whose source text changed are never included.
+    - It asks first, with the count of rows and files.
+    - On the imported reference mod it covers **529 rows in 1 file** (`land_units`). An independent script confirmed that all 529 have the same en text under the old and new key.
+    - After accepting, `land_units` still holds 107 rows in review, all with a changed source (`prevSource` set).
+12. **"Close project"** in the header saves pending edits, closes the project and returns to the start screen, where another project can be opened. Tested: close, reopen, state intact.
+
+---
+
 ## 2026-11-05 · M2b import and source update: results and decisions
 
 ### Acceptance

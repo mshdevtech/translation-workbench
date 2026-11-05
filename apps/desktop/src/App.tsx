@@ -1,9 +1,11 @@
 import { isTauri } from '@tauri-apps/api/core';
-import { fileProgress, type Project } from '@tw/core';
-import { useEffect, useState } from 'react';
+import { fileProgress, isUnchangedRename, type Project } from '@tw/core';
+import { useEffect, useMemo, useState } from 'react';
 import { backend } from './backend.ts';
 import { FileList, Progress, shortName } from './components/FileList.tsx';
+import { ConfirmDialog } from './components/ConfirmDialog.tsx';
 import { Grid } from './components/Grid.tsx';
+import { ReplacePanel } from './components/ReplacePanel.tsx';
 import { recentProject, type SaveState, useStore } from './store.ts';
 
 function Button({ children, primary = false, ...rest }: React.ButtonHTMLAttributes<HTMLButtonElement> & { primary?: boolean }) {
@@ -187,12 +189,20 @@ function ImportPanel({ project, onClose }: { project: Project; onClose: () => vo
 }
 
 function Workspace({ project }: { project: Project }) {
-  const { root, selected, save, saveError, exporting, exported, exportError, runExport, loadMs, running, runUpdate } = useStore();
-  useStore((s) => s.version);
+  const { root, selected, save, saveError, exporting, exported, exportError, runExport, loadMs, running, runUpdate, acceptMany, close } = useStore();
+  const version = useStore((s) => s.version);
   const [showReport, setShowReport] = useState(false);
   const [showImport, setShowImport] = useState(false);
+  const [view, setView] = useState<'grid' | 'replace'>('grid');
+  const [confirmRenames, setConfirmRenames] = useState(false);
   const [filter, setFilter] = useState('all');
   const hasTranslations = project.files.some((f) => f.units.some((u) => u.status !== 'untranslated'));
+  // Key-renamed rows whose source text did not change: safe to accept in one go (M2c).
+  const unchangedRenames = useMemo(
+    () => project.files.flatMap((f) => f.units.filter(isUnchangedRename).map((unit) => ({ file: f.path, unit }))),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [project, version],
+  );
   const file = project.files.find((f) => f.path === selected);
   const totals = project.files.reduce(
     (a, f) => {
@@ -232,7 +242,15 @@ function Workspace({ project }: { project: Project }) {
           {SAVE_TEXT[save]}
           {saveError && `: ${saveError}`}
         </span>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          {unchangedRenames.length > 0 && (
+            <Button onClick={() => setConfirmRenames(true)} title="Accept key-renamed rows whose source text is the same as under the old key">
+              Accept unchanged renames ({unchangedRenames.length.toLocaleString()})
+            </Button>
+          )}
+          <Button onClick={() => setView((v) => (v === 'replace' ? 'grid' : 'replace'))} aria-pressed={view === 'replace'}>
+            Find and replace…
+          </Button>
           {project.config.bases.length > 0 && !hasTranslations && (
             <Button onClick={() => setShowImport((v) => !v)} aria-expanded={showImport} disabled={running !== undefined}>
               First import…
@@ -247,8 +265,32 @@ function Workspace({ project }: { project: Project }) {
           <Button primary disabled={exporting} onClick={() => void runExport()} title={`Writes export/ with empty_policy: ${project.config.emptyPolicy}`}>
             {exporting ? 'Exporting…' : 'Export'}
           </Button>
+          <Button onClick={() => void close()} disabled={running !== undefined || exporting} title="Save, close this project and open another one">
+            Close project
+          </Button>
         </div>
       </header>
+      {confirmRenames && (
+        <ConfirmDialog
+          title="Accept unchanged renames?"
+          confirmLabel={`Accept ${unchangedRenames.length} rows`}
+          onCancel={() => setConfirmRenames(false)}
+          onConfirm={() => {
+            acceptMany(unchangedRenames);
+            setConfirmRenames(false);
+          }}
+        >
+          <p>
+            <b>{unchangedRenames.length.toLocaleString()}</b> {unchangedRenames.length === 1 ? 'row' : 'rows'} in{' '}
+            {(() => {
+              const n = new Set(unchangedRenames.map((r) => r.file)).size;
+              return `${n} ${n === 1 ? 'file' : 'files'}`;
+            })()}{' '}
+            only had their key renamed: the source text is the same as under the old key. They will be marked <b>reviewed</b> with their targets unchanged.
+          </p>
+          <p className="mt-2 text-slate-600">Renamed rows whose source text also changed stay in the review queue.</p>
+        </ConfirmDialog>
+      )}
       {(exported || exportError) && (
         <div
           role="status"
@@ -265,7 +307,9 @@ function Workspace({ project }: { project: Project }) {
       <div className="flex min-h-0 flex-1">
         <FileList files={project.files} />
         <section className="min-w-0 flex-1" aria-label={file ? `File ${shortName(file.path).name}` : 'No file'}>
-          {file ? (
+          {view === 'replace' ? (
+            <ReplacePanel project={project} currentFile={file?.path} onClose={() => setView('grid')} />
+          ) : file ? (
             <Grid key={file.path} file={file} config={project.config} filter={filter} onFilter={setFilter} />
           ) : (
             <p className="p-6 text-sm text-slate-500">This project has no source files an adapter can read.</p>
