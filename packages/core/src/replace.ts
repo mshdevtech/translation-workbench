@@ -1,11 +1,12 @@
-// Find and replace across the project, SPEC §8 (M2c).
+// Find and replace across the project, SPEC §8 (M2c; word-form discovery in discover.ts, M2d).
 //
-// Matching: whole words with Unicode-aware boundaries (letters, marks, digits and `_` are word
-// characters; an apostrophe between two letters belongs to the word, as in `м'ясо`). JS `\b` is
-// ASCII-only, so it is not used. Markup ([[...]], %n/%d, <...>, the literal \n, ||) is blanked
-// out before matching: it is never matched, and it acts as a word boundary, so `\nвождь` matches.
-// Case: by default the find is case-insensitive and the replacement takes the case of each hit
-// (вождь→ватажок, Вождь→Ватажок, ВОЖДЬ→ВАТАЖОК). Word forms are separate pairs.
+// Matching: whole words with Unicode-aware boundaries, so any script works (letters, marks,
+// digits and `_` are word characters; an apostrophe between two letters belongs to the word, as
+// in `chief's`). JS `\b` is ASCII-only, so it is not used. Markup ([[...]], %n/%d, <...>, the
+// literal \n, ||) is blanked out before matching: it is never matched, and it acts as a word
+// boundary, so `\nchief` matches. Case: by default the find is case-insensitive and the
+// replacement takes the case of each hit (chief→warlord, Chief→Warlord, CHIEF→WARLORD).
+// Word forms are separate pairs. No language-specific rules.
 //
 // Applying is one operation: the work files it touches are snapshotted in .cache/replace/<id>/,
 // and the operation is appended to .cache/replace/log.jsonl. Undo puts the snapshots back
@@ -59,7 +60,7 @@ export function protectedSpans(text: string): [number, number][] {
 }
 
 /** Markup replaced by a non-word character of the same length, so offsets stay valid. */
-function blankMarkup(text: string): string {
+export function blankMarkup(text: string): string {
   return text.replace(MARKUP, (m) => '\u0001'.repeat(m.length));
 }
 

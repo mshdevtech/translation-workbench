@@ -17,6 +17,8 @@ export interface BaseConfig {
   folder: string;
   /** Id of the older source version this base was made from (§4). Used by the first import (M2b). */
   madeFrom?: string;
+  /** §4, §6: the base's translations enter the TM (M3). Default false. */
+  tm: boolean;
 }
 
 export interface VersionConfig {
@@ -68,6 +70,8 @@ export const KNOWN_ADAPTERS = ['tw-loc-tsv'] as const;
 const TOP_LEVEL = [
   'game', 'languages', 'folders', 'versions', 'bases', 'empty_policy', 'empty_reference', 'credits', 'tm', 'deepl',
 ];
+
+const BASE_FIELDS = ['name', 'folder', 'made_from', 'tm'];
 
 /** Ids become folder names, so only safe characters. Language codes are BCP-47-like. */
 const ID = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
@@ -172,7 +176,13 @@ export function parseProjectYaml(text: string): ProjectConfig {
     if (!isObj(b)) return void bad(`bases[${i}] must be a mapping`);
     const name = id(b.name, `bases[${i}].name`);
     if (bases.some((x) => x.name === name)) bad(`duplicate base name "${name}"`);
-    const base: BaseConfig = { name, folder: b.folder === undefined ? `bases/${name}` : relPath(b.folder, `bases[${i}].folder`) };
+    for (const k of Object.keys(b)) if (!BASE_FIELDS.includes(k)) bad(`bases[${i}]: unknown field "${k}"`);
+    if (b.tm !== undefined && typeof b.tm !== 'boolean') bad(`bases[${i}].tm must be true or false`);
+    const base: BaseConfig = {
+      name,
+      folder: b.folder === undefined ? `bases/${name}` : relPath(b.folder, `bases[${i}].folder`),
+      tm: b.tm === true,
+    };
     if (b.made_from !== undefined) {
       const m = scalar(b.made_from) ?? '';
       if (!versions.some((v) => v.id === m)) bad(`bases[${i}]: made_from "${m}" is not a declared version`);

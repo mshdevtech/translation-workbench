@@ -348,6 +348,18 @@ export function setStatus(unit: Unit, status: Status): Unit {
   return { ...unit, ...accepted(unit), status, sourceHash: sourceHash(unit.source) };
 }
 
+/**
+ * The "Accept unchanged renames" shortcut (M2c, fixed in M2d). The row only changed its key, and
+ * no person reviewed it, so it does not become `reviewed`: it goes back to the status its origin
+ * implies (base or TM → inherited, manual → edited, DeepL → mt). Only the rename flag is cleared;
+ * `bulk-replace` stays, because nobody has looked at that change either.
+ */
+export function acceptUnchangedRename(unit: Unit): Unit {
+  if (!isUnchangedRename(unit)) throw new Error(`row "${unit.key}" is not an unchanged rename: its source text changed or it is not in review`);
+  const status: Status = unit.origin === 'manual' ? 'edited' : unit.origin === 'deepl' ? 'mt' : 'inherited';
+  return { ...unit, status, prevSource: '', flags: unit.flags.filter((f) => !f.startsWith('key-renamed:')), sourceHash: sourceHash(unit.source) };
+}
+
 /** "Accept": the target stays as it is and is now reviewed against the current source. */
 export function acceptRow(unit: Unit): Unit {
   if (unit.target === '') return { ...unit, ...accepted(unit) };

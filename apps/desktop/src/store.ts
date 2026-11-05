@@ -2,10 +2,12 @@
 // and export. Units are replaced in place in `file.units`, so the grid's row objects stay in sync.
 import {
   acceptRow,
+  acceptUnchangedRename,
   exportProject,
   type ExportSummary,
   firstImport,
   type ImportReport,
+  isUnchangedRename,
   loadProject,
   type Project,
   ProjectConfigError,
@@ -44,8 +46,12 @@ interface State {
   runImport(base: string, reviewed: boolean): Promise<void>;
   runUpdate(): Promise<void>;
   dismissRun(): void;
-  /** Accepts rows (Accept rule of M2b) and autosaves their files. Returns how many changed. */
-  acceptMany(rows: { file: string; unit: Unit }[]): number;
+  /**
+   * Accepts rows and autosaves their files; returns how many changed. `review` is the Accept rule
+   * (a person reviewed them: `reviewed`); `unchanged-rename` is the rename shortcut, which restores
+   * the status the origin implies (`inherited` for a base), because nobody reviewed those rows.
+   */
+  acceptMany(rows: { file: string; unit: Unit }[], mode?: 'review' | 'unchanged-rename'): number;
   /** Replaces the project with a fresh load from disk (after a replace or an undo). */
   reload(): Promise<void>;
   /** Saves and closes the project; back to the start screen. */
@@ -180,11 +186,12 @@ export const useStore = create<State>((set, get) => ({
     set({ lastRun: undefined, runError: undefined });
   },
 
-  acceptMany(rows) {
+  acceptMany(rows, mode = 'review') {
     const touched = new Set<string>();
     let n = 0;
     for (const { file, unit } of rows) {
-      const next = acceptRow(unit);
+      if (mode === 'unchanged-rename' && !isUnchangedRename(unit)) continue;
+      const next = mode === 'unchanged-rename' ? acceptUnchangedRename(unit) : acceptRow(unit);
       if (next === unit) continue;
       Object.assign(unit, next);
       touched.add(file);

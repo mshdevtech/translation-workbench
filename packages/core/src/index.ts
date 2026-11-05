@@ -12,3 +12,4 @@ export * from './export.ts';
 export * from './diff.ts';
 export * from './update.ts';
 export * from './replace.ts';
+export * from './discover.ts';

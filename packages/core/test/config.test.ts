@@ -56,10 +56,21 @@ describe('parseProjectYaml', () => {
     expect(c.versions).toEqual([
       { id: '2025-08', sources: { en: 'versions/2025-08/sources/en' }, refs: { ru: 'versions/2025-08/refs/ru' } },
     ]);
-    expect(c.bases).toEqual([{ name: 'uk', folder: 'bases/uk', madeFrom: '2025-08' }]);
+    expect(c.bases).toEqual([{ name: 'uk', folder: 'bases/uk', madeFrom: '2025-08', tm: false }]);
     expect(c.emptyPolicy).toBe('fill-source');
     expect(c.credits).toEqual([{ base: 'uk', author: 'Someone', licence: 'CC-BY-4.0' }]);
     expect(c.tm).toEqual({ fuzzy: 0.9 });
+  });
+
+  it('reads tm: true on a base, defaults to false, and refuses a non-boolean', () => {
+    const c = parseProjectYaml(`${MINIMAL}\nbases: [{ name: a, tm: true }, { name: b }, { name: c, tm: false }]\n`);
+    expect(c.bases.map((b) => [b.name, b.tm])).toEqual([
+      ['a', true],
+      ['b', false],
+      ['c', false],
+    ]);
+    expect(problems(`${MINIMAL}\nbases: [{ name: a, tm: "yes" }]\n`)).toEqual([expect.stringMatching(/bases\[0\]\.tm must be true or false/)]);
+    expect(problems(`${MINIMAL}\nbases: [{ name: a, colour: red }]\n`)).toEqual([expect.stringMatching(/bases\[0\]: unknown field "colour"/)]);
   });
 
   it('applies defaults', () => {
