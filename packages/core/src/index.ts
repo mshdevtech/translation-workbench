@@ -11,3 +11,4 @@ export * from './project.ts';
 export * from './export.ts';
 export * from './diff.ts';
 export * from './update.ts';
+export * from './replace.ts';

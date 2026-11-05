@@ -1,6 +1,7 @@
 // App state (Zustand). Core owns the data rules; this file only sequences loading, autosave
 // and export. Units are replaced in place in `file.units`, so the grid's row objects stay in sync.
 import {
+  acceptRow,
   exportProject,
   type ExportSummary,
   firstImport,
@@ -10,6 +11,7 @@ import {
   ProjectConfigError,
   type ProjectFs,
   saveWorkFile,
+  type Unit,
   type UpdateReport,
   updateSource,
 } from '@tw/core';
@@ -42,6 +44,12 @@ interface State {
   runImport(base: string, reviewed: boolean): Promise<void>;
   runUpdate(): Promise<void>;
   dismissRun(): void;
+  /** Accepts rows (Accept rule of M2b) and autosaves their files. Returns how many changed. */
+  acceptMany(rows: { file: string; unit: Unit }[]): number;
+  /** Replaces the project with a fresh load from disk (after a replace or an undo). */
+  reload(): Promise<void>;
+  /** Saves and closes the project; back to the start screen. */
+  close(): Promise<void>;
 
   open(path: string): Promise<void>;
   pickAndOpen(): Promise<void>;
@@ -170,6 +178,36 @@ export const useStore = create<State>((set, get) => ({
 
   dismissRun() {
     set({ lastRun: undefined, runError: undefined });
+  },
+
+  acceptMany(rows) {
+    const touched = new Set<string>();
+    let n = 0;
+    for (const { file, unit } of rows) {
+      const next = acceptRow(unit);
+      if (next === unit) continue;
+      Object.assign(unit, next);
+      touched.add(file);
+      n++;
+    }
+    for (const f of touched) get().changed(f);
+    return n;
+  },
+
+  async reload() {
+    const { fs } = get();
+    if (!fs) return;
+    await get().flush();
+    const project = await loadProject(fs);
+    set({ project, version: get().version + 1 });
+  },
+
+  async close() {
+    await get().flush();
+    set({
+      phase: 'start', project: undefined, fs: undefined, root: undefined, selected: undefined, dirty: new Set(), save: 'saved',
+      exported: undefined, exportError: undefined, lastRun: undefined, runError: undefined, errors: [],
+    });
   },
 
   async runExport() {

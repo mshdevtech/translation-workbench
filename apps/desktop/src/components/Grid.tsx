@@ -16,6 +16,7 @@ import { AgGridReact } from 'ag-grid-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../store.ts';
 import { StatusCell, TargetCell, TextCell } from './cells.tsx';
+import { ConfirmDialog } from './ConfirmDialog.tsx';
 import { DiffPanel, renamedFrom } from './DiffPanel.tsx';
 
 /** Status filter values: a status, or a group defined by the review state. */
@@ -25,6 +26,7 @@ export const FILTERS = {
   changed: { label: 'Source changed', test: (u: Unit) => u.prevSource !== '' && !u.flags.includes('source-whitespace') },
   renamed: { label: 'Key renamed', test: (u: Unit) => renamedFrom(u) !== undefined },
   whitespace: { label: 'Whitespace-only change', test: (u: Unit) => u.flags.includes('source-whitespace') },
+  bulk: { label: 'Changed by find and replace', test: (u: Unit) => u.flags.includes('bulk-replace') },
   ...Object.fromEntries(STATUSES.map((s) => [s, { label: `Status: ${s}`, test: (u: Unit) => u.status === s }])),
 } as Record<string, { label: string; test: (u: Unit) => boolean }>;
 
@@ -67,6 +69,10 @@ export function Grid({ file, config, filter, onFilter }: { file: ProjectFile; co
   const [focused, setFocused] = useState<Unit | undefined>();
   const [tick, rerender] = useState(0);
   const version = useStore((s) => s.version);
+  const acceptMany = useStore((s) => s.acceptMany);
+  const [selectedCount, setSelectedCount] = useState(0);
+  const [confirm, setConfirm] = useState<{ what: 'selected' | 'shown'; rows: Unit[] } | undefined>();
+  useEffect(() => setFocused(undefined), [file]);
   const searchRef = useRef<HTMLInputElement>(null);
   const filterRef = useRef(filter);
   filterRef.current = filter;
@@ -191,6 +197,28 @@ export function Grid({ file, config, filter, onFilter }: { file: ProjectFile; co
     rerender((n) => n + 1);
   };
 
+  /** Rows in review among the selected rows, or among all rows the filter shows. */
+  const reviewRows = (what: 'selected' | 'shown'): Unit[] => {
+    const api = apiRef.current;
+    if (!api) return [];
+    const rows: Unit[] = [];
+    if (what === 'selected') rows.push(...api.getSelectedRows());
+    else api.forEachNodeAfterFilterAndSort((n) => n.data && rows.push(n.data));
+    return rows.filter(inReview);
+  };
+
+  const bulkAccept = (rows: Unit[]) => {
+    acceptMany(rows.map((unit) => ({ file: file.path, unit })));
+    const api = apiRef.current;
+    if (api) {
+      api.deselectAll();
+      api.refreshCells({ force: true });
+      api.onFilterChanged();
+    }
+    setConfirm(undefined);
+    rerender((n) => n + 1);
+  };
+
   const counts = useMemo(() => {
     const out: Record<string, number> = {};
     for (const [id, f] of Object.entries(FILTERS)) out[id] = file.units.filter(f.test).length;
@@ -223,6 +251,25 @@ export function Grid({ file, config, filter, onFilter }: { file: ProjectFile; co
             ))}
           </select>
         </label>
+        <div className="flex items-center gap-1.5" role="group" aria-label="Bulk accept">
+          <button
+            type="button"
+            disabled={selectedCount === 0}
+            onClick={() => setConfirm({ what: 'selected', rows: reviewRows('selected') })}
+            className="rounded-md bg-white px-2 py-1 text-xs font-medium text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50 disabled:opacity-40"
+          >
+            Accept selected ({selectedCount})
+          </button>
+          <button
+            type="button"
+            disabled={filter === 'all' || counts[filter] === 0}
+            title={filter === 'all' ? 'Pick a filter first, e.g. the review queue' : undefined}
+            onClick={() => setConfirm({ what: 'shown', rows: reviewRows('shown') })}
+            className="rounded-md bg-white px-2 py-1 text-xs font-medium text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50 disabled:opacity-40"
+          >
+            Accept all shown
+          </button>
+        </div>
         <div className="flex flex-wrap items-center gap-1 text-xs text-slate-600" role="group" aria-label="Columns">
           <span className="mr-1 text-slate-400">Columns</span>
           {columns
@@ -261,9 +308,28 @@ export function Grid({ file, config, filter, onFilter }: { file: ProjectFile; co
             const row = e.rowIndex === null || e.rowIndex === undefined ? undefined : e.api.getDisplayedRowAtIndex(e.rowIndex);
             setFocused(row?.data);
           }}
+          rowSelection={{ mode: 'multiRow', checkboxes: true, headerCheckbox: true, selectAll: 'filtered', enableClickSelection: false }}
+          onSelectionChanged={(e) => setSelectedCount(e.api.getSelectedRows().length)}
         />
       </div>
       {focused && inReview(focused) && <DiffPanel unit={focused} onAccept={accept} />}
+      {confirm && (
+        <ConfirmDialog
+          title={confirm.what === 'selected' ? 'Accept the selected rows?' : `Accept all rows shown (${FILTERS[filter]?.label})?`}
+          confirmLabel={`Accept ${confirm.rows.length} rows`}
+          onCancel={() => setConfirm(undefined)}
+          onConfirm={() => bulkAccept(confirm.rows)}
+        >
+          {confirm.rows.length === 0 ? (
+            <p>None of these rows is waiting for review, so there is nothing to accept.</p>
+          ) : (
+            <p>
+              <b>{confirm.rows.length}</b> rows in review will be marked <b>reviewed</b> with their targets unchanged. Their previous source text and review flags are cleared. Rows not in
+              review are left alone.
+            </p>
+          )}
+        </ConfirmDialog>
+      )}
     </div>
   );
 }

@@ -64,7 +64,7 @@ export function FileList({ files }: { files: ProjectFile[] }) {
                   </span>
                   <span className="flex shrink-0 items-center gap-1.5 font-mono text-[11px] tabular-nums text-slate-500">
                     {review > 0 && (
-                      <span className="rounded-full bg-rose-100 px-1.5 text-rose-700" title={`${review} rows in the review queue`}>
+                      <span className="rounded-full bg-rose-100 px-1.5 text-rose-700" title={`${review} ${review === 1 ? 'row' : 'rows'} in the review queue`}>
                         {review}
                       </span>
                     )}
