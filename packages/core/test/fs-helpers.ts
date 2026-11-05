@@ -27,6 +27,10 @@ export class MemFs implements ProjectFs {
     this.writes.push(p);
   }
 
+  async remove(p: string): Promise<void> {
+    this.files.delete(p);
+  }
+
   text(p: string): string {
     return new TextDecoder().decode(this.files.get(p));
   }
@@ -35,11 +39,14 @@ export class MemFs implements ProjectFs {
 /**
  * Reads from `root`, overlaid by `writeRoot`; writes go to `writeRoot` (default `root`).
  * Paths under a `hide` prefix are invisible in `root` (e.g. the user's own work/ folder).
+ * With a separate `writeRoot`, removing a file that exists only in `root` hides it instead of
+ * deleting it, so tests never change `root`.
  */
 export class NodeFs implements ProjectFs {
   readonly root: string;
   readonly writeRoot: string;
   readonly hide: string[];
+  private readonly removed = new Set<string>();
 
   constructor(root: string, writeRoot: string = root, hide: string[] = []) {
     this.root = root;
@@ -47,8 +54,12 @@ export class NodeFs implements ProjectFs {
     this.hide = hide;
   }
 
+  private get overlay(): boolean {
+    return this.writeRoot !== this.root;
+  }
+
   private visible(p: string): boolean {
-    return !this.hide.some((h) => p === h || p.startsWith(`${h}/`));
+    return !this.removed.has(p) && !this.hide.some((h) => p === h || p.startsWith(`${h}/`));
   }
 
   private static listIn(base: string): string[] {
@@ -59,14 +70,17 @@ export class NodeFs implements ProjectFs {
   }
 
   async list(dir: string): Promise<string[]> {
-    const own = this.visible(dir) ? NodeFs.listIn(path.join(this.root, dir)) : [];
-    const overlay = this.writeRoot === this.root ? [] : NodeFs.listIn(path.join(this.writeRoot, dir));
-    return [...new Set([...own, ...overlay])].sort();
+    const prefix = dir === '' ? '' : `${dir}/`;
+    const own = this.hide.some((h) => dir === h || dir.startsWith(`${h}/`))
+      ? []
+      : NodeFs.listIn(path.join(this.root, dir)).filter((p) => this.visible(prefix + p));
+    const over = this.overlay ? NodeFs.listIn(path.join(this.writeRoot, dir)) : [];
+    return [...new Set([...own, ...over])].sort();
   }
 
   async read(p: string): Promise<Uint8Array> {
     const inWrite = path.join(this.writeRoot, p);
-    if (this.writeRoot !== this.root && fs.existsSync(inWrite)) return fs.readFileSync(inWrite);
+    if (this.overlay && fs.existsSync(inWrite)) return fs.readFileSync(inWrite);
     if (!this.visible(p)) throw new Error(`no such file: ${p}`);
     return fs.readFileSync(path.join(this.root, p));
   }
@@ -75,5 +89,11 @@ export class NodeFs implements ProjectFs {
     const full = path.join(this.writeRoot, p);
     fs.mkdirSync(path.dirname(full), { recursive: true });
     fs.writeFileSync(full, bytes);
+    this.removed.delete(p);
+  }
+
+  async remove(p: string): Promise<void> {
+    fs.rmSync(path.join(this.writeRoot, p), { force: true });
+    if (this.overlay) this.removed.add(p);
   }
 }

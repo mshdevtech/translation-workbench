@@ -14,24 +14,35 @@ use tauri::{
 #[derive(Default)]
 struct ProjectRoot(Mutex<Option<PathBuf>>);
 
-fn root(state: &ProjectRoot) -> Result<PathBuf, String> {
-    state
-        .0
-        .lock()
-        .map_err(|_| "project state is poisoned".to_string())?
+/// A folder outside the project that the user picked to read from (a new source version for
+/// the §10 update flow). Read-only: there are no write commands for it.
+#[derive(Default)]
+struct ExternalRoot(Mutex<Option<PathBuf>>);
+
+fn root_of(slot: &Mutex<Option<PathBuf>>, what: &str) -> Result<PathBuf, String> {
+    slot.lock()
+        .map_err(|_| format!("{what} state is poisoned"))?
         .clone()
-        .ok_or_else(|| "no project is open".to_string())
+        .ok_or_else(|| format!("no {what} is open"))
 }
 
-fn resolve(state: &ProjectRoot, rel: &str) -> Result<PathBuf, String> {
+fn root(state: &ProjectRoot) -> Result<PathBuf, String> {
+    root_of(&state.0, "project")
+}
+
+fn join_safe(base: PathBuf, rel: &str) -> Result<PathBuf, String> {
     let rel_path = Path::new(rel);
     let safe = rel_path
         .components()
         .all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
     if !safe {
-        return Err(format!("path outside the project: {rel}"));
+        return Err(format!("path outside the folder: {rel}"));
     }
-    Ok(root(state)?.join(rel_path))
+    Ok(base.join(rel_path))
+}
+
+fn resolve(state: &ProjectRoot, rel: &str) -> Result<PathBuf, String> {
+    join_safe(root(state)?, rel)
 }
 
 /// Windows canonical paths start with `\\?\`; strip it for display.
@@ -70,9 +81,7 @@ fn walk(base: &Path, dir: &Path, out: &mut Vec<String>) -> std::io::Result<()> {
     Ok(())
 }
 
-#[tauri::command]
-fn list_files(dir: String, state: State<'_, ProjectRoot>) -> Result<Vec<String>, String> {
-    let base = resolve(&state, &dir)?;
+fn list_in(base: PathBuf, dir: &str) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
     if base.is_dir() {
         walk(&base, &base, &mut out).map_err(|e| format!("{dir}: {e}"))?;
@@ -82,8 +91,56 @@ fn list_files(dir: String, state: State<'_, ProjectRoot>) -> Result<Vec<String>,
 }
 
 #[tauri::command]
+fn list_files(dir: String, state: State<'_, ProjectRoot>) -> Result<Vec<String>, String> {
+    list_in(resolve(&state, &dir)?, &dir)
+}
+
+#[tauri::command]
 fn read_file(path: String, state: State<'_, ProjectRoot>) -> Result<Response, String> {
     let full = resolve(&state, &path)?;
+    fs::read(&full)
+        .map(Response::new)
+        .map_err(|e| format!("{path}: {e}"))
+}
+
+#[tauri::command]
+fn remove_file(path: String, state: State<'_, ProjectRoot>) -> Result<(), String> {
+    let full = resolve(&state, &path)?;
+    match fs::remove_file(&full) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("{path}: {e}")),
+    }
+}
+
+/// Opens a folder outside the project for reading. It must not be inside the project.
+#[tauri::command]
+fn open_external(
+    path: String,
+    project: State<'_, ProjectRoot>,
+    state: State<'_, ExternalRoot>,
+) -> Result<String, String> {
+    let dir = fs::canonicalize(&path).map_err(|e| format!("{path}: {e}"))?;
+    if !dir.is_dir() {
+        return Err(format!("{}: not a folder", display(&dir)));
+    }
+    if let Ok(p) = root(&project) {
+        if dir.starts_with(&p) {
+            return Err(format!("{}: pick a folder outside the project", display(&dir)));
+        }
+    }
+    *state.0.lock().map_err(|_| "external state is poisoned")? = Some(dir.clone());
+    Ok(display(&dir))
+}
+
+#[tauri::command]
+fn list_external(dir: String, state: State<'_, ExternalRoot>) -> Result<Vec<String>, String> {
+    list_in(join_safe(root_of(&state.0, "external folder")?, &dir)?, &dir)
+}
+
+#[tauri::command]
+fn read_external(path: String, state: State<'_, ExternalRoot>) -> Result<Response, String> {
+    let full = join_safe(root_of(&state.0, "external folder")?, &path)?;
     fs::read(&full)
         .map(Response::new)
         .map_err(|e| format!("{path}: {e}"))
@@ -162,6 +219,13 @@ mod tests {
     #[test]
     fn resolve_needs_an_open_project() {
         assert!(resolve(&ProjectRoot::default(), "a.txt").is_err());
+        assert!(root_of(&ExternalRoot::default().0, "external folder").is_err());
+    }
+
+    #[test]
+    fn external_paths_are_confined_too() {
+        assert!(join_safe(PathBuf::from("/new-source"), "text/db/a.loc.tsv").is_ok());
+        assert!(join_safe(PathBuf::from("/new-source"), "../project/work/x").is_err());
     }
 
     #[test]
@@ -191,11 +255,16 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(ProjectRoot::default())
+        .manage(ExternalRoot::default())
         .invoke_handler(tauri::generate_handler![
             open_project,
             list_files,
             read_file,
-            write_file
+            write_file,
+            remove_file,
+            open_external,
+            list_external,
+            read_external
         ])
         .run(tauri::generate_context!())
         .expect("error while running the application");

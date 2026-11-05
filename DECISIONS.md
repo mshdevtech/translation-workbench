@@ -5,6 +5,113 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 
 ---
 
+## 2026-11-05 · M2b import and source update: results and decisions
+
+### Acceptance
+
+**1. Real data: the first import of `bases/uk` against `versions/2025-08`, then the update to the current en.** Run three ways: the corpus test, `tw import`, and the UI.
+
+| Case | Expected by the owner | Result |
+| --- | ---: | ---: |
+| changed → needs-review | 116 | **116** |
+| whitespace-only, status kept | 5 | **5** |
+| key-renamed → needs-review | 531 | **529** |
+| removed → `work/_obsolete/` | 348 | **348** |
+| new → untranslated | about 1,494 | **1,496** |
+| unchanged | | 80,180 |
+| imported from the base | | 81,177 (3 base rows are empty) |
+
+- **Why 529 and not 531.**
+  - 531 is the number of key pairs that match by key parts.
+  - 2 of them are the `mkscript_dilemmas …_islam_hajj` keys, whose new key gained the stray CR. The parts signature ignores whitespace around the key, so they do match.
+  - In `bases/uk` both rows have an **empty text**. They were never translated.
+  - §10 step 4 says the renamed row "keeps its target", and there is no target to keep, so they become new untranslated rows.
+  - So 529 + 1,496 = 531 + 1,494. The rule is applied as written.
+  - **Decided by the owner (2026-11-05):** 529 stands. A key match with no target to carry is a new untranslated row, not a rename.
+- **Afterwards:**
+  - the review queue holds 645 rows (116 + 529);
+  - every work file has the 8-column header;
+  - `work/_obsolete/` holds 348 rows in 4 files;
+  - no row was detected as changed outside the app.
+- **Speed:** 3.2 s in the CLI, 6.3 s in the test (it also loads `data/` twice).
+
+**2. §11's own check: a simulated new source.**
+- The test plants changes in `abilities` of the imported project: 3 changed, 1 whitespace-only, 1 renamed (parts reordered), 2 removed and 2 new.
+- Result:
+  - the counts are exact;
+  - every other row, and every other work file (`names` was checked byte for byte), is unchanged;
+  - only the 4 planted rows joined the queue;
+  - `sources/en` was replaced with the new version.
+- A second identical update changes no byte.
+
+**3. In the UI** (browser pane, dev mode, scratch copy of `data/`):
+- "First import…" showed the counts above.
+- The "Review queue" filter in `land_units` showed 637 rows.
+- The diff panel shows the old key of a renamed row, and a word diff of a changed row, for example ~~French~~ Chevaliers (Early).
+- Accept removed the row from the queue and saved it as `reviewed`, with `prevSource` and flags cleared.
+- "Update source…" with a planted new release reported 1 changed, 1 new and 1 removed, and replaced `sources/en`.
+
+**Tests:** 505 core tests and 5 Rust unit tests pass. Typecheck, desktop build and `cargo build` are clean.
+
+### Decisions (within §4 and §10)
+
+1. **One planner for both flows.** `planUpdate` in `packages/core/src/update.ts` takes the old source text, the work state and the new source. The first import first joins the base to its `made_from` source, then calls the same planner to reach the current source (§10 step 3).
+2. **Comparison.** A row's source changed when its stored `sourceHash` differs from the hash of the new text (§10 step 1). Untranslated rows have no stored hash; for them the old and new text are compared. A change to an untranslated row is counted (`changedUntranslated`) and needs no review.
+3. **A row still in review keeps its `prevSource`** when it changes again: that is the text its target was made for. It gets `source-whitespace` only if the whole pending change is whitespace.
+4. **A second rename** records the key the row had just before this update.
+5. **Key renames** (§10 step 4) are applied in both places:
+   - in the join of the first import, between base keys and source keys;
+   - in every update, between removed and new keys in the same file.
+
+   The parts signature ignores whitespace around a key (a stray CR).
+6. **Obsolete rows** go to `work/_obsolete/<path>.work.tsv`, the literal path from §10, in the work-file format, merged by key with any rows already there. Removed keys with no target and no note are dropped and counted.
+7. **Replacing `sources/`.** The update writes the work files first, then copies the new version into `sources/<lang>/` and deletes files that are not in it. Nothing is archived (variant B). If a run stops between the two steps, the load-time check below catches the mismatch.
+8. **Load-time check.** A translated row whose stored hash does not match the current source goes to `needs-review` with the runtime flag `source-changed`, which is never stored. This covers a `sources/` replaced outside the app. The report counts these rows.
+9. **The first import refuses to run** on a project that already has translations or obsolete rows. It writes every work file.
+10. **Accepting a row** follows rule 1 of the flags entry: editing the target or setting a status by hand accepts the row, and so does the Accept button (`reviewed`). Accepting clears `prevSource`, `key-renamed`, `source-whitespace` and `source-changed`, and sets `sourceHash` to the current source.
+11. **`Unit.prevSource` added to the core model.** It is the in-memory side of the §4 column. **Approved by the owner (2026-11-05) and applied to §3:** the field table now has the row "`prevSource` | Source text before the last update changed it; empty otherwise, cleared when the row is accepted".
+12. **Shell and backend.**
+    - `ProjectFs` gained `remove`.
+    - The Rust side gained `remove_file` and a read-only "external folder" (`open_external`, `list_external`, `read_external`) for the new source version. It must be outside the project, and its paths are confined like the project's.
+    - In dev mode the new source comes from `TW_DEV_NEW_SOURCE`.
+13. **UI.**
+    - **Header:** "First import…", with a base picker and the "mark as reviewed" option of §10 step 1, and "Update source…".
+    - **Run report:** shows the counts after a run.
+    - **Grid:** a status filter with the review queue, source changed, key renamed, whitespace-only and every status, with counts; plus a "Change" column.
+    - **Diff panel:** below the grid, for a row in review, with an Accept button.
+    - **File list:** shows how many rows of each file are in the review queue.
+
+---
+
+## 2026-11-05 · M2b: storing pipeline flags in the work file (approved by the owner: proposal A, applied to §4)
+
+**Problem.** §4's work file has 7 columns: `key target status origin sourceHash note prevSource`. M2b must store `key-renamed:<old key>` (§10 step 4), and the whitespace-only rule (M2 entry) adds `source-whitespace`. Neither can be recomputed after an update:
+- the old key is gone from the source;
+- `sourceHash` already points to the new text.
+
+M3 will need the same thing for `choose`, `fuzzy` and `numbers-differ` (§6).
+
+**Proposal A (recommended): an 8th column, `flags`, at the end.**
+- **Format.** The column holds flags separated by a space, each either `name` or `name:value`, for example `key-renamed:land_units_onscreen_name_mk_rus_naval_t1_ushkuinik`.
+- **Escaping.** A value is percent-encoded only for space, `%`, tab, CR and LF. On the current data nothing is ever encoded: none of the 244,686 keys in en, en_old and uk contains a space, `,`, `;`, `|` or `=`. The rule exists so that other formats (PO, Lua) can never break the column.
+- **Order.** Flags are written in a fixed order, so the same state always gives the same bytes and Git diffs stay small.
+- **Scope.** Only flags that cannot be recomputed are stored. They come from the pipeline: `key-renamed:*` and `source-whitespace` now, and `choose`, `fuzzy` and `numbers-differ` in M3. QA flags (§9) are recomputed on load and never written.
+- **Clearing.** The flags of a review are cleared together with `prevSource` when the row is accepted (see below).
+- **Old work files.** A work file with the old 6-column header (M2) still reads, as empty `prevSource` and `flags`. The next save writes 8 columns.
+- **Why.** It is general, so M3 adds flags without another format change, and it keeps `note` free for the user.
+
+**Proposal B: a `prevKey` column instead.** `key-renamed` becomes "prevKey is not empty", and `source-whitespace` is derived from `prevSource` and the source. It has no free-form list. The cost is that every later pipeline flag (M3) needs its own column or a format change.
+
+**Edit to §4 if A is approved.** In the work-file paragraph, the columns become `key`, `target`, `status`, `origin`, `sourceHash`, `note`, `prevSource`, `flags`, followed by this sentence: "`flags` holds pipeline flags that cannot be recomputed, separated by spaces, each `name` or `name:value`; QA flags are not stored."
+
+**Two related rules I will follow unless you object (within §10, no spec change):**
+1. **Accepting a row in review.** Editing the target of a `needs-review` row, or setting its status by hand, counts as accepting it. This clears `prevSource`, `key-renamed` and `source-whitespace`. There is also an explicit "Accept" action, which sets `reviewed` without changing the text.
+2. **`prevSource` for the special cases.**
+   - A whitespace-only row gets `prevSource`, because its source did change (§4), and keeps its status, so it stays out of the queue.
+   - A renamed row gets `prevSource` from the old key's text only when that text differs from the new source.
+
+---
+
 ## 2026-11-04 · M2 editor MVP: decisions and results
 
 ### Acceptance (§11)

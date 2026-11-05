@@ -44,6 +44,7 @@ export function FileList({ files }: { files: ProjectFile[] }) {
       <ul className="min-h-0 flex-1 overflow-y-auto py-1" aria-label="Files">
         {shown.map((f) => {
           const { total, translated } = fileProgress(f);
+          const review = f.units.filter((u) => u.status === 'needs-review').length;
           const { name, dir } = shortName(f.path);
           const active = f.path === selected;
           return (
@@ -61,7 +62,12 @@ export function FileList({ files }: { files: ProjectFile[] }) {
                     {name}
                     {dirty.has(f.path) && <span className="ml-1 text-amber-500" title="Unsaved changes">•</span>}
                   </span>
-                  <span className="shrink-0 font-mono text-[11px] tabular-nums text-slate-500">
+                  <span className="flex shrink-0 items-center gap-1.5 font-mono text-[11px] tabular-nums text-slate-500">
+                    {review > 0 && (
+                      <span className="rounded-full bg-rose-100 px-1.5 text-rose-700" title={`${review} rows in the review queue`}>
+                        {review}
+                      </span>
+                    )}
                     {translated}/{total}
                   </span>
                 </div>

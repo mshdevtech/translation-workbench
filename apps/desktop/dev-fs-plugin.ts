@@ -33,14 +33,17 @@ function body(req: IncomingMessage): Promise<Buffer> {
 
 export function devFs(): Plugin {
   let root = '';
+  let external = '';
   return {
     name: 'tw-dev-fs',
     apply: 'serve',
     configResolved(config) {
       if (config.mode !== 'web') return;
-      // TW_DEV_PROJECT from the environment or from .env.web.local (git-ignored).
-      const fromFile = loadEnv(config.mode, config.root, 'TW_').TW_DEV_PROJECT;
-      root = path.resolve(process.env.TW_DEV_PROJECT ?? fromFile ?? path.join(config.root, '../../data'));
+      // TW_DEV_PROJECT / TW_DEV_NEW_SOURCE from the environment or .env.web.local (git-ignored).
+      const env = loadEnv(config.mode, config.root, 'TW_');
+      root = path.resolve(process.env.TW_DEV_PROJECT ?? env.TW_DEV_PROJECT ?? path.join(config.root, '../../data'));
+      const ext = process.env.TW_DEV_NEW_SOURCE ?? env.TW_DEV_NEW_SOURCE;
+      if (ext) external = path.resolve(ext);
     },
     configureServer(server) {
       if (!root) return;
@@ -65,6 +68,20 @@ export function devFs(): Plugin {
               fs.renameSync(`${full}.tmp-dev`, full);
               return res.end('ok');
             }
+            if (url.pathname === '/remove' && req.method === 'POST') {
+              fs.rmSync(resolveIn(root, p), { force: true });
+              return res.end('ok');
+            }
+            // A new source version to update from (read-only), the dev twin of open_external.
+            if (url.pathname === '/ext-info') {
+              res.setHeader('content-type', 'application/json');
+              return res.end(JSON.stringify({ root: external || null }));
+            }
+            if (url.pathname === '/ext-list' && external) {
+              res.setHeader('content-type', 'application/json');
+              return res.end(JSON.stringify(listIn(resolveIn(external, p))));
+            }
+            if (url.pathname === '/ext-read' && external) return res.end(fs.readFileSync(resolveIn(external, p)));
             res.statusCode = 404;
             res.end('not found');
           } catch (e) {

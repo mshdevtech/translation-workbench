@@ -63,6 +63,8 @@ export interface Unit {
   status: Status;
   origin: Origin | '';
   sourceHash: string;
+  /** Source text before the last update changed it; empty otherwise (§4 work file, §10). */
+  prevSource: string;
   flags: string[];
   note: string;
   /** Format-specific columns kept for export, such as `tooltip`. */
