@@ -276,7 +276,7 @@ function Workspace({ project }: { project: Project }) {
           confirmLabel={`Accept ${unchangedRenames.length} rows`}
           onCancel={() => setConfirmRenames(false)}
           onConfirm={() => {
-            acceptMany(unchangedRenames);
+            acceptMany(unchangedRenames, 'unchanged-rename');
             setConfirmRenames(false);
           }}
         >
@@ -286,7 +286,7 @@ function Workspace({ project }: { project: Project }) {
               const n = new Set(unchangedRenames.map((r) => r.file)).size;
               return `${n} ${n === 1 ? 'file' : 'files'}`;
             })()}{' '}
-            only had their key renamed: the source text is the same as under the old key. They will be marked <b>reviewed</b> with their targets unchanged.
+            only had their key renamed: the source text is the same as under the old key. They go back to the status their origin implies (<b>inherited</b> for a base translation), with targets unchanged, because nobody has reviewed them; they are not marked reviewed.
           </p>
           <p className="mt-2 text-slate-600">Renamed rows whose source text also changed stay in the review queue.</p>
         </ConfirmDialog>

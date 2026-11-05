@@ -5,6 +5,67 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 
 ---
 
+## 2026-11-05 · M2d word-form discovery, language-neutral find and replace, rename-accept fix, `tm` on bases
+
+### Acceptance (§11)
+
+The check is: "planted test with English forms (`chief`, `chiefs`, `chief's`, and `chiefdom` as a false positive the user unticks): all stem forms are listed with correct counts; applying the ticked forms matches the preview; one undo restores byte-identical work files". It passes three ways:
+
+1. **Planted test** (`packages/core/test/m2d-acceptance.test.ts`; runs everywhere, CI too).
+   - **The project:** 12 files hold chief (78 times, in three cases), chiefs (6), chief's (4) and chiefdom (4), plus `mischief` and forms inside `[[url:…]]` and `<…>`. The counts are computed inside the test, independently of the code under test.
+   - **Listing:** discovery lists exactly those 4 forms, with those counts. `mischief` and the forms in markup are not listed.
+   - **Ticking:** chiefdom is unticked. The replacements for chiefs and chief's come from the suggestion.
+   - **Counts:** preview 88 hits, which equals the listed counts and the applied count. Afterwards only `chiefdom` (4) is left.
+   - **Undo:** byte-identical.
+2. **Real data** (same file, when `data/` exists). The test picks its word from the data: the most frequent long word that has at least 3 forms starting with it.
+   - Rows whose target equals the source (copies such as `PLACEHOLDER`) are skipped when picking.
+   - **Result:** 6 forms share the stem and 4 start with the word, giving 719 hits. Discovery takes 267 ms over the 82k rows. Apply, then undo, is byte-identical.
+3. **In the UI** (browser pane, scratch copy of the imported project), with a frequent 9-letter target word chosen by a script:
+   - "List forms" showed 6 forms with the same counts as the script (574, 108, 69, 26, 17, 11) and their case variants.
+   - The 4 forms that start with the word were ticked, with suggested replacements. The 2 forms that only share the stem were unticked and empty.
+   - I ticked one of those (17 hits) and typed its replacement by hand. The preview showed 736 hits, the sum of the 5 ticked counts, and applying gave 736 hits in 695 rows of 47 files.
+   - Undo restored all 201 work files to their SHA-1 from before.
+
+**Tests:** 539 core tests pass. Typecheck and the desktop build are clean.
+
+### Decisions (within §8)
+
+1. **The stem is the typed word minus its last character, never shorter than 3 characters** (a word of 3 or fewer characters is its own stem). The panel's − and + buttons shorten or lengthen it one character at a time and show the stem.
+2. **What counts as a form.** A form is a whole word, cut with exactly the M2c word rule (Unicode letters, marks, digits and `_`, plus an apostrophe between letters), whose lower case starts with the stem.
+   - Markup is skipped, keys are never searched, and untranslated rows are skipped. The M2c scope (files, statuses) applies.
+   - So `chief's` is one form, and `mischief` is not listed for `chief`.
+3. **The list.** Each form appears in lower case, with its occurrences, the rows it is in, the case variants seen with counts, and up to 3 examples with 40 characters of context. Forms are sorted by count, then alphabetically. Finding stays case-insensitive and the case of each hit is kept, as in M2c.
+4. **Ticks and suggestions.**
+   - Forms that start with the whole typed word are ticked to begin with. The user unticks false positives (`chiefdom`), and forms that only share the stem start unticked.
+   - The suggested replacement is the replacement word plus the form's ending after the typed word (chiefs → warlords, chief's → warlord's). It is plain string work, offered only when the form starts with the typed word, and always editable. "Fill empty replacements" refills empty fields.
+   - A form can be added by hand, for irregular forms that share no stem.
+   - Every ticked form needs a replacement before the preview. The pairs then go through the same validation, preview, apply, log and undo as M2c.
+5. **No dictionary and no language-specific code.** The code, UI and comments have no rules for any language. Suggestions are a string operation the user checks.
+
+### Language neutrality (find and replace, M2c and M2d)
+
+6. **What changed.** Every Ukrainian example in find and replace is now English: UI placeholders and help texts (`chief = warlord`, `warlord`, `e.g. units`), code comments in `replace.ts` and `discover.ts`, the unit and acceptance tests, and the examples in the M2c entry above.
+7. **The one non-Latin test.** One test, labelled "technical: Unicode boundaries in a non-Latin script (Cyrillic)", stays in `replace.test.ts`. It is written with `\u` escapes, so the text does not read as an example anywhere.
+8. **Real-data tests** pick their word from the data, so they hold no words of any language.
+9. **Not changed.** Tests of other features still use Cyrillic strings as sample target text: references, bases, export, the work file's UTF-8 hash, and loc round trips. Say if those should become language-neutral too.
+
+### Other fixes and additions
+
+10. **The "Accept unchanged renames" shortcut** no longer sets `reviewed`, because no person reviewed those rows. It goes through `acceptUnchangedRename`, which:
+    - restores the status the origin implies: `base:*` or `tm` → `inherited`, `manual` → `edited`, `deepl` → `mt`;
+    - clears only the rename flag, and keeps `bulk-replace` if it is set;
+    - refuses a row whose source text changed.
+
+    The normal Accept button, and "Accept selected" and "Accept all shown", still set `reviewed`.
+    - **UI check:** after a fresh first import of the scratch copy, the shortcut turned the 529 rows to `inherited` (`land_units`: 4,502 + 529 = 5,031 `inherited`, 0 `reviewed`), and the rows with a changed source stayed in the queue.
+11. **`tm: true` on a base** (§4 and §6, as the owner already updated them).
+    - The parser reads it as a boolean, defaults to `false`, and refuses anything other than `true` or `false`.
+    - Unknown fields in a base are now errors too.
+    - `data/project.yaml` and `examples/mk1212/project.yaml` show `tm: false` with a comment.
+    - It is only parsed: the TM itself is M3.
+
+---
+
 ## 2026-11-05 · M2c find and replace, bulk accept, close project: results and decisions
 
 ### Acceptance (§11)
@@ -12,14 +73,14 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 The check is "one word with 6 forms replaced in 20 files; the preview count equals the applied count; keys and markup are untouched; one undo restores byte-identical work files". It passes three ways:
 
 1. **Planted test** (`packages/core/test/m2c-acceptance.test.ts`; runs everywhere, CI too).
-   - **The project:** 25 files, of which 20 hold «вождь» in 6 forms (вождь, вождя, вождю, вождем, вожді, вождів) in three cases, next to markup and in a row whose key contains the word.
-   - **The traps:** longer words (превождь, вождьовий) and forms inside `[[url:…]]` and `<…>`.
+   - **The project:** 25 files, of which 20 hold one word in 6 forms in three cases, next to markup and in a row whose key contains the word. In M2d the test was rewritten in English: chief, chiefs, chief's, chieftain, chieftains, chieftain's.
+   - **The traps:** longer words (mischief, chiefdom) and forms inside `[[url:…]]` and `<…>`.
    - **Counts:** preview 180 hits in exactly the 20 files, applied 180.
    - **Unchanged:** keys, and the markup of every row.
    - **Undo:** restores all 20 work files byte for byte.
-2. **Real data** (same test file, when `data/` exists). After the first import of the reference mod, the same 6 pairs give **551 hits in 27 files**, found in 54 ms. Apply, then undo, restores the real work files byte for byte.
+2. **Real data** (same test file, when `data/` exists). After the first import of the reference mod, 6 forms of one target-language word gave **551 hits in 27 files**, found in 54 ms. Apply, then undo, restores the real work files byte for byte. (Since M2d the test picks its word from the data itself, so it holds no words of any language.)
 3. **In the UI** (browser pane, scratch copy of the imported project):
-   - **Preview:** 551 hits in 27 files, with context and case kept (Вождь → Ватажок, вождь → ватажок).
+   - **Preview:** 551 hits in 27 files, with context and the case of each hit kept.
    - **Apply:** with one hit unchecked, 550 hits were applied in 541 rows of 27 files. 541 rows were flagged `bulk-replace`, the unchecked hit was left alone, and there were 27 snapshots and 1 log entry.
    - **Undo:** all 201 work files matched their SHA-1 from before the apply, and the log recorded the undo.
 
@@ -28,12 +89,12 @@ The check is "one word with 6 forms replaced in 20 files; the preview count equa
 ### Decisions (within §8)
 
 1. **Word boundaries without `\b`.**
-   - A word character is a Unicode letter, mark, digit or `_`. An apostrophe (`'`, `’`, `ʼ`) counts as part of the word when it sits between two letters, as in `м'ясо`.
+   - A word character is a Unicode letter, mark, digit or `_`. An apostrophe (`'`, `’`, `ʼ`) counts as part of the word when it sits between two letters, as in `chief's`.
    - A match must not be preceded or followed by a word character.
-   - Finds may be phrases (`великий вождь`), and the longest find wins.
+   - Finds may be phrases (`high chief`), and the longest find wins.
 2. **Markup.** Markup is never matched. Before matching it is blanked to a separator of the same length, so offsets stay the same and markup works as a word boundary.
    - The patterns are `[[…]]`, `%n`/`%d` with an optional `+`/`-`, `<…>`, the literal two-character `\n`, and `||`.
-   - Consequence: `\nвождь` and `%dвождь` match, while `[[url:вождь]]` and `<вождь>` do not.
+   - Consequence: `\nchief` and `%dchief` match, while `[[url:chief]]` and `<chief>` do not.
    - A find that contains markup is refused.
 3. **Case.** By default matching is case-insensitive, and the replacement takes the case of each hit:
    - all lower → as typed;
@@ -68,6 +129,7 @@ The check is "one word with 6 forms replaced in 20 files; the preview count equa
     - It asks first, with the count of rows and files.
     - On the imported reference mod it covers **529 rows in 1 file** (`land_units`). An independent script confirmed that all 529 have the same en text under the old and new key.
     - After accepting, `land_units` still holds 107 rows in review, all with a changed source (`prevSource` set).
+    - **Changed in M2d (owner):** in M2c the shortcut set `reviewed`. It now restores the status the origin implies (`inherited` for a base), because nobody reviewed these rows. See the M2d entry.
 12. **"Close project"** in the header saves pending edits, closes the project and returns to the start screen, where another project can be opened. Tested: close, reopen, state intact.
 
 ---

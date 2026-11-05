@@ -20,6 +20,7 @@ bases:
   - name: uk
     folder: bases/uk
     made_from: 2025-08              # used by the first import (M2b)
+    tm: false                       # true: its translations enter the TM, rows stay inherited (§4, §6; M3)
 
 empty_policy: fill-source
 
