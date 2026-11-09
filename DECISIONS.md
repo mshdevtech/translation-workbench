@@ -5,6 +5,66 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 
 ---
 
+## 2026-11-05 · M3 autoprepare and TM: results and decisions
+
+### Acceptance (§11)
+
+- **Reference mod** (the 2025-08 en source, 81,180 rows). The autoprepare report equals the independent script, `test/fixtures/independent-m3-count.ts`, which imports nothing from `src/`.
+  - **Skipped:** **3,729** empty or placeholder rows (28 empty or whitespace-only, 3,701 `PLACEHOLDER` in any case), plus 53 rows without words.
+  - **Duplicates:** **42.5%** over all rows (46,651 distinct normalized texts), which is how §12 counts it; 39.8% over the rows that are not skipped. The report shows both.
+- **Current project** (first import, then autoprepare). The report equals the script for skipped rows, groups, inherited, fuzzy for review, other translated, untranslated and billable characters.
+  - **This run fills:** 559 rows from exact TM matches and 2 fuzzy proposals. 126 rows have a suggestion, 897 stay untranslated, and the billable total is 28,540 characters.
+  - **Speed:** the whole plan takes about 1 s. No translated row is lost.
+- **Benchmark (§6 step 7):** a full fuzzy pass over the 46,603 distinct texts of the reference mod takes **6.0 s**, under the 15 s budget. It finds 3,938 matches at 0.90 or above and 18,161 between 0.70 and 0.90.
+  - **History:** the first version took 165 s. The fix numbers the keys by length, so each posting list is cut by binary search to the keys whose length can reach the minimum score, and shared trigrams are counted in a typed array.
+- **Tests:** 558 core tests pass. Typecheck is clean.
+
+### Decisions (within §6)
+
+1. **Skip rules** are applied to the source:
+   - empty or whitespace-only;
+   - `PLACEHOLDER` in **any case** (the data has 2,782 lower-case `placeholder`);
+   - no letter left once markup is removed;
+   - the flag `keep-as-is`, a new stored flag the user sets in the grid ("Keep as is").
+
+   Skipped rows are left out of every other count.
+2. **Masking.** Markup becomes `<x id="n"/>`, the literal `\n` becomes `<br id="n"/>`, and `||` becomes `<sep id="n"/>`; unmasking restores them.
+   - **Exact matches and grouping** use whitespace collapsed and text lower-cased, with markup kept **exactly as it is**, so a copied target's markup always fits.
+   - **Fuzzy scoring** counts each tag as one character.
+   - **Billable** = the trimmed masked text minus the tag characters, counted once per group of untranslated rows. A group is reported in the file of its first row, so per-file values add up to the total.
+3. **TM.** It is built in memory from the project on each run. It holds `edited` and `reviewed` rows, plus `inherited` rows with origin `base:<name>` when that base has `tm: true`. It never holds `mt` rows, rows the TM itself filled, or empty targets.
+   - When one source has several targets, the best ranked wins: reviewed, then edited, then base.
+   - TMX and TSV export and import, and a persistent TM store, are **not in M3**.
+4. **Order of filling,** for empty targets only, one lookup per group:
+   1. the bases, in their `project.yaml` order, with `choose` when they disagree;
+   2. an exact TM match: `inherited`, origin `tm`;
+   3. a fuzzy match at or above `propose`: `needs-review`, origin `tm`, flag `fuzzy:<score>` (for example `fuzzy:0.96`), and `numbers-differ` when only digits differ. A fuzzy target is proposed only if its source has identical markup. Between `suggest` and `propose`, the match is a suggestion only, shown in the TM panel.
+5. **Thresholds** are read from `project.yaml` as `tm: { propose, suggest, overlap_batch, overlap_lookup }`, with defaults 0.90, 0.70, 0.50 and 0.30, and are validated.
+6. **Accepting** a row now also clears `fuzzy`, `numbers-differ` and `choose`. Using a TM suggestion sets `edited` with origin `tm`.
+7. **The autoprepare module has no network code.** The UI plans first, without writing anything, and applies only on request.
+8. **Not in M3:** the glossary (§6 step 8, which is M4), and the §6 step 1 fallback that joins a base by source text when its key is missing. Exact TM matches cover reuse by source text.
+
+### UI, checked in the browser (2026-11-09; scratch copy of `data/` after a fresh first import with `tm: true`)
+
+- **What was built:**
+  - the "Autoprepare…" panel, which plans afresh each time it opens, shows the totals and a per-file report, and has "Apply";
+  - grid filters "Fuzzy proposal", "Bases disagree", "Kept as is" and "Skipped by autoprepare", and a "Keep as is" toggle for selected rows;
+  - a TM panel under the grid, for the focused row, with "Use";
+  - a diff panel that names a fuzzy proposal and its score.
+- **Plan:** the UI numbers equal the corpus test: 559 from exact TM matches, 2 fuzzy, 126 suggestions, 897 untranslated, 3,817 skipped, 28,540 billable.
+- **Apply:** filled 561 rows in 10 files. On disk, 559 rows are `inherited` with origin `tm`, and 2 are `needs-review` with `fuzzy:0.91` and `fuzzy:0.96`. The header total went from 80,829 to 81,390.
+- **Fuzzy row:** the panel showed "Fuzzy proposal from the translation memory, match 96%". The TM panel listed the 96% match and three weaker ones from base uk. Accept saved `reviewed` with the flags cleared.
+- **Suggestion:** an untranslated row with a 73% match. "Use" saved it as `edited`, origin `tm`, and rows without a match of 70% or more show no panel.
+- **Keep as is** on 2 rows stored the `keep-as-is` flag. The filters showed "Kept as is (2)" and "Skipped by autoprepare (2)".
+- **Planning again filled 0 rows:** the run is idempotent. It counted 2 keep-as-is rows, 3,819 skipped, 894 untranslated and 80,159 TM entries (the 2 human rows added). Every difference from the first plan is accounted for.
+- **Fixed during the check:**
+  - the per-file table overflowed at narrow widths and now scrolls in its box;
+  - reopening the panel showed the plan from before Apply and now re-plans;
+  - the fuzzy panel's "previous → new" label now reads "Source".
+- **Observation:** fuzzy suggestions on very short names are character-based and often weak (for example a 6-letter name matching a different 4-letter name at 0.80). They are suggestions only, never written, but a minimum length for suggestions may be worth deciding later.
+
+---
+
 ## 2026-11-05 · M2d word-form discovery, language-neutral find and replace, rename-accept fix, `tm` on bases
 
 ### Acceptance (§11)

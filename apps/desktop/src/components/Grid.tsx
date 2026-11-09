@@ -2,7 +2,19 @@
 // status, change. Editing goes through core (editTarget, setStatus, acceptRow); the grid only
 // displays. A status filter selects the review queue (§10), and the diff panel shows the
 // focused row's source change.
-import { acceptRow, editTarget, inReview, type ProjectConfig, type ProjectFile, setStatus, STATUSES, type Status, type Unit } from '@tw/core';
+import {
+  acceptRow,
+  editTarget,
+  inReview,
+  type ProjectConfig,
+  type ProjectFile,
+  setStatus,
+  skipReason,
+  STATUSES,
+  type Status,
+  type Unit,
+  useSuggestion,
+} from '@tw/core';
 import {
   AllCommunityModule,
   type CellValueChangedEvent,
@@ -18,6 +30,7 @@ import { useStore } from '../store.ts';
 import { StatusCell, TargetCell, TextCell } from './cells.tsx';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
 import { DiffPanel, renamedFrom } from './DiffPanel.tsx';
+import { TmPanel } from './TmPanel.tsx';
 
 /** Status filter values: a status, or a group defined by the review state. */
 export const FILTERS = {
@@ -27,10 +40,20 @@ export const FILTERS = {
   renamed: { label: 'Key renamed', test: (u: Unit) => renamedFrom(u) !== undefined },
   whitespace: { label: 'Whitespace-only change', test: (u: Unit) => u.flags.includes('source-whitespace') },
   bulk: { label: 'Changed by find and replace', test: (u: Unit) => u.flags.includes('bulk-replace') },
+  fuzzy: { label: 'Fuzzy proposal (autoprepare)', test: (u: Unit) => u.flags.some(isFuzzyFlag) },
+  choose: { label: 'Bases disagree (choose)', test: (u: Unit) => u.flags.includes('choose') },
+  keep: { label: 'Kept as is', test: (u: Unit) => u.flags.includes('keep-as-is') },
+  skipped: { label: 'Skipped by autoprepare', test: (u: Unit) => skipReason(u) !== undefined },
   ...Object.fromEntries(STATUSES.map((s) => [s, { label: `Status: ${s}`, test: (u: Unit) => u.status === s }])),
 } as Record<string, { label: string; test: (u: Unit) => boolean }>;
 
+const isFuzzyFlag = (f: string) => f === 'fuzzy' || f.startsWith('fuzzy:');
+
 function changeLabel(u: Unit): string {
+  const fz = u.flags.find(isFuzzyFlag);
+  if (fz) return `fuzzy ${fz.includes(':') ? `${Math.floor(Number(fz.slice(6)) * 100)}%` : ''}${u.flags.includes('numbers-differ') ? ' #' : ''}`.trim();
+  if (u.flags.includes('choose')) return 'choose';
+  if (u.flags.includes('keep-as-is')) return 'keep as is';
   if (renamedFrom(u) !== undefined) return 'renamed';
   if (u.flags.includes('source-whitespace')) return 'whitespace';
   if (u.flags.includes('source-changed')) return 'changed (outside)';
@@ -70,6 +93,7 @@ export function Grid({ file, config, filter, onFilter }: { file: ProjectFile; co
   const [tick, rerender] = useState(0);
   const version = useStore((s) => s.version);
   const acceptMany = useStore((s) => s.acceptMany);
+  const keepMany = useStore((s) => s.keepMany);
   const [selectedCount, setSelectedCount] = useState(0);
   const [confirm, setConfirm] = useState<{ what: 'selected' | 'shown'; rows: Unit[] } | undefined>();
   useEffect(() => setFocused(undefined), [file]);
@@ -269,6 +293,23 @@ export function Grid({ file, config, filter, onFilter }: { file: ProjectFile; co
           >
             Accept all shown
           </button>
+          <button
+            type="button"
+            disabled={selectedCount === 0}
+            title="Keep as is: autoprepare skips these rows (and a machine run never sends them)"
+            onClick={() => {
+              const api = apiRef.current;
+              if (!api) return;
+              const rows = api.getSelectedRows();
+              const keep = !rows.every((u) => u.flags.includes('keep-as-is'));
+              keepMany(rows.map((unit) => ({ file: file.path, unit })), keep);
+              api.refreshCells({ force: true });
+              rerender((x) => x + 1);
+            }}
+            className="rounded-md bg-white px-2 py-1 text-xs font-medium text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50 disabled:opacity-40"
+          >
+            Keep as is
+          </button>
         </div>
         <div className="flex flex-wrap items-center gap-1 text-xs text-slate-600" role="group" aria-label="Columns">
           <span className="mr-1 text-slate-400">Columns</span>
@@ -313,6 +354,20 @@ export function Grid({ file, config, filter, onFilter }: { file: ProjectFile; co
         />
       </div>
       {focused && inReview(focused) && <DiffPanel unit={focused} onAccept={accept} />}
+      {focused && (
+        <TmPanel
+          unit={focused}
+          config={config}
+          onUse={(text) => {
+            const api = apiRef.current;
+            Object.assign(focused, useSuggestion(focused, text));
+            queueMicrotask(() => changed(file.path));
+            const node = api?.getRowNode(focused.key);
+            if (api && node) api.refreshCells({ rowNodes: [node], force: true });
+            rerender((x) => x + 1);
+          }}
+        />
+      )}
       {confirm && (
         <ConfirmDialog
           title={confirm.what === 'selected' ? 'Accept the selected rows?' : `Accept all rows shown (${FILTERS[filter]?.label})?`}

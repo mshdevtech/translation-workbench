@@ -11,10 +11,14 @@ export function DiffPanel({ unit, onAccept }: { unit: Unit; onAccept: () => void
   const whitespace = unit.flags.includes('source-whitespace');
   const outside = unit.flags.includes('source-changed');
   const parts = unit.prevSource ? wordDiff(unit.prevSource, unit.source) : [];
+  const fuzzy = unit.flags.find((f) => f === 'fuzzy' || f.startsWith('fuzzy:'));
+  const title = fuzzy && !unit.prevSource ? 'Fuzzy proposal from the translation memory' : 'Source change';
   return (
-    <section aria-label="Source change" className="border-t border-slate-200 bg-slate-50 px-4 py-3 text-sm">
+    <section aria-label={title} className="border-t border-slate-200 bg-slate-50 px-4 py-3 text-sm">
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="font-medium text-slate-900">Source change</h2>
+        <h2 className="font-medium text-slate-900">{title}</h2>
+        {fuzzy?.includes(':') && <span className="text-xs text-slate-600">match {Math.floor(Number(fuzzy.slice(6)) * 100)}%</span>}
+        {unit.flags.includes('numbers-differ') && <span className="text-xs text-amber-700">only numbers differ: check them</span>}
         <StatusChip status={unit.status} />
         {whitespace && <span className="text-xs text-slate-600">whitespace only</span>}
         {oldKey !== undefined && (
@@ -34,7 +38,7 @@ export function DiffPanel({ unit, onAccept }: { unit: Unit; onAccept: () => void
       </div>
       <div className="mt-2 grid gap-3 md:grid-cols-2">
         <div>
-          <p className="text-[11px] font-medium uppercase tracking-wide text-slate-500">Source: previous → new</p>
+          <p className="text-[11px] font-medium uppercase tracking-wide text-slate-500">{parts.length > 0 ? 'Source: previous → new' : 'Source'}</p>
           <p className="mt-1 rounded-md bg-white p-2 leading-relaxed ring-1 ring-slate-200" data-testid="word-diff">
             {parts.length === 0 ? (
               <GameText text={unit.source} />

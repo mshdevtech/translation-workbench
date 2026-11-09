@@ -44,10 +44,26 @@ export interface ProjectConfig {
   /** Reference used by `fill-reference`. Default: the first reference. */
   emptyReference?: ReferenceId;
   credits: CreditConfig[];
-  /** `tm` and `deepl` sections, kept as read; their milestones define them. */
-  tm?: unknown;
+  /** `tm` thresholds (§4, §6 step 7), with the spec defaults. */
+  tmSettings: TmSettings;
+  /** `deepl` section, kept as read; M5 defines it. */
   deepl?: unknown;
 }
+
+/** §6 step 7. Scores are edit-distance ratios; overlaps are shares of the query's trigrams. */
+export interface TmSettings {
+  /** At or above: proposed as target with flag fuzzy. Default 0.90. */
+  propose: number;
+  /** At or above (and below propose): shown as a suggestion only. Default 0.70. */
+  suggest: number;
+  /** Trigram overlap for the batch pass. Default 0.50. */
+  overlapBatch: number;
+  /** Trigram overlap for a single-row lookup (side panel). Default 0.30. */
+  overlapLookup: number;
+}
+
+export const DEFAULT_TM: TmSettings = { propose: 0.9, suggest: 0.7, overlapBatch: 0.5, overlapLookup: 0.3 };
+const TM_FIELDS: Record<string, keyof TmSettings> = { propose: 'propose', suggest: 'suggest', overlap_batch: 'overlapBatch', overlap_lookup: 'overlapLookup' };
 
 export class ProjectConfigError extends Error {
   readonly problems: string[];
@@ -217,6 +233,24 @@ export function parseProjectYaml(text: string): ProjectConfig {
     credits.push(credit);
   });
 
+  // tm thresholds
+  const tmSettings: TmSettings = { ...DEFAULT_TM };
+  if (doc.tm !== undefined) {
+    if (!isObj(doc.tm)) bad('tm must be a mapping');
+    else {
+      for (const [k, v] of Object.entries(doc.tm)) {
+        const field = TM_FIELDS[k];
+        if (!field) {
+          bad(`tm: unknown field "${k}"`);
+          continue;
+        }
+        if (typeof v !== 'number' || v < 0 || v > 1) bad(`tm.${k} must be a number from 0 to 1`);
+        else tmSettings[field] = v;
+      }
+      if (tmSettings.suggest > tmSettings.propose) bad('tm.suggest must not be above tm.propose');
+    }
+  }
+
   if (problems.length > 0) throw new ProjectConfigError(problems);
   const config: ProjectConfig = {
     game,
@@ -226,9 +260,9 @@ export function parseProjectYaml(text: string): ProjectConfig {
     bases,
     emptyPolicy: policy as EmptyPolicy,
     credits,
+    tmSettings,
   };
   if (emptyReference !== undefined) config.emptyReference = emptyReference;
-  if (doc.tm !== undefined) config.tm = doc.tm;
   if (doc.deepl !== undefined) config.deepl = doc.deepl;
   return config;
 }

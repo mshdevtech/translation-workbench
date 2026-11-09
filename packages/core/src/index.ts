@@ -13,3 +13,6 @@ export * from './diff.ts';
 export * from './update.ts';
 export * from './replace.ts';
 export * from './discover.ts';
+export * from './mask.ts';
+export * from './tm.ts';
+export * from './autoprepare.ts';
