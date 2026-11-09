@@ -3,6 +3,12 @@
 import {
   acceptRow,
   acceptUnchangedRename,
+  applyAutoprepare,
+  type AutopreparePlan,
+  buildTm,
+  planAutoprepare,
+  setKeepAsIs,
+  type Tm,
   exportProject,
   type ExportSummary,
   firstImport,
@@ -54,6 +60,14 @@ interface State {
   acceptMany(rows: { file: string; unit: Unit }[], mode?: 'review' | 'unchanged-rename'): number;
   /** Replaces the project with a fresh load from disk (after a replace or an undo). */
   reload(): Promise<void>;
+  /** The project's TM (§6), built on first use and rebuilt after a reload or a run. */
+  getTm(): Tm;
+  /** Autoprepare (§6): plan (no writes), then apply. */
+  prepared?: AutopreparePlan | undefined;
+  planPrepare(): void;
+  applyPrepare(): Promise<{ files: number; rows: number } | undefined>;
+  /** Marks rows keep-as-is (skipped by autoprepare) or clears the mark. */
+  keepMany(rows: { file: string; unit: Unit }[], keep: boolean): number;
   /** Saves and closes the project; back to the start screen. */
   close(): Promise<void>;
 
@@ -66,6 +80,7 @@ interface State {
 }
 
 const AUTOSAVE_MS = 600;
+let tmCache: { project: Project; tm: Tm } | undefined;
 const RECENT_KEY = 'tw.recentProject';
 let timer: ReturnType<typeof setTimeout> | undefined;
 let saving: Promise<void> = Promise.resolve();
@@ -92,7 +107,8 @@ export const useStore = create<State>((set, get) => ({
   exporting: false,
 
   async open(path) {
-    set({ phase: 'loading', errors: [], project: undefined, selected: undefined, exported: undefined });
+    tmCache = undefined;
+    set({ phase: 'loading', errors: [], project: undefined, selected: undefined, exported: undefined, prepared: undefined });
     try {
       const { root, fs } = await backend.open(path);
       const t0 = performance.now();
@@ -206,14 +222,53 @@ export const useStore = create<State>((set, get) => ({
     if (!fs) return;
     await get().flush();
     const project = await loadProject(fs);
-    set({ project, version: get().version + 1 });
+    tmCache = undefined;
+    set({ project, version: get().version + 1, prepared: undefined });
+  },
+
+  getTm() {
+    const { project } = get();
+    if (!project) throw new Error('no project is open');
+    if (!tmCache || tmCache.project !== project) tmCache = { project, tm: buildTm(project) };
+    return tmCache.tm;
+  },
+
+  planPrepare() {
+    const { project } = get();
+    if (!project) return;
+    tmCache = undefined; // edits since the last build feed the TM too
+    set({ prepared: planAutoprepare(project, { tm: get().getTm() }) });
+  },
+
+  async applyPrepare() {
+    const { project, fs, prepared } = get();
+    if (!project || !fs || !prepared) return undefined;
+    await get().flush();
+    const r = await applyAutoprepare(fs, project, prepared);
+    tmCache = undefined;
+    set({ version: get().version + 1 });
+    return r;
+  },
+
+  keepMany(rows, keep) {
+    const touched = new Set<string>();
+    let n = 0;
+    for (const { file, unit } of rows) {
+      const next = setKeepAsIs(unit, keep);
+      if (next === unit) continue;
+      Object.assign(unit, next);
+      touched.add(file);
+      n++;
+    }
+    for (const f of touched) get().changed(f);
+    return n;
   },
 
   async close() {
     await get().flush();
     set({
       phase: 'start', project: undefined, fs: undefined, root: undefined, selected: undefined, dirty: new Set(), save: 'saved',
-      exported: undefined, exportError: undefined, lastRun: undefined, runError: undefined, errors: [],
+      exported: undefined, exportError: undefined, lastRun: undefined, runError: undefined, errors: [], prepared: undefined,
     });
   },
 

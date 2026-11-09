@@ -3,6 +3,7 @@ import { fileProgress, isUnchangedRename, type Project } from '@tw/core';
 import { useEffect, useMemo, useState } from 'react';
 import { backend } from './backend.ts';
 import { FileList, Progress, shortName } from './components/FileList.tsx';
+import { AutopreparePanel } from './components/AutopreparePanel.tsx';
 import { ConfirmDialog } from './components/ConfirmDialog.tsx';
 import { Grid } from './components/Grid.tsx';
 import { ReplacePanel } from './components/ReplacePanel.tsx';
@@ -193,7 +194,8 @@ function Workspace({ project }: { project: Project }) {
   const version = useStore((s) => s.version);
   const [showReport, setShowReport] = useState(false);
   const [showImport, setShowImport] = useState(false);
-  const [view, setView] = useState<'grid' | 'replace'>('grid');
+  const [view, setView] = useState<'grid' | 'replace' | 'prepare'>('grid');
+  const select = useStore((s) => s.select);
   const [confirmRenames, setConfirmRenames] = useState(false);
   const [filter, setFilter] = useState('all');
   const hasTranslations = project.files.some((f) => f.units.some((u) => u.status !== 'untranslated'));
@@ -248,6 +250,13 @@ function Workspace({ project }: { project: Project }) {
               Accept unchanged renames ({unchangedRenames.length.toLocaleString()})
             </Button>
           )}
+          <Button
+            onClick={() => setView((v) => (v === 'prepare' ? 'grid' : 'prepare'))}
+            aria-pressed={view === 'prepare'}
+            title="Fill what can be reused from bases and the translation memory (free, offline)"
+          >
+            Autoprepare…
+          </Button>
           <Button onClick={() => setView((v) => (v === 'replace' ? 'grid' : 'replace'))} aria-pressed={view === 'replace'}>
             Find and replace…
           </Button>
@@ -307,7 +316,15 @@ function Workspace({ project }: { project: Project }) {
       <div className="flex min-h-0 flex-1">
         <FileList files={project.files} />
         <section className="min-w-0 flex-1" aria-label={file ? `File ${shortName(file.path).name}` : 'No file'}>
-          {view === 'replace' ? (
+          {view === 'prepare' ? (
+            <AutopreparePanel
+              onClose={() => setView('grid')}
+              onOpenFile={(p) => {
+                select(p);
+                setView('grid');
+              }}
+            />
+          ) : view === 'replace' ? (
             <ReplacePanel project={project} currentFile={file?.path} onClose={() => setView('grid')} />
           ) : file ? (
             <Grid key={file.path} file={file} config={project.config} filter={filter} onFilter={setFilter} />

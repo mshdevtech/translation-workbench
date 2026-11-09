@@ -32,7 +32,7 @@ const HEADER_M2 = WORK_COLUMNS.slice(0, 6).join('\t');
  * else in `Unit.flags` (QA, load-time checks) is derived and never stored. The list order is the
  * write order.
  */
-export const STORED_FLAGS = ['key-renamed', 'source-whitespace', 'bulk-replace', 'choose', 'fuzzy', 'numbers-differ'] as const;
+export const STORED_FLAGS = ['key-renamed', 'source-whitespace', 'bulk-replace', 'choose', 'fuzzy', 'numbers-differ', 'keep-as-is'] as const;
 
 export const flagName = (flag: string) => flag.split(':', 1)[0]!;
 export const isStoredFlag = (flag: string) => (STORED_FLAGS as readonly string[]).includes(flagName(flag));

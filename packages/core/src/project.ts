@@ -297,7 +297,15 @@ export function workFilePath(config: ProjectConfig, path: string): string {
  * the replace has been looked at.
  */
 const REVIEW_FLAG = (f: string) =>
-  f.startsWith('key-renamed:') || f === 'source-whitespace' || f === 'source-changed' || f === 'bulk-replace';
+  f.startsWith('key-renamed:') ||
+  f === 'source-whitespace' ||
+  f === 'source-changed' ||
+  f === 'bulk-replace' ||
+  // M3 pipeline proposals: accepting means a person checked them.
+  f === 'fuzzy' ||
+  f.startsWith('fuzzy:') ||
+  f === 'numbers-differ' ||
+  f === 'choose';
 
 /** True when the row waits for review of a source change or a rename. */
 export function inReview(unit: Unit): boolean {
@@ -358,6 +366,22 @@ export function acceptUnchangedRename(unit: Unit): Unit {
   if (!isUnchangedRename(unit)) throw new Error(`row "${unit.key}" is not an unchanged rename: its source text changed or it is not in review`);
   const status: Status = unit.origin === 'manual' ? 'edited' : unit.origin === 'deepl' ? 'mt' : 'inherited';
   return { ...unit, status, prevSource: '', flags: unit.flags.filter((f) => !f.startsWith('key-renamed:')), sourceHash: sourceHash(unit.source) };
+}
+
+/**
+ * Takes a TM suggestion (side panel, §8) as the target: a person chose it, so status edited, and
+ * the origin records where the text came from. Like an edit, it accepts a row in review.
+ */
+export function useSuggestion(unit: Unit, text: string): Unit {
+  const next = editTarget(unit, text);
+  return next.target === '' ? next : { ...next, status: 'edited', origin: 'tm' };
+}
+
+/** Marks a row keep-as-is (skipped by autoprepare, §6 step 2), or clears the mark. */
+export function setKeepAsIs(unit: Unit, keep: boolean): Unit {
+  const has = unit.flags.includes('keep-as-is');
+  if (has === keep) return unit;
+  return { ...unit, flags: keep ? [...unit.flags, 'keep-as-is'] : unit.flags.filter((f) => f !== 'keep-as-is') };
 }
 
 /** "Accept": the target stays as it is and is now reviewed against the current source. */

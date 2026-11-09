@@ -21,7 +21,7 @@ bases:
 empty_policy: fill-source
 credits:
   - { base: uk, author: Someone, licence: CC-BY-4.0 }
-tm: { fuzzy: 0.9 }
+tm: { propose: 0.92 }
 `;
 
 const MINIMAL = `
@@ -59,7 +59,7 @@ describe('parseProjectYaml', () => {
     expect(c.bases).toEqual([{ name: 'uk', folder: 'bases/uk', madeFrom: '2025-08', tm: false }]);
     expect(c.emptyPolicy).toBe('fill-source');
     expect(c.credits).toEqual([{ base: 'uk', author: 'Someone', licence: 'CC-BY-4.0' }]);
-    expect(c.tm).toEqual({ fuzzy: 0.9 });
+    expect(c.tmSettings).toEqual({ propose: 0.92, suggest: 0.7, overlapBatch: 0.5, overlapLookup: 0.3 });
   });
 
   it('reads tm: true on a base, defaults to false, and refuses a non-boolean', () => {
@@ -71,6 +71,16 @@ describe('parseProjectYaml', () => {
     ]);
     expect(problems(`${MINIMAL}\nbases: [{ name: a, tm: "yes" }]\n`)).toEqual([expect.stringMatching(/bases\[0\]\.tm must be true or false/)]);
     expect(problems(`${MINIMAL}\nbases: [{ name: a, colour: red }]\n`)).toEqual([expect.stringMatching(/bases\[0\]: unknown field "colour"/)]);
+  });
+
+  it('reads TM thresholds with spec defaults, and refuses values outside 0..1', () => {
+    expect(parseProjectYaml(MINIMAL).tmSettings).toEqual({ propose: 0.9, suggest: 0.7, overlapBatch: 0.5, overlapLookup: 0.3 });
+    expect(parseProjectYaml(`${MINIMAL}\ntm: { propose: 0.95, overlap_lookup: 0.25 }\n`).tmSettings).toEqual({
+      propose: 0.95, suggest: 0.7, overlapBatch: 0.5, overlapLookup: 0.25,
+    });
+    expect(problems(`${MINIMAL}\ntm: { propose: 1.5 }\n`)).toEqual([expect.stringMatching(/tm\.propose must be a number from 0 to 1/)]);
+    expect(problems(`${MINIMAL}\ntm: { propose: 0.6, suggest: 0.8 }\n`)).toEqual([expect.stringMatching(/tm\.suggest must not be above tm\.propose/)]);
+    expect(problems(`${MINIMAL}\ntm: { fuzz: 1 }\n`)).toEqual([expect.stringMatching(/tm: unknown field "fuzz"/)]);
   });
 
   it('applies defaults', () => {

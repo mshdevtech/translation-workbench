@@ -4,4 +4,4 @@ target
 .cache/
 .idea
 data
-fixtures/
+/fixtures/
