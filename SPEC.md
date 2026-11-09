@@ -44,6 +44,7 @@ Tauri 2 shell, React and TypeScript UI, AG Grid Community for the table, a pure-
 | Storage | Plain files are the source of truth. SQLite (FTS5) is a derived index for TM and search | Index can be deleted and rebuilt from files |
 | Machine translation | Provider interface, DeepL first | Other providers optional, nothing else is required |
 | Local matching | String similarity only, no ML models | Nothing to install |
+| Interface language | Message catalogs, one file per language, English as default and fallback | Ukrainian is the first translation; a new language is a new catalog file, with no runtime translation service |
 
 **Repo layout (assumption):** pnpm monorepo with `packages/core`, `apps/desktop`, `fixtures/`, `DECISIONS.md`.
 
@@ -217,6 +218,8 @@ Two views over one data model: Files for per-file work, Global queue for cross-f
 
 **Progress:** translated versus fallback counts per file and overall.
 
+**Interface language and help.** The app's own text lives in message catalogs, one file per interface language, with English as the default and the fallback for missing keys. Ukrainian is the first translation. A language switch sits in the settings. Every button, filter, column and panel has a short help popup that says what it does and what it changes; the help texts live in the same catalogs. No user-visible string is written directly in the code.
+
 **Setup dialogs:** languages and roles, column mapping with language suggestions (letter heuristic for Ukrainian versus Russian, a general detector optional), empty policy.
 
 ## 9. QA rules
@@ -269,7 +272,7 @@ A new source version sends only changed and new rows back to the queue; teamwork
 
 ## 11. Milestones
 
-Ten milestones in order; each ends with an acceptance check that must pass before the next starts.
+Eleven milestones in order; each ends with an acceptance check that must pass before the next starts.
 
 | Milestone | Deliverable | Acceptance |
 | --- | --- | --- |
@@ -280,9 +283,10 @@ Ten milestones in order; each ends with an acceptance check that must pass befor
 | M2c Find and replace across files | Project-wide find and replace on target text with word forms, case rules, a preview with per-hit selection, one-step undo and a log of applied replacements in `.cache/` | Planted test: one word with 6 forms replaced in 20 files; the preview count equals the applied count; keys and markup are untouched; one undo restores byte-identical work files |
 | M2d Word-form discovery | Type one word, list the word forms that share its stem in the target text with counts and contexts, a replacement field per ticked form, the same preview, apply and undo as M2c. No language-specific rules in the code, and English-only examples in the UI text, tests and docs | Planted test with English forms (for example `chief`, `chiefs`, `chief's`, and `chiefdom` as a false positive the user unticks): all stem forms are listed with correct counts; applying the ticked forms matches the preview; one undo restores byte-identical work files |
 | M3 Autoprepare and TM | Skip rules, masking, grouping, exact and fuzzy TM (including bases marked `tm: true`), report | Report counts match an independent script on the reference mod (3,729 placeholder or empty rows skipped, about 42% duplicate rows grouped) |
+| M3b Interface language and help | All interface text moved into message catalogs (English and Ukrainian), a language switch, a help popup on every control, and an automated check that no user-visible string is left in the code | Switching to Ukrainian changes all visible text; every control has a help popup; a missing key falls back to English; the automated check passes |
 | M4 QA, glossary, Global queue | Rule engine with the Ukrainian pack, glossary highlighting, cross-file queue, glossary-driven bulk replace (builds on M2c) | Planted-error fixtures are all detected; export is blocked on errors |
 | M5 DeepL | Dry run, caps, cache, ledger, sample mode, accept-into-target | Estimated characters compared with reported usage on a 100-row sample and the difference recorded; a cap stops a run; a repeated run costs nothing |
-| M6 More formats | `csv-generic`, `po`, `lua`, `skyrim` adapters one at a time | Each new adapter passes the round-trip test |
+| M6 More formats | `csv-generic`, `po`, `lua`, `skyrim` adapters one at a time; TM export and import as TMX or TSV (section 6) | Each new adapter passes the round-trip test; a TM exported and imported again is identical |
 
 ## 12. Reference facts, unverified items, open questions
 
