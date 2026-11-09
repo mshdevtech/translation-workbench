@@ -132,7 +132,8 @@ function printReport(p: Project, ms: number): void {
   console.log(
     `  review queue: ${r.review.needsReview} needs-review (${r.review.changedSource} changed source, ${r.review.renamed} key-renamed), ${r.review.whitespaceOnly} whitespace-only`,
   );
-  for (const w of r.warnings) console.log(`  note: ${w}`);
+  // Load warnings are message codes (M3b); the CLI is a developer tool and prints them as such.
+  for (const w of r.warnings) console.log(`  note: ${w.code} ${JSON.stringify(w.params)}`);
 }
 
 async function load(dir: string, andExport: boolean): Promise<number> {

@@ -36,20 +36,20 @@ const METADATA_PREFIX = '#Loc;';
 
 function read(bytes: Uint8Array): { envelope: TwLocEnvelope; rows: SourceRow[] } {
   const { text, bom } = decodeUtf8(bytes);
-  if (text === '') throw new FormatError('empty file, expected a header line');
+  if (text === '') throw new FormatError('format.emptyFile', {}, 'empty file, expected a header line');
   const { lines, eol, finalNewline } = splitLines(text);
 
   const columns = lines[0]!.split('\t');
   if (columns[0] !== 'key' || columns[1] !== 'text') {
-    throw new FormatError(`header must start with "key<TAB>text", found "${lines[0]}"`, 1);
+    throw new FormatError('format.locHeader', { found: lines[0] ?? '' }, `header must start with "key<TAB>text", found "${lines[0]}"`, 1);
   }
   if (new Set(columns).size !== columns.length) {
-    throw new FormatError('header has a repeated column name', 1);
+    throw new FormatError('format.repeatedColumn', {}, 'header has a repeated column name', 1);
   }
 
   const metadata = lines[1];
   if (metadata === undefined || !metadata.startsWith(METADATA_PREFIX)) {
-    throw new FormatError(`line 2 must be the "${METADATA_PREFIX}..." metadata line`, 2);
+    throw new FormatError('format.locMetadata', { prefix: METADATA_PREFIX }, `line 2 must be the "${METADATA_PREFIX}..." metadata line`, 2);
   }
 
   const extraColumns = columns.slice(2);
@@ -57,7 +57,7 @@ function read(bytes: Uint8Array): { envelope: TwLocEnvelope; rows: SourceRow[] }
   for (let i = 2; i < lines.length; i++) {
     const cells = lines[i]!.split('\t');
     if (cells.length !== columns.length) {
-      throw new FormatError(`expected ${columns.length} columns, found ${cells.length}`, i + 1);
+      throw new FormatError('format.columns', { expected: columns.length, found: cells.length }, `expected ${columns.length} columns, found ${cells.length}`, i + 1);
     }
     const extra: Record<string, string> = {};
     extraColumns.forEach((name, j) => {
@@ -75,10 +75,10 @@ function write(envelope: TwLocEnvelope, rows: readonly SourceRow[]): Uint8Array 
   for (const row of rows) {
     const cells = [row.key, row.text, ...extraColumns.map((name) => row.extra[name] ?? '')];
     cells.forEach((cell, j) =>
-      assertField(cell, `row "${row.key}", column ${envelope.columns[j]}`, true),
+      assertField(cell, row.key, envelope.columns[j] ?? String(j + 1), true),
     );
     const line = cells.join('\t');
-    assertLine(line, envelope.eol, `row "${row.key}"`);
+    assertLine(line, envelope.eol, row.key);
     lines.push(line);
   }
   return encodeUtf8(joinLines(lines, envelope.eol, envelope.finalNewline), envelope.bom);

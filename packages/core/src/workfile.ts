@@ -84,21 +84,21 @@ export function readWorkFile(bytes: Uint8Array): WorkRow[] {
   const { text } = decodeUtf8(bytes);
   const { lines } = splitLines(text);
   const columns = lines[0] === HEADER ? 8 : lines[0] === HEADER_M2 ? 6 : 0;
-  if (columns === 0) throw new FormatError(`work file header must be "${WORK_COLUMNS.join(' ')}"`, 1);
+  if (columns === 0) throw new FormatError('format.workHeader', { columns: WORK_COLUMNS.join(' ') }, `work file header must be "${WORK_COLUMNS.join(' ')}"`, 1);
   const rows: WorkRow[] = [];
   const seen = new Set<string>();
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i]!;
     const n = i + 1;
-    if (CONFLICT_MARKER.test(line)) throw new FormatError('leftover merge conflict marker', n);
+    if (CONFLICT_MARKER.test(line)) throw new FormatError('format.conflictMarker', {}, 'leftover merge conflict marker', n);
     const cells = line.split('\t');
-    if (cells.length !== columns) throw new FormatError(`expected ${columns} columns, found ${cells.length}`, n);
+    if (cells.length !== columns) throw new FormatError('format.columns', { expected: columns, found: cells.length }, `expected ${columns} columns, found ${cells.length}`, n);
     const [key, target, status, origin, sourceHash, note, prevSource = '', flags = ''] = cells as string[] as [
       string, string, string, string, string, string, string?, string?,
     ];
-    if (!isStatus(status)) throw new FormatError(`unknown status "${status}"`, n);
-    if (origin !== '' && !isOrigin(origin)) throw new FormatError(`unknown origin "${origin}"`, n);
-    if (seen.has(key)) throw new FormatError(`duplicate key "${key}"`, n);
+    if (!isStatus(status)) throw new FormatError('format.unknownStatus', { value: status }, `unknown status "${status}"`, n);
+    if (origin !== '' && !isOrigin(origin)) throw new FormatError('format.unknownOrigin', { value: origin }, `unknown origin "${origin}"`, n);
+    if (seen.has(key)) throw new FormatError('format.duplicateKey', { key }, `duplicate key "${key}"`, n);
     seen.add(key);
     rows.push({ key, target, status, origin, sourceHash, note, prevSource, flags: decodeFlags(flags) });
   }
@@ -110,12 +110,12 @@ export function writeWorkFile(rows: readonly WorkRow[]): Uint8Array {
   const lines = [HEADER];
   for (let i = 0; i < sorted.length; i++) {
     const r = sorted[i]!;
-    if (i > 0 && sorted[i - 1]!.key === r.key) throw new FormatError(`duplicate key "${r.key}"`);
+    if (i > 0 && sorted[i - 1]!.key === r.key) throw new FormatError('format.duplicateKey', { key: r.key }, `duplicate key "${r.key}"`);
     const cells = [r.key, r.target, r.status, r.origin, r.sourceHash, r.note, r.prevSource, encodeFlags(r.flags)];
     // A CR inside a value is kept (source keys and texts can carry one); a CR ending the line is not.
-    cells.forEach((c, j) => assertField(c, `work row "${r.key}", column ${WORK_COLUMNS[j]}`, true));
+    cells.forEach((c, j) => assertField(c, r.key, WORK_COLUMNS[j] ?? String(j + 1), true));
     const line = cells.join('\t');
-    assertLine(line, 'lf', `work row "${r.key}"`);
+    assertLine(line, 'lf', r.key);
     lines.push(line);
   }
   return encodeUtf8(joinLines(lines, 'lf', true));

@@ -12,6 +12,7 @@
 //  - other removed keys with work → work/_obsolete/; new keys → untranslated.
 import { sourceDir, type ProjectConfig } from './config.ts';
 import { joinPath, type ProjectFs, type ReadFs } from './fs.ts';
+import { CoreError } from './messages.ts';
 import { sourceHash } from './hash.ts';
 import type { Status, Unit } from './model.ts';
 import { loadProject, obsoleteFilePath, type Project, readFolder, workFilePath } from './project.ts';
@@ -282,13 +283,13 @@ export async function firstImport(
 ): Promise<{ project: Project; report: ImportReport }> {
   const { config } = project;
   const base = config.bases.find((b) => b.name === baseName);
-  if (!base) throw new Error(`no base named "${baseName}" in project.yaml`);
+  if (!base) throw new CoreError('import.noBase', { base: baseName }, `no base named "${baseName}" in project.yaml`);
   const translated = project.files.reduce((n, f) => n + f.units.filter((u) => u.status !== 'untranslated').length + f.obsoleteWork.length, 0);
-  if (translated > 0) throw new Error(`the project already has translations (${translated} rows); the first import runs only on an empty project`);
+  if (translated > 0) throw new CoreError('import.notEmpty', { count: translated }, `the project already has translations (${translated} rows); the first import runs only on an empty project`);
 
   const version = base.madeFrom === undefined ? undefined : config.versions.find((v) => v.id === base.madeFrom);
   const fromDir = version ? version.sources[config.languages.source] : sourceDir(config);
-  if (!fromDir) throw new Error(`version "${base.madeFrom}" has no "${config.languages.source}" source folder`);
+  if (!fromDir) throw new CoreError('import.noVersionSource', { version: base.madeFrom ?? '', lang: config.languages.source }, `version "${base.madeFrom}" has no "${config.languages.source}" source folder`);
   const status: Status = options.status ?? 'inherited';
 
   const from = await textsOf(fs, config, fromDir);

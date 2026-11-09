@@ -16,3 +16,4 @@ export * from './discover.ts';
 export * from './mask.ts';
 export * from './tm.ts';
 export * from './autoprepare.ts';
+export * from './messages.ts';

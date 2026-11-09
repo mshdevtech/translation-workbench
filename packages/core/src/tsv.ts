@@ -18,7 +18,7 @@ export function decodeUtf8(bytes: Uint8Array): DecodedText {
     );
     return { text, bom };
   } catch {
-    throw new FormatError('not valid UTF-8');
+    throw new FormatError('format.notUtf8', {}, 'not valid UTF-8');
   }
 }
 
@@ -52,7 +52,7 @@ export function splitLines(text: string): SplitLines {
     const line = lines[i]!;
     const mixed = eol === 'crlf' ? line.includes('\n') : i < lines.length - 1 && line.endsWith('\r');
     if (mixed) {
-      throw new FormatError(`mixed line endings (file uses ${eol.toUpperCase()})`, i + 1);
+      throw new FormatError('format.mixedLineEndings', { eol: eol.toUpperCase() }, `mixed line endings (file uses ${eol.toUpperCase()})`, i + 1);
     }
   }
   const finalNewline = lines.length > 1 && lines[lines.length - 1] === '';
@@ -69,15 +69,15 @@ export function joinLines(lines: readonly string[], eol: LineEnding, finalNewlin
  * Throws if a value cannot be stored in a no-quote TSV field. A CR is refused too unless
  * `allowCr` is set (game files, which must keep stray CRs they were read with).
  */
-export function assertField(value: string, what: string, allowCr = false): void {
+export function assertField(value: string, key: string, column: string, allowCr = false): void {
   if (/[\t\n]/.test(value) || (!allowCr && value.includes('\r'))) {
-    throw new FormatError(`${what} contains a tab or line break, which TSV cannot store unquoted`);
+    throw new FormatError('format.tabOrLineBreak', { key, column }, `row "${key}", column ${column} contains a tab or line break, which TSV cannot store unquoted`);
   }
 }
 
 /** Throws if an LF line would end in CR, which reads back as a CRLF line ending. */
-export function assertLine(line: string, eol: LineEnding, what: string): void {
+export function assertLine(line: string, eol: LineEnding, key: string): void {
   if (eol === 'lf' && line.endsWith('\r')) {
-    throw new FormatError(`${what} ends with a CR, which would read back as a CRLF line ending`);
+    throw new FormatError('format.endsWithCr', { key }, `row "${key}" ends with a CR, which would read back as a CRLF line ending`);
   }
 }

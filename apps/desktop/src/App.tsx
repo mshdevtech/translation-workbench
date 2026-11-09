@@ -2,54 +2,69 @@ import { isTauri } from '@tauri-apps/api/core';
 import { fileProgress, isUnchangedRename, type Project } from '@tw/core';
 import { useEffect, useMemo, useState } from 'react';
 import { backend } from './backend.ts';
-import { FileList, Progress, shortName } from './components/FileList.tsx';
 import { AutopreparePanel } from './components/AutopreparePanel.tsx';
 import { ConfirmDialog } from './components/ConfirmDialog.tsx';
+import { FileList, Progress, shortName } from './components/FileList.tsx';
 import { Grid } from './components/Grid.tsx';
 import { ReplacePanel } from './components/ReplacePanel.tsx';
-import { recentProject, type SaveState, useStore } from './store.ts';
+import { Settings } from './components/Settings.tsx';
+import { Rich, Tip, useI18n } from './i18n/index.tsx';
+import { recentProject, useStore } from './store.ts';
 
-function Button({ children, primary = false, ...rest }: React.ButtonHTMLAttributes<HTMLButtonElement> & { primary?: boolean }) {
+/** A toolbar button; `help` is its help popup (SPEC §8: every control has one). */
+function Button({
+  children,
+  primary = false,
+  help,
+  align,
+  ...rest
+}: React.ButtonHTMLAttributes<HTMLButtonElement> & { primary?: boolean; help: string; align?: 'start' | 'end' }) {
   return (
-    <button
-      type="button"
-      {...rest}
-      className={`rounded-md px-3 py-1.5 text-sm font-medium shadow-sm ring-1 ring-inset disabled:opacity-50 ${
-        primary ? 'bg-blue-600 text-white ring-blue-600 hover:bg-blue-700' : 'bg-white text-slate-700 ring-slate-300 hover:bg-slate-50'
-      }`}
-    >
-      {children}
-    </button>
+    <Tip text={help} align={align}>
+      <button
+        type="button"
+        {...rest}
+        className={`rounded-md px-3 py-1.5 text-sm font-medium shadow-sm ring-1 ring-inset disabled:opacity-50 ${
+          primary ? 'bg-blue-600 text-white ring-blue-600 hover:bg-blue-700' : 'bg-white text-slate-700 ring-slate-300 hover:bg-slate-50'
+        }`}
+      >
+        {children}
+      </button>
+    </Tip>
   );
 }
 
 function Start() {
+  const { t, m } = useI18n();
   const { phase, errors, pickAndOpen, open } = useStore();
   const recent = recentProject();
   return (
     <main className="flex h-full items-center justify-center bg-slate-50 p-4">
       <div className="w-full max-w-lg rounded-xl bg-white p-6 shadow-sm ring-1 ring-slate-200">
-        <h1 className="text-lg font-semibold text-slate-900">Translation Workbench</h1>
+        <div className="flex items-start justify-between gap-3">
+          <h1 className="text-lg font-semibold text-slate-900">{t('app.name')}</h1>
+          <Settings />
+        </div>
         <p className="mt-1 text-sm text-slate-600">
-          Open a project folder that contains <code className="rounded bg-slate-100 px-1">project.yaml</code>.
+          <Rich text={t('start.intro')} />
         </p>
         <div className="mt-5 flex flex-wrap gap-2">
-          <Button primary disabled={phase === 'loading'} onClick={() => void pickAndOpen()}>
-            {backend.kind === 'dev' ? 'Open the dev project' : 'Open project folder…'}
+          <Button primary disabled={phase === 'loading'} onClick={() => void pickAndOpen()} help={backend.kind === 'dev' ? t('help.start.openDev') : t('help.start.open')}>
+            {backend.kind === 'dev' ? t('start.openDev') : t('start.open')}
           </Button>
           {recent && backend.kind === 'tauri' && (
-            <Button disabled={phase === 'loading'} onClick={() => void open(recent)} title={recent}>
-              Reopen {recent.split(/[\\/]/).pop()}
+            <Button disabled={phase === 'loading'} onClick={() => void open(recent)} help={t('help.start.reopen', { path: recent })}>
+              {t('start.reopen', { name: recent.split(/[\\/]/).pop() ?? recent })}
             </Button>
           )}
         </div>
-        {phase === 'loading' && <p className="mt-4 text-sm text-slate-600">Loading…</p>}
+        {phase === 'loading' && <p className="mt-4 text-sm text-slate-600">{t('start.loading')}</p>}
         {errors.length > 0 && (
           <div role="alert" className="mt-4 rounded-md bg-rose-50 p-3 text-sm text-rose-800 ring-1 ring-rose-200">
-            <p className="font-medium">The project could not be opened</p>
+            <p className="font-medium">{t('start.failed')}</p>
             <ul className="mt-1 list-disc pl-5">
-              {errors.map((e) => (
-                <li key={e}>{e}</li>
+              {errors.map((e, i) => (
+                <li key={i}>{m(e)}</li>
               ))}
             </ul>
           </div>
@@ -59,37 +74,43 @@ function Start() {
   );
 }
 
-const SAVE_TEXT: Record<SaveState, string> = { saved: 'All changes saved', pending: 'Unsaved changes', saving: 'Saving…', error: 'Save failed' };
-
 function Report({ project, loadMs }: { project: Project; loadMs: number | undefined }) {
+  const { t, m } = useI18n();
   const r = project.report;
   return (
     <div className="border-b border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-700">
       <p>
-        {r.files} files, {r.units.toLocaleString()} rows loaded{loadMs !== undefined && ` in ${loadMs} ms`}. {r.workFiles} work files.
-        {r.skippedFiles.length > 0 && ` ${r.skippedFiles.length} source files have no adapter yet and are not exported.`}
+        {t('report.loaded', { count: r.files, rows: r.units })}
+        {loadMs !== undefined && <> {t('report.loadedIn', { ms: loadMs })}</>} {t('report.workFiles', { count: r.workFiles })}
+        {r.skippedFiles.length > 0 && <> {t('report.skippedFiles', { count: r.skippedFiles.length })}</>}
       </p>
       <ul className="mt-1 space-y-0.5">
         {r.refs.map((x) => (
           <li key={x.id}>
-            Reference <b>{x.id}</b>: {x.rows.toLocaleString()} rows{x.combinedFiles > 0 && ' (combined file)'}, {x.mapped.toLocaleString()} attached,{' '}
-            {x.unmapped.toLocaleString()} not in the source, {x.ambiguous} in more than one file.
+            <Rich text={t('report.ref', { id: x.id, rows: x.rows, mapped: x.mapped, unmapped: x.unmapped, ambiguous: x.ambiguous })} />
+            {x.combinedFiles > 0 && <> {t('report.refCombined')}</>}
           </li>
         ))}
         {r.bases.map((b) => (
           <li key={b.name}>
-            Base <b>{b.name}</b>: {b.rows.toLocaleString()} rows, {b.matched.toLocaleString()} attached by key, {b.keysWithoutSource.toLocaleString()} keys not in the
-            source{b.filesWithoutSource.length > 0 && `, ${b.filesWithoutSource.length} files not in the source`}.
+            <Rich text={t('report.base', { name: b.name, rows: b.rows, matched: b.matched, keys: b.keysWithoutSource })} />
+            {b.filesWithoutSource.length > 0 && <> {t('report.baseFiles', { count: b.filesWithoutSource.length })}</>}
           </li>
         ))}
         <li>
-          Review queue: <b>{r.review.needsReview.toLocaleString()}</b> rows need review ({r.review.changedSource.toLocaleString()} with a changed source,{' '}
-          {r.review.renamed.toLocaleString()} with a renamed key); {r.review.whitespaceOnly} whitespace-only changes kept their status.
-          {r.obsoleteWorkRows > 0 && ` ${r.obsoleteWorkRows} work rows have no source key.`}
+          <Rich
+            text={t('report.review', {
+              count: r.review.needsReview,
+              changed: r.review.changedSource,
+              renamed: r.review.renamed,
+              whitespace: r.review.whitespaceOnly,
+            })}
+          />
+          {r.obsoleteWorkRows > 0 && <> {t('report.obsolete', { count: r.obsoleteWorkRows })}</>}
         </li>
-        {r.warnings.map((w) => (
-          <li key={w} className="text-amber-700">
-            {w}
+        {r.warnings.map((w, i) => (
+          <li key={i} className="text-amber-700">
+            {m(w)}
           </li>
         ))}
       </ul>
@@ -99,48 +120,65 @@ function Report({ project, loadMs }: { project: Project; loadMs: number | undefi
 
 /** The counts of a first import or update, as §10 asks (shown right after the run). */
 function RunReport() {
+  const { t, n, m } = useI18n();
   const { lastRun, runError, dismissRun } = useStore();
   if (!lastRun && !runError) return null;
+  const dismiss = (
+    <Tip text={t('help.run.dismiss')} align="end">
+      <button type="button" onClick={dismissRun} className="underline">
+        {t('common.dismiss')}
+      </button>
+    </Tip>
+  );
   if (runError) {
     return (
       <div role="alert" className="flex items-start gap-3 border-b border-rose-200 bg-rose-50 px-4 py-2 text-xs text-rose-800">
-        <span className="flex-1">{runError}</span>
-        <button type="button" onClick={dismissRun} className="underline">
-          Dismiss
-        </button>
+        <span className="flex-1">{m(runError)}</span>
+        {dismiss}
       </div>
     );
   }
   const r = lastRun!.report;
   const rows: [string, number][] = [
-    ['unchanged', r.unchanged],
-    ['changed → needs-review', r.changed],
-    ['whitespace-only (status kept)', r.whitespaceOnly],
-    ['key renamed → needs-review', r.renamed],
-    ['new → untranslated', r.added],
-    ['removed → work/_obsolete/', r.removed],
+    ['run.unchanged', r.unchanged],
+    ['run.changed', r.changed],
+    ['run.whitespace', r.whitespaceOnly],
+    ['run.renamed', r.renamed],
+    ['run.added', r.added],
+    ['run.removed', r.removed],
   ];
   return (
     <div role="status" className="border-b border-sky-200 bg-sky-50 px-4 py-2 text-xs text-sky-900">
       <div className="flex items-start gap-3">
         <p className="flex-1 font-medium">
           {lastRun!.kind === 'import'
-            ? `First import of base ${lastRun!.report.base} against ${lastRun!.report.fromVersion ? `version ${lastRun!.report.fromVersion}` : 'the current source'}: ${lastRun!.report.imported.toLocaleString()} rows imported as ${lastRun!.report.status}.`
-            : `Source updated from ${lastRun!.from}.`}
+            ? lastRun!.report.fromVersion
+              ? t('run.importTitleVersion', {
+                  base: lastRun!.report.base,
+                  version: lastRun!.report.fromVersion,
+                  count: lastRun!.report.imported,
+                  status: t(`status.${lastRun!.report.status}`),
+                })
+              : t('run.importTitleCurrent', { base: lastRun!.report.base, count: lastRun!.report.imported, status: t(`status.${lastRun!.report.status}`) })
+            : t('run.updateTitle', { from: lastRun!.from })}
         </p>
-        <button type="button" onClick={dismissRun} className="text-sky-700 underline">
-          Dismiss
-        </button>
+        <span className="text-sky-700">{dismiss}</span>
       </div>
-      <ul className="mt-1 flex flex-wrap gap-x-5 gap-y-0.5" aria-label="Update counts">
-        {rows.map(([label, n]) => (
-          <li key={label}>
-            {label}: <b className="tabular-nums">{n.toLocaleString()}</b>
+      <ul className="mt-1 flex flex-wrap gap-x-5 gap-y-0.5" aria-label={t('run.countsLabel')}>
+        {rows.map(([key, v]) => (
+          <li key={key}>
+            {t(key)}: <b className="tabular-nums">{n(v)}</b>
           </li>
         ))}
-        {r.removedEmpty > 0 && <li>removed untranslated: {r.removedEmpty.toLocaleString()}</li>}
+        {r.removedEmpty > 0 && (
+          <li>
+            {t('run.removedEmpty')}: {n(r.removedEmpty)}
+          </li>
+        )}
         {lastRun!.kind === 'import' && lastRun!.report.baseKeysWithoutSource > 0 && (
-          <li>base keys with no source key → work/_obsolete/: {lastRun!.report.baseKeysWithoutSource.toLocaleString()}</li>
+          <li>
+            {t('run.baseKeysWithout')}: {n(lastRun!.report.baseKeysWithoutSource)}
+          </li>
         )}
       </ul>
     </div>
@@ -148,48 +186,49 @@ function RunReport() {
 }
 
 function ImportPanel({ project, onClose }: { project: Project; onClose: () => void }) {
+  const t = useI18n((st) => st.t);
   const { runImport, running } = useStore();
   const [base, setBase] = useState(project.config.bases[0]?.name ?? '');
   const [reviewed, setReviewed] = useState(false);
   const b = project.config.bases.find((x) => x.name === base);
   return (
-    <div className="border-b border-slate-200 bg-white px-4 py-3 text-sm">
-      <p className="font-medium text-slate-900">First import of an existing translation</p>
+    <section aria-label={t('import.title')} className="border-b border-slate-200 bg-white px-4 py-3 text-sm">
+      <h2 className="font-medium text-slate-900">{t('import.title')}</h2>
       <p className="mt-1 text-xs text-slate-600">
-        Copies the base into the targets and writes every work file.{' '}
-        {b?.madeFrom
-          ? `The base is joined to version ${b.madeFrom}, then updated to the current source, so rows whose source changed go to the review queue.`
-          : 'The base has no made_from version, so it is joined to the current source and changed rows cannot be detected.'}
+        {t('import.intro')} {b?.madeFrom ? t('import.madeFrom', { version: b.madeFrom }) : t('import.noMadeFrom')}
       </p>
       <div className="mt-2 flex flex-wrap items-center gap-4">
         <label className="flex items-center gap-1.5 text-xs">
-          Base
-          <select value={base} onChange={(e) => setBase(e.target.value)} className="rounded-md border border-slate-300 px-2 py-1 text-sm">
-            {project.config.bases.map((x) => (
-              <option key={x.name} value={x.name}>
-                {x.name}
-              </option>
-            ))}
-          </select>
+          {t('import.base')}
+          <Tip text={t('help.import.base')}>
+            <select value={base} onChange={(e) => setBase(e.target.value)} className="rounded-md border border-slate-300 px-2 py-1 text-sm">
+              {project.config.bases.map((x) => (
+                <option key={x.name} value={x.name}>
+                  {x.name}
+                </option>
+              ))}
+            </select>
+          </Tip>
         </label>
-        <label className="flex items-center gap-1.5 text-xs">
-          <input type="checkbox" checked={reviewed} onChange={(e) => setReviewed(e.target.checked)} />
-          Mark imported rows as reviewed
-        </label>
-        <Button
-          primary
-          disabled={!base || running !== undefined}
-          onClick={() => void runImport(base, reviewed).then(onClose)}
-        >
-          {running === 'import' ? 'Importing…' : 'Import'}
+        <Tip text={t('help.import.markReviewed')}>
+          <label className="flex items-center gap-1.5 text-xs">
+            <input type="checkbox" checked={reviewed} onChange={(e) => setReviewed(e.target.checked)} />
+            {t('import.markReviewed')}
+          </label>
+        </Tip>
+        <Button primary disabled={!base || running !== undefined} onClick={() => void runImport(base, reviewed).then(onClose)} help={t('help.import.run')}>
+          {running === 'import' ? t('import.importing') : t('import.run')}
         </Button>
-        <Button onClick={onClose}>Cancel</Button>
+        <Button onClick={onClose} help={t('help.import.cancel')}>
+          {t('common.cancel')}
+        </Button>
       </div>
-    </div>
+    </section>
   );
 }
 
 function Workspace({ project }: { project: Project }) {
+  const { t, n, m, time } = useI18n();
   const { root, selected, save, saveError, exporting, exported, exportError, runExport, loadMs, running, runUpdate, acceptMany, close } = useStore();
   const version = useStore((s) => s.version);
   const [showReport, setShowReport] = useState(false);
@@ -223,66 +262,62 @@ function Workspace({ project }: { project: Project }) {
             {project.config.game}
           </h1>
           <p className="text-xs text-slate-500">
-            {languages.source} → {languages.target}
-            {languages.reference.length > 0 && ` · refs ${languages.reference.map((r) => r.id).join(', ')}`}
+            {t('header.languages', { source: languages.source, target: languages.target })}
+            {languages.reference.length > 0 && <> {t('header.refs', { ids: languages.reference.map((r) => r.id).join(', ') })}</>}
           </p>
         </div>
         <div className="w-48">
           <div className="mb-1 flex justify-between text-[11px] text-slate-500">
-            <span>Translated</span>
-            <span className="tabular-nums">
-              {totals.done.toLocaleString()} / {totals.total.toLocaleString()}
-            </span>
+            <span>{t('header.translated')}</span>
+            <span className="tabular-nums">{t('header.progress', { done: totals.done, total: totals.total })}</span>
           </div>
           <Progress done={totals.done} total={totals.total} />
         </div>
         <span
           className={`text-xs ${save === 'error' ? 'text-rose-700' : save === 'saved' ? 'text-slate-500' : 'text-amber-700'}`}
           role="status"
-          title={saveError}
+          title={saveError ? m(saveError) : undefined}
         >
-          {SAVE_TEXT[save]}
-          {saveError && `: ${saveError}`}
+          {t(`save.${save}`)}
+          {saveError && <>: {m(saveError)}</>}
         </span>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {unchangedRenames.length > 0 && (
-            <Button onClick={() => setConfirmRenames(true)} title="Accept key-renamed rows whose source text is the same as under the old key">
-              Accept unchanged renames ({unchangedRenames.length.toLocaleString()})
+            <Button onClick={() => setConfirmRenames(true)} help={t('help.header.acceptRenames')}>
+              {t('header.acceptRenames', { count: n(unchangedRenames.length) })}
             </Button>
           )}
-          <Button
-            onClick={() => setView((v) => (v === 'prepare' ? 'grid' : 'prepare'))}
-            aria-pressed={view === 'prepare'}
-            title="Fill what can be reused from bases and the translation memory (free, offline)"
-          >
-            Autoprepare…
+          <Button onClick={() => setView((v) => (v === 'prepare' ? 'grid' : 'prepare'))} aria-pressed={view === 'prepare'} help={t('help.header.autoprepare')}>
+            {t('header.autoprepare')}
           </Button>
-          <Button onClick={() => setView((v) => (v === 'replace' ? 'grid' : 'replace'))} aria-pressed={view === 'replace'}>
-            Find and replace…
+          <Button onClick={() => setView((v) => (v === 'replace' ? 'grid' : 'replace'))} aria-pressed={view === 'replace'} help={t('help.header.replace')}>
+            {t('header.replace')}
           </Button>
           {project.config.bases.length > 0 && !hasTranslations && (
-            <Button onClick={() => setShowImport((v) => !v)} aria-expanded={showImport} disabled={running !== undefined}>
-              First import…
+            <Button onClick={() => setShowImport((v) => !v)} aria-expanded={showImport} disabled={running !== undefined} help={t('help.header.firstImport')}>
+              {t('header.firstImport')}
             </Button>
           )}
-          <Button onClick={() => void runUpdate()} disabled={running !== undefined} title="Load a new version of the source files (§10 update flow)">
-            {running === 'update' ? 'Updating…' : 'Update source…'}
+          <Button onClick={() => void runUpdate()} disabled={running !== undefined} help={t('help.header.update')}>
+            {running === 'update' ? t('header.updating') : t('header.update')}
           </Button>
-          <Button onClick={() => setShowReport((v) => !v)} aria-expanded={showReport}>
-            Import report
+          <Button onClick={() => setShowReport((v) => !v)} aria-expanded={showReport} help={t('help.header.report')} align="end">
+            {t('header.report')}
           </Button>
-          <Button primary disabled={exporting} onClick={() => void runExport()} title={`Writes export/ with empty_policy: ${project.config.emptyPolicy}`}>
-            {exporting ? 'Exporting…' : 'Export'}
+          <Button primary disabled={exporting} onClick={() => void runExport()} help={t('help.header.export', { policy: project.config.emptyPolicy })} align="end">
+            {exporting ? t('header.exporting') : t('header.export')}
           </Button>
-          <Button onClick={() => void close()} disabled={running !== undefined || exporting} title="Save, close this project and open another one">
-            Close project
+          <Button onClick={() => void close()} disabled={running !== undefined || exporting} help={t('help.header.close')} align="end">
+            {t('header.close')}
           </Button>
+          <Settings />
         </div>
       </header>
       {confirmRenames && (
         <ConfirmDialog
-          title="Accept unchanged renames?"
-          confirmLabel={`Accept ${unchangedRenames.length} rows`}
+          title={t('renames.title')}
+          confirmLabel={t('renames.confirm', { count: unchangedRenames.length })}
+          confirmHelp={t('help.renames.confirm')}
           onCancel={() => setConfirmRenames(false)}
           onConfirm={() => {
             acceptMany(unchangedRenames, 'unchanged-rename');
@@ -290,14 +325,9 @@ function Workspace({ project }: { project: Project }) {
           }}
         >
           <p>
-            <b>{unchangedRenames.length.toLocaleString()}</b> {unchangedRenames.length === 1 ? 'row' : 'rows'} in{' '}
-            {(() => {
-              const n = new Set(unchangedRenames.map((r) => r.file)).size;
-              return `${n} ${n === 1 ? 'file' : 'files'}`;
-            })()}{' '}
-            only had their key renamed: the source text is the same as under the old key. They go back to the status their origin implies (<b>inherited</b> for a base translation), with targets unchanged, because nobody has reviewed them; they are not marked reviewed.
+            <Rich text={t('renames.body', { count: unchangedRenames.length, files: new Set(unchangedRenames.map((r) => r.file)).size })} />
           </p>
-          <p className="mt-2 text-slate-600">Renamed rows whose source text also changed stay in the review queue.</p>
+          <p className="mt-2 text-slate-600">{t('renames.note')}</p>
         </ConfirmDialog>
       )}
       {(exported || exportError) && (
@@ -306,8 +336,14 @@ function Workspace({ project }: { project: Project }) {
           className={`border-b px-4 py-1.5 text-xs ${exportError ? 'border-rose-200 bg-rose-50 text-rose-800' : 'border-emerald-200 bg-emerald-50 text-emerald-800'}`}
         >
           {exportError
-            ? `Export failed: ${exportError}`
-            : `Exported ${exported!.files} files to export/ at ${exported!.at.toLocaleTimeString()}: ${exported!.translated.toLocaleString()} translated rows, ${exported!.fallback.toLocaleString()} filled by ${project.config.emptyPolicy}.`}
+            ? t('export.failed', { error: m(exportError) })
+            : t('export.done', {
+                count: exported!.files,
+                at: time(exported!.at),
+                translated: exported!.translated,
+                fallback: exported!.fallback,
+                policy: project.config.emptyPolicy,
+              })}
         </div>
       )}
       {showImport && !hasTranslations && <ImportPanel project={project} onClose={() => setShowImport(false)} />}
@@ -315,7 +351,7 @@ function Workspace({ project }: { project: Project }) {
       {showReport && <Report project={project} loadMs={loadMs} />}
       <div className="flex min-h-0 flex-1">
         <FileList files={project.files} />
-        <section className="min-w-0 flex-1" aria-label={file ? `File ${shortName(file.path).name}` : 'No file'}>
+        <section className="min-w-0 flex-1" aria-label={file ? t('workspace.file', { name: shortName(file.path).name }) : t('workspace.noFile')}>
           {view === 'prepare' ? (
             <AutopreparePanel
               onClose={() => setView('grid')}
@@ -329,7 +365,7 @@ function Workspace({ project }: { project: Project }) {
           ) : file ? (
             <Grid key={file.path} file={file} config={project.config} filter={filter} onFilter={setFilter} />
           ) : (
-            <p className="p-6 text-sm text-slate-500">This project has no source files an adapter can read.</p>
+            <p className="p-6 text-sm text-slate-500">{t('workspace.noFiles')}</p>
           )}
         </section>
       </div>

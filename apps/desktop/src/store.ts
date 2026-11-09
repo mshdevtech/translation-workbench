@@ -16,6 +16,9 @@ import {
   isUnchangedRename,
   loadProject,
   type Project,
+  CoreError,
+  type CoreMessage,
+  messageOf,
   ProjectConfigError,
   type ProjectFs,
   saveWorkFile,
@@ -34,20 +37,20 @@ interface State {
   fs?: ProjectFs | undefined;
   project?: Project | undefined;
   loadMs?: number | undefined;
-  errors: string[];
+  errors: CoreMessage[];
   selected?: string | undefined;
   dirty: Set<string>;
   save: SaveState;
-  saveError?: string | undefined;
+  saveError?: CoreMessage | undefined;
   /** Bumped on every edit, so progress counts re-render. */
   version: number;
   exporting: boolean;
   exported?: (ExportSummary & { at: Date }) | undefined;
-  exportError?: string | undefined;
+  exportError?: CoreMessage | undefined;
   /** First import or source update in progress, and the report of the last one (§10). */
   running?: 'import' | 'update' | undefined;
   lastRun?: { kind: 'import'; report: ImportReport } | { kind: 'update'; report: UpdateReport; from: string } | undefined;
-  runError?: string | undefined;
+  runError?: CoreMessage | undefined;
 
   runImport(base: string, reviewed: boolean): Promise<void>;
   runUpdate(): Promise<void>;
@@ -93,9 +96,10 @@ export function recentProject(): string | null {
   }
 }
 
-function messages(e: unknown): string[] {
-  if (e instanceof ProjectConfigError) return e.problems.map((p) => `project.yaml: ${p}`);
-  return [e instanceof Error ? e.message : String(e)];
+/** Errors as codes for the UI to translate (M3b); project.yaml problems are listed one by one. */
+function messages(e: unknown): CoreMessage[] {
+  if (e instanceof ProjectConfigError) return e.issues;
+  return [messageOf(e)];
 }
 
 export const useStore = create<State>((set, get) => ({
@@ -228,7 +232,7 @@ export const useStore = create<State>((set, get) => ({
 
   getTm() {
     const { project } = get();
-    if (!project) throw new Error('no project is open');
+    if (!project) throw new CoreError('ui.noProject', {}, 'no project is open');
     if (!tmCache || tmCache.project !== project) tmCache = { project, tm: buildTm(project) };
     return tmCache.tm;
   },
