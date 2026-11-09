@@ -1,4 +1,5 @@
 // Adapter contract, SPEC §5.
+import { CoreError, type MessageParams } from './messages.ts';
 import type { SourceRow } from './model.ts';
 
 export interface ReadResult<E> {
@@ -19,11 +20,18 @@ export interface Adapter<E = unknown> {
 }
 
 /** Thrown when a file does not match the format an adapter expects. */
-export class FormatError extends Error {
+export class FormatError extends CoreError {
   readonly line: number | undefined;
-  constructor(message: string, line?: number) {
-    super(line === undefined ? message : `line ${line}: ${message}`);
+  /** `code` is a `format.*` code; `line` (when known) is added to `params` as `line`. */
+  constructor(code: string, params: MessageParams, message: string, line?: number) {
+    super(code, line === undefined ? params : { ...params, line }, line === undefined ? message : `line ${line}: ${message}`);
     this.name = 'FormatError';
     this.line = line;
+  }
+
+  /** The same error, located in a file. */
+  inFile(file: string): FormatError {
+    const e = new FormatError(this.code, { ...this.params, file }, `${file}: ${this.message}`);
+    return Object.assign(e, { line: this.line });
   }
 }

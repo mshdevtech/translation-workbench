@@ -1,5 +1,6 @@
 // project.yaml, SPEC §4.
 import { parse } from 'yaml';
+import { CoreError, type CoreMessage, type MessageParams } from './messages.ts';
 import type { LangCode, LanguageConfig, Reference, ReferenceId } from './model.ts';
 
 export const EMPTY_POLICIES = ['fill-source', 'keep-empty', 'fill-reference'] as const;
@@ -65,12 +66,18 @@ export interface TmSettings {
 export const DEFAULT_TM: TmSettings = { propose: 0.9, suggest: 0.7, overlapBatch: 0.5, overlapLookup: 0.3 };
 const TM_FIELDS: Record<string, keyof TmSettings> = { propose: 'propose', suggest: 'suggest', overlap_batch: 'overlapBatch', overlap_lookup: 'overlapLookup' };
 
-export class ProjectConfigError extends Error {
+/**
+ * project.yaml problems. `issues` are codes with parameters for the UI to translate (M3b: core
+ * holds no interface text); `problems` are the same in English, for the CLI, logs and tests.
+ */
+export class ProjectConfigError extends CoreError {
   readonly problems: string[];
-  constructor(problems: string[]) {
-    super(`project.yaml: ${problems.join('; ')}`);
+  readonly issues: CoreMessage[];
+  constructor(problems: string[], issues: CoreMessage[]) {
+    super('config.invalid', { count: issues.length }, `project.yaml: ${problems.join('; ')}`);
     this.name = 'ProjectConfigError';
     this.problems = problems;
+    this.issues = issues;
   }
 }
 
@@ -109,18 +116,23 @@ export function parseProjectYaml(text: string): ProjectConfig {
   try {
     doc = parse(text);
   } catch (e) {
-    throw new ProjectConfigError([`not valid YAML: ${(e as Error).message.split('\n')[0]}`]);
+    const detail = (e as Error).message.split('\n')[0] ?? '';
+    throw new ProjectConfigError([`not valid YAML: ${detail}`], [{ code: 'config.invalidYaml', params: { detail } }]);
   }
   const problems: string[] = [];
-  const bad = (msg: string) => problems.push(msg);
-  if (!isObj(doc)) throw new ProjectConfigError(['the file must be a mapping of fields']);
+  const issues: CoreMessage[] = [];
+  const bad = (code: string, params: MessageParams, msg: string) => {
+    problems.push(msg);
+    issues.push({ code, params });
+  };
+  if (!isObj(doc)) throw new ProjectConfigError(['the file must be a mapping of fields'], [{ code: 'config.notMapping', params: { field: 'project.yaml' } }]);
 
-  for (const k of Object.keys(doc)) if (!TOP_LEVEL.includes(k)) bad(`unknown field "${k}"`);
+  for (const k of Object.keys(doc)) if (!TOP_LEVEL.includes(k)) bad('config.unknownField', { field: k }, `unknown field "${k}"`);
 
   const id = (v: unknown, where: string): string => {
     const s = scalar(v);
     if (s === undefined || !ID.test(s)) {
-      bad(`${where} must be a name of letters, digits, "_", "-" or "."`);
+      bad('config.invalidId', { field: where }, `${where} must be a name of letters, digits, "_", "-" or "."`);
       return '';
     }
     return s;
@@ -128,7 +140,7 @@ export function parseProjectYaml(text: string): ProjectConfig {
   const relPath = (v: unknown, where: string): string => {
     const s = scalar(v);
     if (s === undefined || !safeRelative(s)) {
-      bad(`${where} must be a relative path inside the project`);
+      bad('config.invalidPath', { field: where }, `${where} must be a relative path inside the project`);
       return '';
     }
     return s.replaceAll('\\', '/').replace(/\/+$/, '');
@@ -136,7 +148,7 @@ export function parseProjectYaml(text: string): ProjectConfig {
   const list = (v: unknown, where: string): unknown[] => {
     if (v === undefined || v === null) return [];
     if (!Array.isArray(v)) {
-      bad(`${where} must be a list`);
+      bad('config.notList', { field: where }, `${where} must be a list`);
       return [];
     }
     return v;
@@ -145,55 +157,55 @@ export function parseProjectYaml(text: string): ProjectConfig {
     const out: Record<string, string> = {};
     if (v === undefined) return out;
     if (!isObj(v)) {
-      bad(`${where} must be a mapping`);
+      bad('config.notMapping', { field: where }, `${where} must be a mapping`);
       return out;
     }
     for (const [k, p] of Object.entries(v)) out[id(k, `${where} key`)] = relPath(p, `${where}.${k}`);
     return out;
   };
 
-  const game = scalar(doc.game) ?? (bad('game is required'), '');
+  const game = scalar(doc.game) ?? (bad('config.required', { field: 'game' }, 'game is required'), '');
 
   // languages
-  const langs = isObj(doc.languages) ? doc.languages : (bad('languages is required'), {} as Obj);
+  const langs = isObj(doc.languages) ? doc.languages : (bad('config.required', { field: 'languages' }, 'languages is required'), {} as Obj);
   const source = id(langs.source, 'languages.source');
   const target = id(langs.target, 'languages.target');
   const reference: Reference[] = [];
   list(langs.reference, 'languages.reference').forEach((r, i) => {
-    if (!isObj(r)) return void bad(`languages.reference[${i}] must be { id, lang }`);
+    if (!isObj(r)) return void bad('config.notMapping', { field: `languages.reference[${i}]` }, `languages.reference[${i}] must be { id, lang }`);
     const ref = { id: id(r.id, `languages.reference[${i}].id`), lang: id(r.lang, `languages.reference[${i}].lang`) };
-    if (reference.some((x) => x.id === ref.id)) bad(`duplicate reference id "${ref.id}"`);
+    if (reference.some((x) => x.id === ref.id)) bad('config.duplicate', { field: 'languages.reference', value: ref.id }, `duplicate reference id "${ref.id}"`);
     reference.push(ref);
   });
 
   // folders
   const folders: FolderConfig[] = [];
   list(doc.folders, 'folders').forEach((f, i) => {
-    if (!isObj(f)) return void bad(`folders[${i}] must be { path, adapter }`);
+    if (!isObj(f)) return void bad('config.notMapping', { field: `folders[${i}]` }, `folders[${i}] must be { path, adapter }`);
     const adapter = scalar(f.adapter) ?? '';
-    if (!(KNOWN_ADAPTERS as readonly string[]).includes(adapter)) bad(`folders[${i}]: unknown adapter "${adapter}"`);
+    if (!(KNOWN_ADAPTERS as readonly string[]).includes(adapter)) bad('config.unknownAdapter', { field: `folders[${i}]`, value: adapter }, `folders[${i}]: unknown adapter "${adapter}"`);
     folders.push({ path: relPath(f.path, `folders[${i}].path`), adapter });
   });
-  if (doc.folders !== undefined && folders.length === 0 && Array.isArray(doc.folders)) bad('folders must not be empty');
-  if (doc.folders === undefined) bad('folders is required');
+  if (doc.folders !== undefined && folders.length === 0 && Array.isArray(doc.folders)) bad('config.emptyList', { field: 'folders' }, 'folders must not be empty');
+  if (doc.folders === undefined) bad('config.required', { field: 'folders' }, 'folders is required');
 
   // versions
   const versions: VersionConfig[] = [];
   list(doc.versions, 'versions').forEach((v, i) => {
-    if (!isObj(v)) return void bad(`versions[${i}] must be a mapping`);
+    if (!isObj(v)) return void bad('config.notMapping', { field: `versions[${i}]` }, `versions[${i}] must be a mapping`);
     const vid = id(v.id, `versions[${i}].id`);
-    if (versions.some((x) => x.id === vid)) bad(`duplicate version id "${vid}"`);
+    if (versions.some((x) => x.id === vid)) bad('config.duplicate', { field: 'versions', value: vid }, `duplicate version id "${vid}"`);
     versions.push({ id: vid, sources: pathMap(v.sources, `versions[${i}].sources`), refs: pathMap(v.refs, `versions[${i}].refs`) });
   });
 
   // bases
   const bases: BaseConfig[] = [];
   list(doc.bases, 'bases').forEach((b, i) => {
-    if (!isObj(b)) return void bad(`bases[${i}] must be a mapping`);
+    if (!isObj(b)) return void bad('config.notMapping', { field: `bases[${i}]` }, `bases[${i}] must be a mapping`);
     const name = id(b.name, `bases[${i}].name`);
-    if (bases.some((x) => x.name === name)) bad(`duplicate base name "${name}"`);
-    for (const k of Object.keys(b)) if (!BASE_FIELDS.includes(k)) bad(`bases[${i}]: unknown field "${k}"`);
-    if (b.tm !== undefined && typeof b.tm !== 'boolean') bad(`bases[${i}].tm must be true or false`);
+    if (bases.some((x) => x.name === name)) bad('config.duplicate', { field: 'bases', value: name }, `duplicate base name "${name}"`);
+    for (const k of Object.keys(b)) if (!BASE_FIELDS.includes(k)) bad('config.unknownField', { field: `bases[${i}].${k}` }, `bases[${i}]: unknown field "${k}"`);
+    if (b.tm !== undefined && typeof b.tm !== 'boolean') bad('config.notBoolean', { field: `bases[${i}].tm` }, `bases[${i}].tm must be true or false`);
     const base: BaseConfig = {
       name,
       folder: b.folder === undefined ? `bases/${name}` : relPath(b.folder, `bases[${i}].folder`),
@@ -201,7 +213,7 @@ export function parseProjectYaml(text: string): ProjectConfig {
     };
     if (b.made_from !== undefined) {
       const m = scalar(b.made_from) ?? '';
-      if (!versions.some((v) => v.id === m)) bad(`bases[${i}]: made_from "${m}" is not a declared version`);
+      if (!versions.some((v) => v.id === m)) bad('config.unknownVersion', { field: `bases[${i}].made_from`, value: m }, `bases[${i}]: made_from "${m}" is not a declared version`);
       base.madeFrom = m;
     }
     bases.push(base);
@@ -210,23 +222,23 @@ export function parseProjectYaml(text: string): ProjectConfig {
   // empty policy
   const policy = doc.empty_policy === undefined ? 'fill-source' : scalar(doc.empty_policy);
   if (!(EMPTY_POLICIES as readonly (string | undefined)[]).includes(policy)) {
-    bad(`empty_policy must be one of ${EMPTY_POLICIES.join(', ')}`);
+    bad('config.oneOf', { field: 'empty_policy', values: EMPTY_POLICIES.join(', ') }, `empty_policy must be one of ${EMPTY_POLICIES.join(', ')}`);
   }
   let emptyReference: string | undefined;
   if (doc.empty_reference !== undefined) {
     emptyReference = scalar(doc.empty_reference) ?? '';
-    if (!reference.some((r) => r.id === emptyReference)) bad(`empty_reference "${emptyReference}" is not a declared reference`);
+    if (!reference.some((r) => r.id === emptyReference)) bad('config.unknownReference', { field: 'empty_reference', value: emptyReference }, `empty_reference "${emptyReference}" is not a declared reference`);
   }
-  if (policy === 'fill-reference' && reference.length === 0) bad('fill-reference needs a reference in languages.reference');
+  if (policy === 'fill-reference' && reference.length === 0) bad('config.needsReference', {}, 'fill-reference needs a reference in languages.reference');
 
   // credits
   const credits: CreditConfig[] = [];
   list(doc.credits, 'credits').forEach((c, i) => {
-    if (!isObj(c)) return void bad(`credits[${i}] must be a mapping`);
+    if (!isObj(c)) return void bad('config.notMapping', { field: `credits[${i}]` }, `credits[${i}] must be a mapping`);
     const credit: CreditConfig = {
-      base: scalar(c.base) ?? (bad(`credits[${i}].base is required`), ''),
-      author: scalar(c.author) ?? (bad(`credits[${i}].author is required`), ''),
-      licence: scalar(c.licence) ?? (bad(`credits[${i}].licence is required`), ''),
+      base: scalar(c.base) ?? (bad('config.required', { field: `credits[${i}].base` }, `credits[${i}].base is required`), ''),
+      author: scalar(c.author) ?? (bad('config.required', { field: `credits[${i}].author` }, `credits[${i}].author is required`), ''),
+      licence: scalar(c.licence) ?? (bad('config.required', { field: `credits[${i}].licence` }, `credits[${i}].licence is required`), ''),
     };
     const url = scalar(c.url);
     if (url !== undefined) credit.url = url;
@@ -236,22 +248,22 @@ export function parseProjectYaml(text: string): ProjectConfig {
   // tm thresholds
   const tmSettings: TmSettings = { ...DEFAULT_TM };
   if (doc.tm !== undefined) {
-    if (!isObj(doc.tm)) bad('tm must be a mapping');
+    if (!isObj(doc.tm)) bad('config.notMapping', { field: 'tm' }, 'tm must be a mapping');
     else {
       for (const [k, v] of Object.entries(doc.tm)) {
         const field = TM_FIELDS[k];
         if (!field) {
-          bad(`tm: unknown field "${k}"`);
+          bad('config.unknownField', { field: `tm.${k}` }, `tm: unknown field "${k}"`);
           continue;
         }
-        if (typeof v !== 'number' || v < 0 || v > 1) bad(`tm.${k} must be a number from 0 to 1`);
+        if (typeof v !== 'number' || v < 0 || v > 1) bad('config.notRatio', { field: `tm.${k}` }, `tm.${k} must be a number from 0 to 1`);
         else tmSettings[field] = v;
       }
-      if (tmSettings.suggest > tmSettings.propose) bad('tm.suggest must not be above tm.propose');
+      if (tmSettings.suggest > tmSettings.propose) bad('config.suggestAbovePropose', {}, 'tm.suggest must not be above tm.propose');
     }
   }
 
-  if (problems.length > 0) throw new ProjectConfigError(problems);
+  if (problems.length > 0) throw new ProjectConfigError(problems, issues);
   const config: ProjectConfig = {
     game,
     languages: { source, reference, target },

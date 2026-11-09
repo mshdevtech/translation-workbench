@@ -2,6 +2,7 @@
 // A reference language may ship one file for all tables. Its rows are mapped to tables by key,
 // through an index built from a set of tables (the source set, per §4). DECISIONS.md, "M1
 // pre-code check", explains why the mapping is by key only, not by key prefix or file order.
+import { CoreError } from './messages.ts';
 import type { SourceRow } from './model.ts';
 
 export interface Table {
@@ -39,7 +40,7 @@ export function splitCombined(rows: readonly SourceRow[], index: KeyIndex): Comb
   const split: CombinedSplit = { byFile: new Map(), ambiguous: [], unmapped: [] };
   const seen = new Set<string>();
   for (const row of rows) {
-    if (seen.has(row.key)) throw new Error(`combined file has a duplicate key "${row.key}"`);
+    if (seen.has(row.key)) throw new CoreError('format.duplicateKey', { key: row.key }, `combined file has a duplicate key "${row.key}"`);
     seen.add(row.key);
     const files = index.get(row.key);
     if (!files || files.length === 0) {

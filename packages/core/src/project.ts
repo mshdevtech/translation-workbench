@@ -7,6 +7,7 @@ import { type Adapter, FormatError } from './adapter.ts';
 import { twLocTsv } from './adapters/tw-loc-tsv.ts';
 import { parseProjectYaml, refDir, sourceDir, workDir, type ProjectConfig } from './config.ts';
 import { joinPath, type ProjectFs, type ReadFs } from './fs.ts';
+import { CoreError, type CoreMessage, msg } from './messages.ts';
 import { sourceHash } from './hash.ts';
 import { buildKeyIndex } from './keyindex.ts';
 import type { SourceRow, Status, Unit } from './model.ts';
@@ -63,7 +64,8 @@ export interface LoadReport {
   sourceChangedOutside: number;
   /** The review queue after load (§10): rows in needs-review, and why. */
   review: { needsReview: number; changedSource: number; renamed: number; whitespaceOnly: number };
-  warnings: string[];
+  /** Codes for the UI to translate (M3b). */
+  warnings: CoreMessage[];
 }
 
 export interface Project {
@@ -89,7 +91,7 @@ async function readRows(fs: ReadFs, adapter: Adapter, path: string): Promise<{ e
   try {
     return adapter.read(await fs.read(path));
   } catch (e) {
-    throw new FormatError(`${path}: ${(e as Error).message}`);
+    throw e instanceof FormatError ? e.inFile(path) : e;
   }
 }
 
@@ -128,10 +130,10 @@ export async function loadProject(fs: ProjectFs): Promise<Project> {
   try {
     yamlBytes = await fs.read('project.yaml');
   } catch {
-    throw new Error('project.yaml not found in the project folder');
+    throw new CoreError('project.noYaml', {}, 'project.yaml not found in the project folder');
   }
   const config = parseProjectYaml(new TextDecoder().decode(yamlBytes));
-  const warnings: string[] = [];
+  const warnings: CoreMessage[] = [];
 
   // Sources
   const src = await readFolder(fs, config, sourceDir(config));
@@ -140,7 +142,7 @@ export async function loadProject(fs: ProjectFs): Promise<Project> {
     .map((f) => {
       const seen = new Set<string>();
       for (const r of f.rows) {
-        if (seen.has(r.key)) throw new FormatError(`${sourceDir(config)}/${f.path}: duplicate key "${r.key}"`);
+        if (seen.has(r.key)) throw new FormatError('format.duplicateKey', { key: r.key, file: `${sourceDir(config)}/${f.path}` }, `${sourceDir(config)}/${f.path}: duplicate key "${r.key}"`);
         seen.add(r.key);
       }
       return { path: f.path, adapter: f.adapter, envelope: f.envelope, units: f.rows.map((r) => newUnit(f.path, r)), obsoleteWork: [] };
@@ -214,7 +216,7 @@ export async function loadProject(fs: ProjectFs): Promise<Project> {
       try {
         rows = readWorkFile(await fs.read(joinPath(wdir, rel)));
       } catch (e) {
-        throw new FormatError(`${wdir}/${rel}: ${(e as Error).message}`);
+        throw e instanceof FormatError ? e.inFile(`${wdir}/${rel}`) : e;
       }
       const units = unitIn.get(file.path)!;
       for (const w of rows) {
@@ -242,7 +244,7 @@ export async function loadProject(fs: ProjectFs): Promise<Project> {
     }),
   );
   if (sourceChangedOutside > 0) {
-    warnings.push(`${sourceChangedOutside} translated rows have a different source than when they were translated; sent to review`);
+    warnings.push(msg('load.sourceChangedOutside', { count: sourceChangedOutside }));
   }
   const review = { needsReview: 0, changedSource: 0, renamed: 0, whitespaceOnly: 0 };
   for (const f of files) {
@@ -253,10 +255,10 @@ export async function loadProject(fs: ProjectFs): Promise<Project> {
       if (u.flags.includes('source-whitespace')) review.whitespaceOnly++;
     }
   }
-  if (obsoleteWorkRows > 0) warnings.push(`${obsoleteWorkRows} work rows have no source key; kept for review (M2b)`);
+  if (obsoleteWorkRows > 0) warnings.push(msg('load.obsoleteWorkRows', { count: obsoleteWorkRows }));
   if (workFiles === 0) {
     for (const b of config.bases) {
-      warnings.push(`no work files yet: run the first import of base "${b.name}"${b.madeFrom ? ` (made from version ${b.madeFrom})` : ''}`);
+      warnings.push(b.madeFrom ? msg('load.noWorkFilesMadeFrom', { base: b.name, version: b.madeFrom }) : msg('load.noWorkFiles', { base: b.name }));
     }
   }
   return {
@@ -351,8 +353,8 @@ export function editTarget(unit: Unit, text: string): Unit {
 /** A status set by hand. Setting a status on a row in review accepts it. */
 export function setStatus(unit: Unit, status: Status): Unit {
   if (status === unit.status && !inReview(unit)) return unit;
-  if (status === 'untranslated') throw new Error('to mark a row untranslated, clear the target');
-  if (unit.target === '') throw new Error(`a row with an empty target cannot be "${status}"`);
+  if (status === 'untranslated') throw new CoreError('edit.clearToUntranslate', {}, 'to mark a row untranslated, clear the target');
+  if (unit.target === '') throw new CoreError('edit.emptyTargetStatus', { status }, `a row with an empty target cannot be "${status}"`);
   return { ...unit, ...accepted(unit), status, sourceHash: sourceHash(unit.source) };
 }
 
@@ -363,7 +365,7 @@ export function setStatus(unit: Unit, status: Status): Unit {
  * `bulk-replace` stays, because nobody has looked at that change either.
  */
 export function acceptUnchangedRename(unit: Unit): Unit {
-  if (!isUnchangedRename(unit)) throw new Error(`row "${unit.key}" is not an unchanged rename: its source text changed or it is not in review`);
+  if (!isUnchangedRename(unit)) throw new CoreError('accept.notUnchangedRename', { key: unit.key }, `row "${unit.key}" is not an unchanged rename: its source text changed or it is not in review`);
   const status: Status = unit.origin === 'manual' ? 'edited' : unit.origin === 'deepl' ? 'mt' : 'inherited';
   return { ...unit, status, prevSource: '', flags: unit.flags.filter((f) => !f.startsWith('key-renamed:')), sourceHash: sourceHash(unit.source) };
 }

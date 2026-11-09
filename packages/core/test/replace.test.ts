@@ -186,7 +186,7 @@ describe('applyReplace and undoReplace', () => {
     const f = p.files[1]!;
     f.units[0] = editTarget(f.units[0]!, 'other text');
     const r = await applyReplace(fs, p, hits, { pairs: PAIRS, now: NOW });
-    expect(r.skipped).toEqual([{ file: 'text/db/b.loc.tsv', key: 'b1', reason: 'target changed since the preview' }]);
+    expect(r.skipped).toEqual([{ file: 'text/db/b.loc.tsv', key: 'b1', reason: 'stale' }]);
     expect(r.applied).toBe(4);
   });
 
@@ -211,7 +211,7 @@ describe('applyReplace and undoReplace', () => {
     b.units[0] = editTarget(b.units[0]!, 'my own edit');
     await saveWorkFile(fs, p.config, b);
     const u = await undoReplace(fs, await loadProject(fs), r.id);
-    expect(u.conflicts).toEqual([{ file: 'text/db/b.loc.tsv', key: 'b1', reason: 'edited after the replace; kept' }]);
+    expect(u.conflicts).toEqual([{ file: 'text/db/b.loc.tsv', key: 'b1', reason: 'editedAfter' }]);
     const rows = readWorkFile(fs.files.get('work/xx/text/db/b.work.tsv')!);
     expect(rows[0]!.target).toBe('my own edit');
     const a2 = readWorkFile(fs.files.get('work/xx/text/db/a.work.tsv')!).find((w) => w.key === 'a2')!;

@@ -26,40 +26,59 @@ import {
 } from 'ag-grid-community';
 import { AgGridReact } from 'ag-grid-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { type Params, Rich, Tip, useI18n } from '../i18n/index.tsx';
 import { useStore } from '../store.ts';
+import { agLocaleText } from './agLocale.ts';
 import { StatusCell, TargetCell, TextCell } from './cells.tsx';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
 import { DiffPanel, renamedFrom } from './DiffPanel.tsx';
 import { TmPanel } from './TmPanel.tsx';
 
-/** Status filter values: a status, or a group defined by the review state. */
+/** Status filter values: a status, or a group defined by the review state. Names and help: filter.<id>. */
 export const FILTERS = {
-  all: { label: 'All rows', test: () => true },
-  queue: { label: 'Review queue', test: (u: Unit) => u.status === 'needs-review' },
-  changed: { label: 'Source changed', test: (u: Unit) => u.prevSource !== '' && !u.flags.includes('source-whitespace') },
-  renamed: { label: 'Key renamed', test: (u: Unit) => renamedFrom(u) !== undefined },
-  whitespace: { label: 'Whitespace-only change', test: (u: Unit) => u.flags.includes('source-whitespace') },
-  bulk: { label: 'Changed by find and replace', test: (u: Unit) => u.flags.includes('bulk-replace') },
-  fuzzy: { label: 'Fuzzy proposal (autoprepare)', test: (u: Unit) => u.flags.some(isFuzzyFlag) },
-  choose: { label: 'Bases disagree (choose)', test: (u: Unit) => u.flags.includes('choose') },
-  keep: { label: 'Kept as is', test: (u: Unit) => u.flags.includes('keep-as-is') },
-  skipped: { label: 'Skipped by autoprepare', test: (u: Unit) => skipReason(u) !== undefined },
-  ...Object.fromEntries(STATUSES.map((s) => [s, { label: `Status: ${s}`, test: (u: Unit) => u.status === s }])),
-} as Record<string, { label: string; test: (u: Unit) => boolean }>;
+  all: () => true,
+  queue: (u: Unit) => u.status === 'needs-review',
+  changed: (u: Unit) => u.prevSource !== '' && !u.flags.includes('source-whitespace'),
+  renamed: (u: Unit) => renamedFrom(u) !== undefined,
+  whitespace: (u: Unit) => u.flags.includes('source-whitespace'),
+  bulk: (u: Unit) => u.flags.includes('bulk-replace'),
+  fuzzy: (u: Unit) => u.flags.some(isFuzzyFlag),
+  choose: (u: Unit) => u.flags.includes('choose'),
+  keep: (u: Unit) => u.flags.includes('keep-as-is'),
+  skipped: (u: Unit) => skipReason(u) !== undefined,
+  ...Object.fromEntries(STATUSES.map((s) => [s, (u: Unit) => u.status === s])),
+} as Record<string, (u: Unit) => boolean>;
+
+type T = (key: string, params?: Params) => string;
+const isStatus = (id: string) => (STATUSES as readonly string[]).includes(id);
+
+/** The filter's name in the interface language. */
+export function filterLabel(t: T, id: string): string {
+  return isStatus(id) ? t('filter.status', { status: t(`status.${id}`) }) : t(`filter.${id}`);
+}
+
+/** What the filter shows: help for the filter select (a native option cannot show a popup). */
+function filterHelp(t: T, id: string): string {
+  return isStatus(id) ? t(`help.status.${id}`) : t(`help.filter.${id}`);
+}
 
 const isFuzzyFlag = (f: string) => f === 'fuzzy' || f.startsWith('fuzzy:');
 
-function changeLabel(u: Unit): string {
+function changeLabel(t: T, u: Unit): string {
   const fz = u.flags.find(isFuzzyFlag);
-  if (fz) return `fuzzy ${fz.includes(':') ? `${Math.floor(Number(fz.slice(6)) * 100)}%` : ''}${u.flags.includes('numbers-differ') ? ' #' : ''}`.trim();
-  if (u.flags.includes('choose')) return 'choose';
-  if (u.flags.includes('keep-as-is')) return 'keep as is';
-  if (renamedFrom(u) !== undefined) return 'renamed';
-  if (u.flags.includes('source-whitespace')) return 'whitespace';
-  if (u.flags.includes('source-changed')) return 'changed (outside)';
-  if (u.prevSource !== '') return 'changed';
+  if (fz) {
+    const label = fz.includes(':') ? t('change.fuzzyPct', { pct: Math.floor(Number(fz.slice(6)) * 100) }) : t('change.fuzzy');
+    return u.flags.includes('numbers-differ') ? `${label} #` : label;
+  }
+  if (u.flags.includes('choose')) return t('change.choose');
+  if (u.flags.includes('keep-as-is')) return t('change.keep');
+  if (renamedFrom(u) !== undefined) return t('change.renamed');
+  if (u.flags.includes('source-whitespace')) return t('change.whitespace');
+  if (u.flags.includes('source-changed')) return t('change.outside');
+  if (u.prevSource !== '') return t('change.changed');
   return '';
 }
+
 
 ModuleRegistry.registerModules([AllCommunityModule]);
 
@@ -86,6 +105,8 @@ function loadHidden(): Set<string> {
 }
 
 export function Grid({ file, config, filter, onFilter }: { file: ProjectFile; config: ProjectConfig; filter: string; onFilter: (f: string) => void }) {
+  const { t, n, lang } = useI18n();
+  const localeText = useMemo(() => agLocaleText(t), [t]);
   const changed = useStore((s) => s.changed);
   const [search, setSearch] = useState('');
   const [hidden, setHidden] = useState(loadHidden);
@@ -122,9 +143,10 @@ export function Grid({ file, config, filter, onFilter }: { file: ProjectFile; co
     // commit during teardown, when AG Grid no longer dispatches cellValueChanged. (Found in the
     // M2 browser check: 3 of 10 edits were exported but never autosaved.)
     const markDirty = () => queueMicrotask(() => changed(file.path));
-    const textCol = (id: string, header: string, get: (u: Unit) => string | undefined): ColDef<Unit> => ({
+    const textCol = (id: string, header: string, help: string, get: (u: Unit) => string | undefined): ColDef<Unit> => ({
       colId: id,
       headerName: header,
+      headerTooltip: help,
       valueGetter: (p) => (p.data ? (get(p.data) ?? '') : ''),
       cellRenderer: TextCell,
       tooltipValueGetter: (p) => p.value as string,
@@ -132,14 +154,25 @@ export function Grid({ file, config, filter, onFilter }: { file: ProjectFile; co
       minWidth: 160,
     });
     const all: ColDef<Unit>[] = [
-      { colId: 'key', field: 'key', headerName: 'Key', width: 150, tooltipField: 'key', cellClass: 'font-mono text-[11px] text-slate-500' },
-      textCol('source', `Source (${config.languages.source})`, (u) => u.source),
-      ...config.languages.reference.map((r) => textCol(`ref:${r.id}`, `${r.id} (${r.lang})`, (u) => u.refs[r.id])),
-      ...config.bases.map((b) => textCol(`base:${b.name}`, `Base ${b.name}`, (u) => u.bases[b.name])),
+      {
+        colId: 'key',
+        field: 'key',
+        headerName: t('grid.col.key'),
+        headerTooltip: t('help.grid.col.key'),
+        width: 150,
+        tooltipField: 'key',
+        cellClass: 'font-mono text-[11px] text-slate-500',
+      },
+      textCol('source', t('grid.col.source', { lang: config.languages.source }), t('help.grid.col.source'), (u) => u.source),
+      ...config.languages.reference.map((r) =>
+        textCol(`ref:${r.id}`, t('grid.col.ref', { id: r.id, lang: r.lang }), t('help.grid.col.ref', { id: r.id }), (u) => u.refs[r.id]),
+      ),
+      ...config.bases.map((b) => textCol(`base:${b.name}`, t('grid.col.base', { name: b.name }), t('help.grid.col.base', { name: b.name }), (u) => u.bases[b.name])),
       {
         colId: 'target',
         field: 'target',
-        headerName: `Target (${config.languages.target})`,
+        headerName: t('grid.col.target', { lang: config.languages.target }),
+        headerTooltip: t('help.grid.col.target'),
         editable: true,
         cellRenderer: TargetCell,
         cellClass: 'cursor-text',
@@ -160,13 +193,16 @@ export function Grid({ file, config, filter, onFilter }: { file: ProjectFile; co
       {
         colId: 'status',
         field: 'status',
-        headerName: 'Status',
+        headerName: t('grid.col.status'),
+        headerTooltip: t('help.grid.col.status'),
         width: 128,
         cellRenderer: StatusCell,
         editable: (p) => (p.data?.target ?? '') !== '',
+        getQuickFilterText: (p) => t(`status.${p.value as Status}`),
         cellEditor: 'agSelectCellEditor',
         cellEditorParams: (p: { data?: Unit }) => ({
           values: [...new Set([p.data?.status, ...MANUAL_STATUSES].filter((s): s is Status => s !== undefined && s !== 'untranslated'))],
+          formatValue: (v: Status) => t(`status.${v}`),
         }),
         valueSetter: (p) => {
           const next = setStatus(p.data, p.newValue as Status);
@@ -178,15 +214,16 @@ export function Grid({ file, config, filter, onFilter }: { file: ProjectFile; co
       },
       {
         colId: 'change',
-        headerName: 'Change',
+        headerName: t('grid.col.change'),
+        headerTooltip: t('help.grid.col.change'),
         width: 118,
-        valueGetter: (p) => (p.data ? changeLabel(p.data) : ''),
-        tooltipValueGetter: (p) => (p.data && renamedFrom(p.data) ? `was ${renamedFrom(p.data)}` : (p.data?.prevSource ?? '')),
+        valueGetter: (p) => (p.data ? changeLabel(t, p.data) : ''),
+        tooltipValueGetter: (p) => (p.data && renamedFrom(p.data) ? t('grid.wasKey', { key: renamedFrom(p.data)! }) : (p.data?.prevSource ?? '')),
         cellClass: 'text-xs text-slate-600',
       },
     ];
     return all.map((c) => ({ ...c, hide: hidden.has(c.colId!) }));
-  }, [config, hidden, changed, file.path]);
+  }, [config, hidden, changed, file.path, t]);
 
   const toggle = (id: string) => {
     const next = new Set(hidden);
@@ -245,91 +282,106 @@ export function Grid({ file, config, filter, onFilter }: { file: ProjectFile; co
 
   const counts = useMemo(() => {
     const out: Record<string, number> = {};
-    for (const [id, f] of Object.entries(FILTERS)) out[id] = file.units.filter(f.test).length;
+    for (const [id, test] of Object.entries(FILTERS)) out[id] = file.units.filter(test).length;
     return out;
   }, [file, version, tick]);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-slate-200 bg-white px-3 py-2">
-        <input
-          ref={searchRef}
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search this file (Ctrl+F)"
-          aria-label="Search this file"
-          className="w-72 rounded-md border border-slate-300 px-2.5 py-1 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-        />
+        <Tip text={t('help.grid.search')}>
+          <input
+            ref={searchRef}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={t('grid.searchPlaceholder')}
+            aria-label={t('grid.searchLabel')}
+            className="w-72 rounded-md border border-slate-300 px-2.5 py-1 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+          />
+        </Tip>
         <label className="flex items-center gap-1.5 text-xs text-slate-600">
-          Show
-          <select
-            value={filter}
-            onChange={(e) => onFilter(e.target.value)}
-            aria-label="Status filter"
-            className="rounded-md border border-slate-300 bg-white px-2 py-1 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-          >
-            {Object.entries(FILTERS).map(([id, f]) => (
-              <option key={id} value={id} disabled={id !== 'all' && counts[id] === 0 && id !== filter}>
-                {f.label} ({counts[id]})
-              </option>
-            ))}
-          </select>
+          {t('grid.show')}
+          <Tip text={`${t('help.grid.filter')} ${filterHelp(t, filter)}`}>
+            <select
+              value={filter}
+              onChange={(e) => onFilter(e.target.value)}
+              aria-label={t('grid.filterLabel')}
+              className="rounded-md border border-slate-300 bg-white px-2 py-1 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+            >
+              {Object.keys(FILTERS).map((id) => (
+                <option key={id} value={id} disabled={id !== 'all' && counts[id] === 0 && id !== filter}>
+                  {t('grid.filterOption', { name: filterLabel(t, id), count: n(counts[id] ?? 0) })}
+                </option>
+              ))}
+            </select>
+          </Tip>
         </label>
-        <div className="flex items-center gap-1.5" role="group" aria-label="Bulk accept">
-          <button
-            type="button"
-            disabled={selectedCount === 0}
-            onClick={() => setConfirm({ what: 'selected', rows: reviewRows('selected') })}
-            className="rounded-md bg-white px-2 py-1 text-xs font-medium text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50 disabled:opacity-40"
-          >
-            Accept selected ({selectedCount})
-          </button>
-          <button
-            type="button"
-            disabled={filter === 'all' || counts[filter] === 0}
-            title={filter === 'all' ? 'Pick a filter first, e.g. the review queue' : undefined}
-            onClick={() => setConfirm({ what: 'shown', rows: reviewRows('shown') })}
-            className="rounded-md bg-white px-2 py-1 text-xs font-medium text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50 disabled:opacity-40"
-          >
-            Accept all shown
-          </button>
-          <button
-            type="button"
-            disabled={selectedCount === 0}
-            title="Keep as is: autoprepare skips these rows (and a machine run never sends them)"
-            onClick={() => {
-              const api = apiRef.current;
-              if (!api) return;
-              const rows = api.getSelectedRows();
-              const keep = !rows.every((u) => u.flags.includes('keep-as-is'));
-              keepMany(rows.map((unit) => ({ file: file.path, unit })), keep);
-              api.refreshCells({ force: true });
-              rerender((x) => x + 1);
-            }}
-            className="rounded-md bg-white px-2 py-1 text-xs font-medium text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50 disabled:opacity-40"
-          >
-            Keep as is
-          </button>
+        <div className="flex items-center gap-1.5" role="group" aria-label={t('grid.bulkLabel')}>
+          <Tip text={t('help.grid.acceptSelected')}>
+            <button
+              type="button"
+              disabled={selectedCount === 0}
+              onClick={() => setConfirm({ what: 'selected', rows: reviewRows('selected') })}
+              className="rounded-md bg-white px-2 py-1 text-xs font-medium text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50 disabled:opacity-40"
+            >
+              {t('grid.acceptSelected', { count: n(selectedCount) })}
+            </button>
+          </Tip>
+          <Tip text={filter === 'all' ? `${t('help.grid.acceptShown')} ${t('help.grid.pickFilterFirst')}` : t('help.grid.acceptShown')}>
+            <button
+              type="button"
+              disabled={filter === 'all' || counts[filter] === 0}
+              onClick={() => setConfirm({ what: 'shown', rows: reviewRows('shown') })}
+              className="rounded-md bg-white px-2 py-1 text-xs font-medium text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50 disabled:opacity-40"
+            >
+              {t('grid.acceptShown')}
+            </button>
+          </Tip>
+          <Tip text={t('help.grid.keep')}>
+            <button
+              type="button"
+              disabled={selectedCount === 0}
+              onClick={() => {
+                const api = apiRef.current;
+                if (!api) return;
+                const rows = api.getSelectedRows();
+                const keep = !rows.every((u) => u.flags.includes('keep-as-is'));
+                keepMany(rows.map((unit) => ({ file: file.path, unit })), keep);
+                api.refreshCells({ force: true });
+                rerender((x) => x + 1);
+              }}
+              className="rounded-md bg-white px-2 py-1 text-xs font-medium text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50 disabled:opacity-40"
+            >
+              {t('grid.keep')}
+            </button>
+          </Tip>
         </div>
-        <div className="flex flex-wrap items-center gap-1 text-xs text-slate-600" role="group" aria-label="Columns">
-          <span className="mr-1 text-slate-400">Columns</span>
+        <div className="flex flex-wrap items-center gap-1 text-xs text-slate-600" role="group" aria-label={t('grid.columnsLabel')}>
+          <span className="mr-1 text-slate-400">{t('grid.columns')}</span>
           {columns
             .filter((c) => c.colId !== 'target')
-            .map((c) => (
-              <button
-                key={c.colId}
-                type="button"
-                onClick={() => toggle(c.colId!)}
-                aria-pressed={!c.hide}
-                className={`rounded px-1.5 py-0.5 ring-1 ring-inset ${c.hide ? 'text-slate-400 ring-slate-200' : 'bg-slate-100 text-slate-700 ring-slate-300'}`}
-              >
-                {c.colId!.startsWith('ref:') ? c.colId!.slice(4) : c.colId!.startsWith('base:') ? `base ${c.colId!.slice(5)}` : c.colId}
-              </button>
-            ))}
+            .map((c) => {
+              const id = c.colId!;
+              const name = id.startsWith('ref:') ? id.slice(4) : id.startsWith('base:') ? t('grid.toggle.base', { name: id.slice(5) }) : t(`grid.toggle.${id}`);
+              return (
+                <Tip key={id} text={t('help.grid.toggleColumn', { name })}>
+                  <button
+                    type="button"
+                    onClick={() => toggle(id)}
+                    aria-pressed={!c.hide}
+                    className={`rounded px-1.5 py-0.5 ring-1 ring-inset ${c.hide ? 'text-slate-400 ring-slate-200' : 'bg-slate-100 text-slate-700 ring-slate-300'}`}
+                  >
+                    {name}
+                  </button>
+                </Tip>
+              );
+            })}
         </div>
       </div>
       <div className="min-h-0 flex-1">
         <AgGridReact<Unit>
+          key={lang}
+          localeText={localeText}
           theme={theme}
           rowData={file.units}
           columnDefs={columns}
@@ -344,7 +396,7 @@ export function Grid({ file, config, filter, onFilter }: { file: ProjectFile; co
           onCellValueChanged={onChanged}
           onGridReady={(e) => (apiRef.current = e.api)}
           isExternalFilterPresent={() => filterRef.current !== 'all'}
-          doesExternalFilterPass={(node: IRowNode<Unit>) => !!node.data && (FILTERS[filterRef.current]?.test(node.data) ?? true)}
+          doesExternalFilterPass={(node: IRowNode<Unit>) => !!node.data && (FILTERS[filterRef.current]?.(node.data) ?? true)}
           onCellFocused={(e) => {
             const row = e.rowIndex === null || e.rowIndex === undefined ? undefined : e.api.getDisplayedRowAtIndex(e.rowIndex);
             setFocused(row?.data);
@@ -370,17 +422,17 @@ export function Grid({ file, config, filter, onFilter }: { file: ProjectFile; co
       )}
       {confirm && (
         <ConfirmDialog
-          title={confirm.what === 'selected' ? 'Accept the selected rows?' : `Accept all rows shown (${FILTERS[filter]?.label})?`}
-          confirmLabel={`Accept ${confirm.rows.length} rows`}
+          title={confirm.what === 'selected' ? t('grid.confirmSelectedTitle') : t('grid.confirmShownTitle', { filter: filterLabel(t, filter) })}
+          confirmLabel={t('grid.confirmAccept', { count: confirm.rows.length })}
+          confirmHelp={t('help.grid.confirmAccept')}
           onCancel={() => setConfirm(undefined)}
           onConfirm={() => bulkAccept(confirm.rows)}
         >
           {confirm.rows.length === 0 ? (
-            <p>None of these rows is waiting for review, so there is nothing to accept.</p>
+            <p>{t('grid.confirmNone')}</p>
           ) : (
             <p>
-              <b>{confirm.rows.length}</b> rows in review will be marked <b>reviewed</b> with their targets unchanged. Their previous source text and review flags are cleared. Rows not in
-              review are left alone.
+              <Rich text={t('grid.confirmBody', { count: confirm.rows.length })} />
             </p>
           )}
         </ConfirmDialog>

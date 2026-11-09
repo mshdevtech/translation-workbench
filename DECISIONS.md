@@ -5,6 +5,83 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 
 ---
 
+## 2026-11-09 · M3b interface language and help: results and decisions
+
+### Acceptance (§11)
+
+- **Switching to Ukrainian changes all visible text.** Checked in the browser (dev project, 196 files): start screen, header, file list, grid headers, the filter list, bulk buttons, column toggles, the AG Grid filter popup, autoprepare, find and replace with word forms, the import report, settings and the confirm dialog. Numbers follow the language (`1 090/1 090`, `40,2%`).
+  - A script over the page's text and its `title`, `placeholder` and `aria-label` attributes found no English left, apart from data (file paths, keys, game text, language codes, the project name).
+  - Switching back to English works at once, and the choice is remembered after a reload.
+- **Every control has a help popup.** A browser check of the grid, replace, report, settings and dialog views found no `button`, `select`, `input` or `textarea` without `aria-describedby`, among 245 controls in the replace view alone. AG Grid's own controls inside the grid are the exception (see decision 7).
+- **A missing key falls back to English.** This is unit-tested in `apps/desktop/test/i18n.test.ts`: a key that only `en` has is shown in English, with English plural rules; a key no catalog has shows the key itself.
+- **The automated check passes.** `apps/desktop/test/no-literal-strings.test.ts`, with a self-test. See decision 10.
+- **Tests:** 563 core tests and 16 desktop tests pass. Typecheck is clean in core, cli and desktop. The production build works.
+
+### Decisions (within §2 and §8)
+
+1. **Own helper, no library.** `apps/desktop/src/i18n/translate.ts` is about 80 lines, built on `Intl.PluralRules`, `Intl.NumberFormat` and `Intl.DateTimeFormat`.
+   - A library such as i18next plus an ICU plugin would add dependencies for features we do not use.
+   - **Catalogs:** flat JSON, one file per language (`en.json`, `uk.json`). An entry is a string or an object of plural forms keyed by the CLDR categories: English `one`/`other`; Ukrainian `one`/`few`/`many`/`other` (`other` covers fractions, such as "1,5 файлу").
+   - Placeholders are `{name}`. Number parameters are formatted in the interface language.
+   - **Lookup order:** the current language, then English (with English plural rules), then the key itself.
+2. **Plural form follows `count` only.** A message with several numbers takes its plural form from `count`; the other numbers are written as "label: N", for example "rows: 5, files: 2", so Ukrainian never needs case agreement for them.
+3. **Rich text** is limited to `<b>` and `<code>`, which `splitRich` turns into React elements. No HTML is injected.
+4. **Core is language-neutral.**
+   - Core returns `CoreMessage {code, params}`: `LoadReport.warnings`, replace skip and undo reasons (`stale`, `editedAfter`).
+   - Core throws `CoreError(code, params, developerMessage)`, as do `FormatError` and `ProjectConfigError`, which carries one `issues` entry per problem.
+   - The English `.message` stays for developers only: the CLI, logs and tests. **Interpretation:** "core must not contain interface text" is read as "no text the app shows". Removing the English developer messages too would make CLI and test failures unreadable.
+   - Format errors no longer pass English fragments as parameters: `format.tabOrLineBreak` takes `{key, column}`, and `format.endsWithCr` takes `{key}`. The file format does not change.
+   - The UI translates `core.<code>`. It puts the `file` and `line` parameters around the text (`core.at.*`), so no message repeats them.
+   - The CLI prints load warnings as `code {params}`.
+5. **Help popups.**
+   - `Tip` is a CSS popup shown on hover and on keyboard focus, after a 300 ms delay. It is linked with `aria-describedby`. For a `<label>` around a checkbox or radio, the link goes on the input inside it.
+   - Panels get a "?" button (`PanelHelp`). The toolbar `Button` requires a `help` prop.
+   - Grid columns use AG Grid's `headerTooltip`. Stat tiles and table headers can take focus, so their popups work from the keyboard too.
+6. **Options in a native `<select>` cannot show a popup.** The select's own popup explains it and the **current** option instead: for the row filter, a general sentence plus what the chosen filter shows. Each filter and status therefore has a help text (`help.filter.*`, `help.status.*`).
+7. **AG Grid's own texts** come from the catalogs through `localeText` (`ag.*`: the filter popup, overlays, checkbox and pager labels).
+   - The grid is remounted when the language changes, and an open editor is committed first, as on a file switch.
+   - AG Grid's small header icons (filter menu, sort) have no popup of ours. The column's header popup covers the column.
+8. **Language switch.** It is in a Settings popover, reachable from the start screen and the project header.
+   - The choice is stored in `localStorage` (`tw.lang`), per machine, not in `project.yaml`, because it is a user preference and not project data. `<html lang>` follows it.
+   - The native folder dialogs' titles are translated too.
+9. **Status names are shown translated:** "Needs review", "Потребує перевірки". Files, flags and codes keep `needs-review` and so on. The grid's search box also matches the translated status name.
+10. **Automated check** (`no-literal-strings.test.ts`, which parses every file in `src/` with @babel/parser, because TypeScript 7 has no JS compiler API). It fails on:
+    - JSX text with a letter;
+    - a letter in the literal value of a visible attribute (`title`, `placeholder`, `aria-label`, `alt`, `label`, `help`, `text`) or a column property (`headerName`, `headerTooltip`, …);
+    - `{'…'}` or a template literal with a letter as a JSX child;
+    - `new Error('…')` with a letter;
+    - a phrase passed to any other call (string tests and logging excepted), which catches dialog titles;
+    - `t('key')` with a key missing from `en.json`;
+    - a control outside a `Tip`, a `Button` without `help`, or a column without `headerTooltip`.
+
+    `i18n.test.ts` also checks that:
+    - the Ukrainian catalog has exactly the English keys with the same `{params}`, and plural entries have the forms their language needs;
+    - every key the UI builds at run time exists (statuses, filters, columns, `ag.*`);
+    - every code that core and the UI produce has a `core.<code>` text. The codes are scanned from the sources.
+11. **Shown as data, not translated:** file paths, keys, game text, language and reference ids, base names, the project name, and the detail of an unexpected error (OS or Rust text). The app name "Translation Workbench" is in the catalog but is the same in both languages, and the window title stays in `tauri.conf.json`.
+
+### Ukrainian terms used (for the owner's review)
+
+| English | Ukrainian |
+| --- | --- |
+| source | Оригінал |
+| target | Переклад |
+| key | Ключ |
+| base | Базовий переклад (changed from "База" at the owner's request) |
+| reference (language) | Довідкова мова |
+| translation memory (TM) | Пам'ять перекладів (ПП) |
+| review queue | Черга перевірки |
+| fuzzy match / proposal | Нечіткий збіг |
+| hit (find and replace) | Входження |
+| word forms / stem | Словоформи / Основа |
+| autoprepare | Автопідготовка |
+| keep as is | Залишити як є |
+| work file | Робочий файл |
+| empty policy | Правило для порожніх |
+| statuses: untranslated, inherited, mt, edited, reviewed, needs-review | Неперекладено, Успадковано, Машинна чернетка, Відредаговано, Перевірено, Потребує перевірки |
+
+---
+
 ## 2026-11-05 · M3 autoprepare and TM: results and decisions
 
 ### Acceptance (§11)

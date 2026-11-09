@@ -12,6 +12,7 @@
 // and the operation is appended to .cache/replace/log.jsonl. Undo puts the snapshots back
 // byte for byte, or reverts row by row where a row was edited after the replace.
 import { joinPath, type ProjectFs } from './fs.ts';
+import { CoreError } from './messages.ts';
 import { sourceHash } from './hash.ts';
 import type { Status, Unit } from './model.ts';
 import { type Project, toWorkRows, workFilePath } from './project.ts';
@@ -126,11 +127,11 @@ export function parsePairs(text: string): ReplacePair[] {
     if (line === '' || line.startsWith('#')) return;
     const m = /^(.*?)\s*(?:=>|->|→|=)\s*(.*)$/.exec(line);
     const find = m?.[1]?.trim() ?? '';
-    if (!m || find === '') throw new Error(`line ${i + 1}: write a pair as "find = replace"`);
+    if (!m || find === '') throw new CoreError('replace.pairFormat', { line: i + 1 }, `line ${i + 1}: write a pair as "find = replace"`);
     const replace = m[2]!.trim();
-    if (protectedSpans(find).length > 0 || /[\t\u0001]/.test(find)) throw new Error(`line ${i + 1}: "${find}" contains markup, which is never replaced`);
+    if (protectedSpans(find).length > 0 || /[\t\u0001]/.test(find)) throw new CoreError('replace.markupInFind', { line: i + 1, find }, `line ${i + 1}: "${find}" contains markup, which is never replaced`);
     const k = find.toLocaleLowerCase();
-    if (seen.has(k)) throw new Error(`line ${i + 1}: "${find}" appears twice`);
+    if (seen.has(k)) throw new CoreError('replace.duplicateFind', { line: i + 1, find }, `line ${i + 1}: "${find}" appears twice`);
     seen.add(k);
     pairs.push({ find, replace });
   });
@@ -263,7 +264,7 @@ export async function applyReplace(
       const rowHits = byRow.get(`${file.path}\u0000${u.key}`);
       if (!rowHits) continue;
       if (rowHits.some((h) => h.target !== u.target)) {
-        skipped.push({ file: file.path, key: u.key, reason: 'target changed since the preview' });
+        skipped.push({ file: file.path, key: u.key, reason: 'stale' });
         continue;
       }
       const sorted = [...rowHits].sort((a, b) => b.start - a.start);
@@ -317,8 +318,8 @@ export interface UndoResult {
  */
 export async function undoReplace(fs: ProjectFs, _project: Project, id: string): Promise<UndoResult> {
   const entry = (await readReplaceLog(fs)).find((e) => e.id === id);
-  if (!entry) throw new Error(`no replace with id ${id} in the log`);
-  if (entry.undone) throw new Error(`replace ${id} is already undone`);
+  if (!entry) throw new CoreError('replace.unknownId', { id }, `no replace with id ${id} in the log`);
+  if (entry.undone) throw new CoreError('replace.alreadyUndone', { id }, `replace ${id} is already undone`);
   const result: UndoResult = { restoredFiles: 0, revertedRows: 0, conflicts: [] };
   for (const f of entry.files) {
     const current = await readOrNull(fs, f.work);
@@ -336,7 +337,7 @@ export async function undoReplace(fs: ProjectFs, _project: Project, id: string):
         rows.set(c.key, c.before);
         result.revertedRows++;
       } else {
-        result.conflicts.push({ file: c.file, key: c.key, reason: 'edited after the replace; kept' });
+        result.conflicts.push({ file: c.file, key: c.key, reason: 'editedAfter' });
       }
     }
     await fs.write(f.work, writeWorkFile([...rows.values()]));

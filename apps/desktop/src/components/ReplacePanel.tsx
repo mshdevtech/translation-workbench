@@ -6,10 +6,13 @@
 import {
   applyReplace,
   type ApplyResult,
+  CoreError,
+  type CoreMessage,
   defaultStemLength,
   discoverForms,
   findHits,
   type Hit,
+  messageOf,
   parsePairs,
   type Project,
   readReplaceLog,
@@ -21,9 +24,11 @@ import {
   type Status,
   suggestReplacement,
   undoReplace,
+  type UndoResult,
   type WordForm,
 } from '@tw/core';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { PanelHelp, Rich, Tip, useI18n } from '../i18n/index.tsx';
 import { useStore } from '../store.ts';
 import { GameText } from './cells.tsx';
 import { shortName } from './FileList.tsx';
@@ -39,9 +44,15 @@ interface FormRow {
   replacement: string;
 }
 
+/** A message the panel shows; the code is translated as core.<code>. The English text is for developers. */
+const fail = (code: string, params: Record<string, string | number> = {}): never => {
+  throw new CoreError(code, params, code);
+};
+
 const input = 'rounded-md border border-slate-300 px-2 py-1 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100';
 
 export function ReplacePanel({ project, currentFile, onClose }: { project: Project; currentFile: string | undefined; onClose: () => void }) {
+  const { t, n, m, date } = useI18n();
   const { fs, flush, reload } = useStore();
   const [mode, setMode] = useState<'forms' | 'pairs'>('forms');
   // Word forms (M2d)
@@ -63,11 +74,11 @@ export function ReplacePanel({ project, currentFile, onClose }: { project: Proje
   const [hits, setHits] = useState<Hit[] | undefined>();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [showAll, setShowAll] = useState(false);
-  const [error, setError] = useState<string | undefined>();
+  const [error, setError] = useState<CoreMessage | undefined>();
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<ApplyResult | undefined>();
   const [history, setHistory] = useState<ReplaceLogEntry[]>([]);
-  const [undoNote, setUndoNote] = useState<string | undefined>();
+  const [undone, setUndone] = useState<UndoResult | undefined>();
 
   const refreshHistory = useCallback(async () => {
     if (fs) setHistory((await readReplaceLog(fs)).reverse().slice(0, 10));
@@ -90,7 +101,7 @@ export function ReplacePanel({ project, currentFile, onClose }: { project: Proje
     setError(undefined);
     setHits(undefined);
     const w = word.trim();
-    if (w === '') return setError('Type a word first, for example "chief".');
+    if (w === '') return setError(messageOf(new CoreError('ui.replace.typeWord', { example: t('replace.wordPlaceholder') }, 'type a word first')));
     await flush();
     const d = discoverForms(current(), w, { stemLength: effectiveStem, scope });
     setStem(d.stem);
@@ -116,7 +127,7 @@ export function ReplacePanel({ project, currentFile, onClose }: { project: Proje
   const addManual = () => {
     const f = manualFind.trim();
     if (f === '') return;
-    if (rows?.some((r) => r.form === f.toLocaleLowerCase())) return setError(`"${f}" is already in the list.`);
+    if (rows?.some((r) => r.form === f.toLocaleLowerCase())) return setError({ code: 'ui.replace.alreadyListed', params: { form: f } });
     setRows([...(rows ?? []), { form: f, ticked: true, replacement: manualReplace.trim() }]);
     setManualFind('');
     setManualReplace('');
@@ -124,9 +135,9 @@ export function ReplacePanel({ project, currentFile, onClose }: { project: Proje
 
   const pairsFromForms = (): ReplacePair[] => {
     const ticked = (rows ?? []).filter((r) => r.ticked);
-    if (ticked.length === 0) throw new Error('Tick at least one form.');
+    if (ticked.length === 0) fail('ui.replace.tickForm');
     const missing = ticked.filter((r) => r.replacement.trim() === '');
-    if (missing.length > 0) throw new Error(`Type a replacement for: ${missing.map((r) => r.form).join(', ')}.`);
+    if (missing.length > 0) fail('ui.replace.missingReplacement', { forms: missing.map((r) => r.form).join(', ') });
     // parsePairs validates (markup in a find, duplicates); build the same text it reads.
     return parsePairs(ticked.map((r) => `${r.form} = ${r.replacement.trim()}`).join('\n'));
   };
@@ -134,10 +145,10 @@ export function ReplacePanel({ project, currentFile, onClose }: { project: Proje
   const preview = async () => {
     setError(undefined);
     setResult(undefined);
-    setUndoNote(undefined);
+    setUndone(undefined);
     try {
       const p = mode === 'forms' ? pairsFromForms() : parsePairs(pairsText);
-      if (p.length === 0) throw new Error('Write at least one pair, such as "chief = warlord".');
+      if (p.length === 0) fail('ui.replace.noPairs', { example: t('replace.pairExample') });
       await flush();
       const found = findHits(current(), p, options, scope);
       setPairs(p);
@@ -145,7 +156,7 @@ export function ReplacePanel({ project, currentFile, onClose }: { project: Proje
       setSelected(new Set(found.map((h) => h.id)));
       setShowAll(false);
     } catch (e) {
-      setError((e as Error).message);
+      setError(messageOf(e));
       setHits(undefined);
     }
   };
@@ -162,7 +173,7 @@ export function ReplacePanel({ project, currentFile, onClose }: { project: Proje
       await reload();
       await refreshHistory();
     } catch (e) {
-      setError((e as Error).message);
+      setError(messageOf(e));
     } finally {
       setBusy(false);
     }
@@ -177,14 +188,9 @@ export function ReplacePanel({ project, currentFile, onClose }: { project: Proje
       await reload();
       await refreshHistory();
       setResult(undefined);
-      setUndoNote(
-        `Undone: ${u.restoredFiles} work files restored byte for byte` +
-          (u.revertedRows ? `, ${u.revertedRows} rows reverted one by one` : '') +
-          (u.conflicts.length ? `; ${u.conflicts.length} rows edited after the replace were kept (${u.conflicts.map((c) => c.key).slice(0, 3).join(', ')}${u.conflicts.length > 3 ? '…' : ''})` : '') +
-          '.',
-      );
+      setUndone(u);
     } catch (e) {
-      setError((e as Error).message);
+      setError(messageOf(e));
     } finally {
       setBusy(false);
     }
@@ -201,37 +207,39 @@ export function ReplacePanel({ project, currentFile, onClose }: { project: Proje
   const files = hits ? new Set(hits.map((h) => h.file)).size : 0;
   const shown = hits ? (showAll ? hits : hits.slice(0, SHOWN)) : [];
   const tickedCount = rows?.filter((r) => r.ticked).length ?? 0;
+  const conflictKeys = undone ? undone.conflicts.map((c) => c.key).slice(0, 3).join(', ') + (undone.conflicts.length > 3 ? '…' : '') : '';
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-white">
       <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 px-4 py-2">
-        <h2 className="text-sm font-semibold text-slate-900">Find and replace in targets</h2>
-        <div role="tablist" aria-label="How to choose the words" className="flex rounded-md ring-1 ring-slate-300">
-          {(
-            [
-              ['forms', 'Find word forms'],
-              ['pairs', 'Pairs'],
-            ] as const
-          ).map(([m, label]) => (
-            <button
-              key={m}
-              type="button"
-              role="tab"
-              aria-selected={mode === m}
-              onClick={() => {
-                setMode(m);
-                setHits(undefined);
-                setError(undefined);
-              }}
-              className={`px-2.5 py-1 text-xs font-medium first:rounded-l-md last:rounded-r-md ${mode === m ? 'bg-slate-800 text-white' : 'bg-white text-slate-700 hover:bg-slate-50'}`}
-            >
-              {label}
-            </button>
+        <h2 className="text-sm font-semibold text-slate-900">{t('replace.title')}</h2>
+        <PanelHelp text={t('help.replace.panel')} label={t('common.whatIsThis')} />
+        <div role="tablist" aria-label={t('replace.modeLabel')} className="flex rounded-md ring-1 ring-slate-300">
+          {(['forms', 'pairs'] as const).map((md) => (
+            <Tip key={md} text={t(`help.replace.mode.${md}`)}>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === md}
+                onClick={() => {
+                  setMode(md);
+                  setHits(undefined);
+                  setError(undefined);
+                }}
+                className={`px-2.5 py-1 text-xs font-medium ${md === 'forms' ? 'rounded-l-md' : 'rounded-r-md'} ${mode === md ? 'bg-slate-800 text-white' : 'bg-white text-slate-700 hover:bg-slate-50'}`}
+              >
+                {t(`replace.mode.${md}`)}
+              </button>
+            </Tip>
           ))}
         </div>
-        <button type="button" onClick={onClose} className="ml-auto text-sm text-slate-600 underline">
-          Back to the grid
-        </button>
+        <span className="ml-auto">
+          <Tip text={t('help.common.backToGrid')} align="end">
+            <button type="button" onClick={onClose} className="text-sm text-slate-600 underline">
+              {t('common.backToGrid')}
+            </button>
+          </Tip>
+        </span>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3 text-sm">
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
@@ -239,194 +247,232 @@ export function ReplacePanel({ project, currentFile, onClose }: { project: Proje
             <div className="space-y-2">
               <div className="flex flex-wrap items-end gap-3">
                 <label className="block">
-                  <span className="text-xs font-medium text-slate-700">Word</span>
-                  <input
-                    value={word}
-                    onChange={(e) => {
-                      setWord(e.target.value);
-                      setStemLength(undefined);
-                    }}
-                    onKeyDown={(e) => e.key === 'Enter' && void listForms()}
-                    placeholder="chief"
-                    aria-label="Word"
-                    className={`mt-1 block w-44 ${input}`}
-                  />
+                  <span className="text-xs font-medium text-slate-700">{t('replace.word')}</span>
+                  <Tip text={t('help.replace.word')} block>
+                    <input
+                      value={word}
+                      onChange={(e) => {
+                        setWord(e.target.value);
+                        setStemLength(undefined);
+                      }}
+                      onKeyDown={(e) => e.key === 'Enter' && void listForms()}
+                      placeholder={t('replace.wordPlaceholder')}
+                      aria-label={t('replace.word')}
+                      className={`mt-1 block w-44 ${input}`}
+                    />
+                  </Tip>
                 </label>
                 <div>
-                  <span className="text-xs font-medium text-slate-700">Stem</span>
+                  <span className="text-xs font-medium text-slate-700">{t('replace.stem')}</span>
                   <div className="mt-1 flex items-center gap-1">
-                    <button
-                      type="button"
-                      aria-label="Shorter stem"
-                      disabled={effectiveStem <= 1}
-                      onClick={() => setStemLength(Math.max(1, effectiveStem - 1))}
-                      className="h-7 w-7 rounded-md ring-1 ring-slate-300 disabled:opacity-40"
-                    >
-                      −
-                    </button>
-                    <code className="min-w-16 rounded bg-slate-100 px-2 py-1 text-center text-[13px]" aria-live="polite" aria-label="Stem">
+                    <Tip text={t('help.replace.shorterStem')}>
+                      <button
+                        type="button"
+                        aria-label={t('replace.shorterStem')}
+                        disabled={effectiveStem <= 1}
+                        onClick={() => setStemLength(Math.max(1, effectiveStem - 1))}
+                        className="h-7 w-7 rounded-md ring-1 ring-slate-300 disabled:opacity-40"
+                      >
+                        −
+                      </button>
+                    </Tip>
+                    <code className="min-w-16 rounded bg-slate-100 px-2 py-1 text-center text-[13px]" aria-live="polite" aria-label={t('replace.stem')}>
                       {[...word.trim()].slice(0, effectiveStem).join('') || '—'}
                     </code>
-                    <button
-                      type="button"
-                      aria-label="Longer stem"
-                      disabled={effectiveStem >= [...word.trim()].length}
-                      onClick={() => setStemLength(Math.min([...word.trim()].length, effectiveStem + 1))}
-                      className="h-7 w-7 rounded-md ring-1 ring-slate-300 disabled:opacity-40"
-                    >
-                      +
-                    </button>
+                    <Tip text={t('help.replace.longerStem')}>
+                      <button
+                        type="button"
+                        aria-label={t('replace.longerStem')}
+                        disabled={effectiveStem >= [...word.trim()].length}
+                        onClick={() => setStemLength(Math.min([...word.trim()].length, effectiveStem + 1))}
+                        className="h-7 w-7 rounded-md ring-1 ring-slate-300 disabled:opacity-40"
+                      >
+                        +
+                      </button>
+                    </Tip>
                   </div>
                 </div>
                 <label className="block">
-                  <span className="text-xs font-medium text-slate-700">Replacement for the word</span>
-                  <input
-                    value={replacementWord}
-                    onChange={(e) => setReplacementWord(e.target.value)}
-                    placeholder="warlord"
-                    aria-label="Replacement for the word"
-                    className={`mt-1 block w-44 ${input}`}
-                  />
+                  <span className="text-xs font-medium text-slate-700">{t('replace.replacementWord')}</span>
+                  <Tip text={t('help.replace.replacementWord')} block>
+                    <input
+                      value={replacementWord}
+                      onChange={(e) => setReplacementWord(e.target.value)}
+                      placeholder={t('replace.replacementPlaceholder')}
+                      aria-label={t('replace.replacementWord')}
+                      className={`mt-1 block w-44 ${input}`}
+                    />
+                  </Tip>
                 </label>
-                <button type="button" onClick={() => void listForms()} className="rounded-md bg-slate-800 px-3 py-1.5 text-sm font-medium text-white shadow-sm hover:bg-slate-900">
-                  List forms
-                </button>
+                <Tip text={t('help.replace.listForms')}>
+                  <button type="button" onClick={() => void listForms()} className="rounded-md bg-slate-800 px-3 py-1.5 text-sm font-medium text-white shadow-sm hover:bg-slate-900">
+                    {t('replace.listForms')}
+                  </button>
+                </Tip>
               </div>
-              <p className="text-[11px] text-slate-500">
-                Lists every word in the target text that starts with the stem. Tick the forms that belong to the word and give each a replacement; forms with no shared stem can be
-                added by hand. No dictionary is used, so check every form.
-              </p>
+              <p className="text-[11px] text-slate-500">{t('replace.formsNote')}</p>
             </div>
           ) : (
             <label className="block">
-              <span className="text-xs font-medium text-slate-700">Pairs, one per line: every word form you want replaced</span>
-              <textarea
-                value={pairsText}
-                onChange={(e) => setPairsText(e.target.value)}
-                rows={6}
-                spellCheck={false}
-                placeholder={"chief = warlord\nchiefs = warlords\nchief's = warlord's"}
-                aria-label="Replacement pairs"
-                className={`mt-1 w-full font-mono text-[13px] ${input}`}
-              />
-              <span className="text-[11px] text-slate-500">Whole words only. The case of each hit is kept (chief → warlord, Chief → Warlord, CHIEF → WARLORD). Keys and markup are never changed.</span>
+              <span className="text-xs font-medium text-slate-700">{t('replace.pairsLabel')}</span>
+              <Tip text={t('help.replace.pairs')} block>
+                <textarea
+                  value={pairsText}
+                  onChange={(e) => setPairsText(e.target.value)}
+                  rows={6}
+                  spellCheck={false}
+                  placeholder={t('replace.pairsPlaceholder')}
+                  aria-label={t('replace.pairsAria')}
+                  className={`mt-1 w-full font-mono text-[13px] ${input}`}
+                />
+              </Tip>
+              <span className="text-[11px] text-slate-500">{t('replace.pairsNote')}</span>
             </label>
           )}
 
           <div className="space-y-3">
             <fieldset>
-              <legend className="text-xs font-medium text-slate-700">Search in</legend>
+              <legend className="text-xs font-medium text-slate-700">{t('replace.searchIn')}</legend>
               <div className="mt-1 flex flex-wrap items-center gap-3 text-xs">
-                <label className="flex items-center gap-1.5">
-                  <input type="radio" name="where" checked={where === 'all'} onChange={() => setWhere('all')} /> All files
-                </label>
-                <label className="flex items-center gap-1.5">
-                  <input type="radio" name="where" checked={where === 'file'} onChange={() => setWhere('file')} disabled={!currentFile} /> This file
-                  {currentFile && <span className="text-slate-500">({shortName(currentFile).name})</span>}
-                </label>
-                <label className="flex items-center gap-1.5">
-                  <input type="radio" name="where" checked={where === 'path'} onChange={() => setWhere('path')} /> Files whose path contains
-                </label>
-                <input
-                  value={pathFilter}
-                  onChange={(e) => {
-                    setPathFilter(e.target.value);
-                    setWhere('path');
-                  }}
-                  aria-label="Path filter"
-                  placeholder="e.g. units"
-                  className="w-32 rounded-md border border-slate-300 px-2 py-0.5 text-xs"
-                />
+                <Tip text={t('help.replace.where.all')}>
+                  <label className="flex items-center gap-1.5">
+                    <input type="radio" name="where" checked={where === 'all'} onChange={() => setWhere('all')} /> {t('replace.where.all')}
+                  </label>
+                </Tip>
+                <Tip text={t('help.replace.where.file')}>
+                  <label className="flex items-center gap-1.5">
+                    <input type="radio" name="where" checked={where === 'file'} onChange={() => setWhere('file')} disabled={!currentFile} /> {t('replace.where.file')}
+                    {currentFile && <span className="text-slate-500">{t('common.inParens', { text: shortName(currentFile).name })}</span>}
+                  </label>
+                </Tip>
+                <Tip text={t('help.replace.where.path')}>
+                  <label className="flex items-center gap-1.5">
+                    <input type="radio" name="where" checked={where === 'path'} onChange={() => setWhere('path')} /> {t('replace.where.path')}
+                  </label>
+                </Tip>
+                <Tip text={t('help.replace.pathFilter')}>
+                  <input
+                    value={pathFilter}
+                    onChange={(e) => {
+                      setPathFilter(e.target.value);
+                      setWhere('path');
+                    }}
+                    aria-label={t('replace.pathFilter')}
+                    placeholder={t('replace.pathPlaceholder')}
+                    className="w-32 rounded-md border border-slate-300 px-2 py-0.5 text-xs"
+                  />
+                </Tip>
               </div>
             </fieldset>
             <fieldset>
-              <legend className="text-xs font-medium text-slate-700">Rows with status</legend>
+              <legend className="text-xs font-medium text-slate-700">{t('replace.statuses')}</legend>
               <div className="mt-1 flex flex-wrap gap-3 text-xs">
                 {SEARCHABLE.map((s) => (
-                  <label key={s} className="flex items-center gap-1.5">
-                    <input
-                      type="checkbox"
-                      checked={statuses.has(s)}
-                      onChange={() => {
-                        const next = new Set(statuses);
-                        if (next.has(s)) next.delete(s);
-                        else next.add(s);
-                        setStatuses(next);
-                      }}
-                    />
-                    {s}
-                  </label>
+                  <Tip key={s} text={t('help.replace.status', { status: t(`status.${s}`) })}>
+                    <label className="flex items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={statuses.has(s)}
+                        onChange={() => {
+                          const next = new Set(statuses);
+                          if (next.has(s)) next.delete(s);
+                          else next.add(s);
+                          setStatuses(next);
+                        }}
+                      />
+                      {t(`status.${s}`)}
+                    </label>
+                  </Tip>
                 ))}
               </div>
             </fieldset>
-            <label className="flex items-center gap-1.5 text-xs">
-              <input type="checkbox" checked={matchCase} onChange={(e) => setMatchCase(e.target.checked)} />
-              Match case exactly (and insert the replacement as typed)
-            </label>
+            <Tip text={t('help.replace.matchCase')}>
+              <label className="flex items-center gap-1.5 text-xs">
+                <input type="checkbox" checked={matchCase} onChange={(e) => setMatchCase(e.target.checked)} />
+                {t('replace.matchCase')}
+              </label>
+            </Tip>
             {mode === 'pairs' && (
-              <button type="button" onClick={() => void preview()} className="rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white shadow-sm hover:bg-blue-700">
-                Preview
-              </button>
+              <div>
+                <Tip text={t('help.replace.preview')}>
+                  <button type="button" onClick={() => void preview()} className="rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white shadow-sm hover:bg-blue-700">
+                    {t('replace.preview')}
+                  </button>
+                </Tip>
+              </div>
             )}
           </div>
         </div>
 
         {mode === 'forms' && rows && (
-          <section className="mt-4" aria-label="Word forms">
+          <section className="mt-4" aria-label={t('replace.formsSection')}>
             <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 pb-2">
               <p className="text-sm text-slate-800">
-                <b>{rows.filter((r) => r.info).length}</b> forms start with <code className="rounded bg-slate-100 px-1">{stem}</code> · <b>{tickedCount}</b> ticked
+                <Rich text={t('replace.formsFound', { count: rows.filter((r) => r.info).length, stem, ticked: tickedCount })} />
               </p>
-              <button type="button" className="text-xs underline" onClick={fillSuggestions} disabled={replacementWord.trim() === ''}>
-                Fill empty replacements from “{replacementWord.trim() || '…'}”
-              </button>
-              <button
-                type="button"
-                onClick={() => void preview()}
-                className="ml-auto rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white shadow-sm hover:bg-blue-700 disabled:opacity-50"
-                disabled={tickedCount === 0}
-              >
-                Preview {tickedCount} forms
-              </button>
+              <Tip text={t('help.replace.fillSuggestions')}>
+                <button type="button" className="text-xs underline" onClick={fillSuggestions} disabled={replacementWord.trim() === ''}>
+                  {t('replace.fillSuggestions', { word: replacementWord.trim() || '…' })}
+                </button>
+              </Tip>
+              <span className="ml-auto">
+                <Tip text={t('help.replace.previewForms')} align="end">
+                  <button
+                    type="button"
+                    onClick={() => void preview()}
+                    className="rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white shadow-sm hover:bg-blue-700 disabled:opacity-50"
+                    disabled={tickedCount === 0}
+                  >
+                    {t('replace.previewForms', { count: tickedCount })}
+                  </button>
+                </Tip>
+              </span>
             </div>
             {rows.length === 0 ? (
-              <p className="py-3 text-sm text-slate-500">No word in the searched rows starts with “{stem}”. Try a shorter stem.</p>
+              <p className="py-3 text-sm text-slate-500">{t('replace.noForms', { stem })}</p>
             ) : (
               <table className="mt-1 w-full text-[13px]">
                 <thead>
                   <tr className="text-left text-[11px] uppercase tracking-wide text-slate-500">
                     <th className="w-8 py-1" scope="col">
-                      <span className="sr-only">Ticked</span>
+                      <span className="sr-only">{t('replace.col.ticked')}</span>
                     </th>
-                    <th className="py-1" scope="col">Form</th>
-                    <th className="py-1 text-right" scope="col">Hits</th>
-                    <th className="py-1 pl-3" scope="col">Replacement</th>
-                    <th className="py-1 pl-3" scope="col">Example</th>
+                    {(['form', 'hits', 'replacement', 'example'] as const).map((c) => (
+                      <th key={c} className={`py-1 ${c === 'hits' ? 'text-right' : c === 'form' ? '' : 'pl-3'}`} scope="col">
+                        <Tip text={t(`help.replace.col.${c}`)} align={c === 'example' ? 'end' : 'start'}>
+                          <span tabIndex={0}>{t(`replace.col.${c}`)}</span>
+                        </Tip>
+                      </th>
+                    ))}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {rows.map((r, i) => (
                     <tr key={r.form} className={r.ticked ? '' : 'text-slate-400'}>
                       <td className="py-1">
-                        <input type="checkbox" checked={r.ticked} onChange={(e) => setRow(i, { ticked: e.target.checked })} aria-label={`Tick ${r.form}`} />
+                        <Tip text={t('help.replace.tickForm')}>
+                          <input type="checkbox" checked={r.ticked} onChange={(e) => setRow(i, { ticked: e.target.checked })} aria-label={t('replace.tickForm', { form: r.form })} />
+                        </Tip>
                       </td>
                       <td className="py-1">
                         <span className="font-medium">{r.form}</span>
                         {r.info && Object.keys(r.info.variants).length > 1 && (
-                          <span className="ml-1 text-[11px] text-slate-500">({Object.keys(r.info.variants).join(', ')})</span>
+                          <span className="ml-1 text-[11px] text-slate-500">{t('common.inParens', { text: Object.keys(r.info.variants).join(', ') })}</span>
                         )}
-                        {!r.info && <span className="ml-1 text-[11px] text-slate-500">(added by hand)</span>}
+                        {!r.info && <span className="ml-1 text-[11px] text-slate-500">{t('replace.addedByHand')}</span>}
                       </td>
-                      <td className="py-1 text-right tabular-nums" title={r.info ? `${r.info.rows} rows` : undefined}>
-                        {r.info?.count ?? '–'}
+                      <td className="py-1 text-right tabular-nums" title={r.info ? t('replace.inRows', { count: r.info.rows }) : undefined}>
+                        {r.info ? n(r.info.count) : '–'}
                       </td>
                       <td className="py-1 pl-3">
-                        <input
-                          value={r.replacement}
-                          onChange={(e) => setRow(i, { replacement: e.target.value })}
-                          aria-label={`Replacement for ${r.form}`}
-                          className="w-40 rounded border border-slate-300 px-1.5 py-0.5 text-[13px]"
-                        />
+                        <Tip text={t('help.replace.formReplacement')}>
+                          <input
+                            value={r.replacement}
+                            onChange={(e) => setRow(i, { replacement: e.target.value })}
+                            aria-label={t('replace.replacementFor', { form: r.form })}
+                            className="w-40 rounded border border-slate-300 px-1.5 py-0.5 text-[13px]"
+                          />
+                        </Tip>
                       </td>
                       <td className="max-w-0 truncate py-1 pl-3 text-slate-600" title={r.info?.examples.map((x) => `${x.before}${x.match}${x.after}`).join('\n')}>
                         {r.info?.examples[0] && (
@@ -443,113 +489,146 @@ export function ReplacePanel({ project, currentFile, onClose }: { project: Proje
               </table>
             )}
             <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-              <span className="text-slate-600">Add a form by hand:</span>
-              <input value={manualFind} onChange={(e) => setManualFind(e.target.value)} placeholder="form" aria-label="Form to add" className="w-32 rounded border border-slate-300 px-1.5 py-0.5" />
+              <span className="text-slate-600">{t('replace.addByHand')}</span>
+              <Tip text={t('help.replace.manualFind')}>
+                <input
+                  value={manualFind}
+                  onChange={(e) => setManualFind(e.target.value)}
+                  placeholder={t('replace.manualFindPlaceholder')}
+                  aria-label={t('replace.manualFind')}
+                  className="w-32 rounded border border-slate-300 px-1.5 py-0.5"
+                />
+              </Tip>
               <span>→</span>
-              <input
-                value={manualReplace}
-                onChange={(e) => setManualReplace(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && addManual()}
-                placeholder="replacement"
-                aria-label="Replacement for the added form"
-                className="w-32 rounded border border-slate-300 px-1.5 py-0.5"
-              />
-              <button type="button" onClick={addManual} className="rounded bg-white px-2 py-0.5 ring-1 ring-slate-300">
-                Add
-              </button>
+              <Tip text={t('help.replace.manualReplace')}>
+                <input
+                  value={manualReplace}
+                  onChange={(e) => setManualReplace(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && addManual()}
+                  placeholder={t('replace.manualReplacePlaceholder')}
+                  aria-label={t('replace.manualReplace')}
+                  className="w-32 rounded border border-slate-300 px-1.5 py-0.5"
+                />
+              </Tip>
+              <Tip text={t('help.replace.add')}>
+                <button type="button" onClick={addManual} className="rounded bg-white px-2 py-0.5 ring-1 ring-slate-300">
+                  {t('replace.add')}
+                </button>
+              </Tip>
             </div>
           </section>
         )}
 
         {error && (
           <p role="alert" className="mt-3 rounded-md bg-rose-50 px-3 py-2 text-xs text-rose-800 ring-1 ring-rose-200">
-            {error}
+            {m(error)}
           </p>
         )}
         {result && (
           <div role="status" className="mt-3 flex flex-wrap items-center gap-3 rounded-md bg-emerald-50 px-3 py-2 text-xs text-emerald-900 ring-1 ring-emerald-200">
             <span>
-              Replaced {result.applied} hits in {result.rows} rows of {result.files} files. Changed rows are flagged <code>bulk-replace</code>; reviewed rows are now edited.
-              {result.skipped.length > 0 && ` ${result.skipped.length} rows changed since the preview and were skipped.`}
+              <Rich text={t('replace.applied', { count: result.applied, rows: result.rows, files: result.files })} />
+              {result.skipped.length > 0 && <> {t('replace.skippedStale', { count: result.skipped.length })}</>}
             </span>
-            <button type="button" disabled={busy} onClick={() => void undo(result.id)} className="rounded-md bg-white px-2 py-0.5 font-medium ring-1 ring-emerald-300">
-              Undo
-            </button>
+            <Tip text={t('help.replace.undo')}>
+              <button type="button" disabled={busy} onClick={() => void undo(result.id)} className="rounded-md bg-white px-2 py-0.5 font-medium ring-1 ring-emerald-300">
+                {t('replace.undo')}
+              </button>
+            </Tip>
           </div>
         )}
-        {undoNote && (
+        {undone && (
           <p role="status" className="mt-3 rounded-md bg-sky-50 px-3 py-2 text-xs text-sky-900 ring-1 ring-sky-200">
-            {undoNote}
+            {t('replace.undone', { count: undone.restoredFiles })}
+            {undone.revertedRows > 0 && <> {t('replace.undoneReverted', { count: undone.revertedRows })}</>}
+            {undone.conflicts.length > 0 && <> {t('replace.undoneConflicts', { count: undone.conflicts.length, keys: conflictKeys })}</>}
           </p>
         )}
 
         {hits && (
-          <section className="mt-4" aria-label="Preview">
+          <section className="mt-4" aria-label={t('replace.previewSection')}>
             <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 pb-2">
               <p className="text-sm text-slate-800">
-                Preview: <b>{hits.length}</b> hits in {files} files · <b>{selected.size}</b> selected
+                <Rich text={t('replace.previewSummary', { count: hits.length, files, selected: selected.size })} />
               </p>
-              <button type="button" className="text-xs underline" onClick={() => setSelected(new Set(hits.map((h) => h.id)))}>
-                Select all
-              </button>
-              <button type="button" className="text-xs underline" onClick={() => setSelected(new Set())}>
-                Select none
-              </button>
-              <button
-                type="button"
-                disabled={busy || selected.size === 0}
-                onClick={() => void apply()}
-                className="ml-auto rounded-md bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50"
-              >
-                {busy ? 'Applying…' : `Apply ${selected.size} replacements`}
-              </button>
+              <Tip text={t('help.replace.selectAll')}>
+                <button type="button" className="text-xs underline" onClick={() => setSelected(new Set(hits.map((h) => h.id)))}>
+                  {t('replace.selectAll')}
+                </button>
+              </Tip>
+              <Tip text={t('help.replace.selectNone')}>
+                <button type="button" className="text-xs underline" onClick={() => setSelected(new Set())}>
+                  {t('replace.selectNone')}
+                </button>
+              </Tip>
+              <span className="ml-auto">
+                <Tip text={t('help.replace.apply')} align="end">
+                  <button
+                    type="button"
+                    disabled={busy || selected.size === 0}
+                    onClick={() => void apply()}
+                    className="rounded-md bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50"
+                  >
+                    {busy ? t('replace.applying') : t('replace.apply', { count: selected.size })}
+                  </button>
+                </Tip>
+              </span>
             </div>
             {hits.length === 0 ? (
-              <p className="py-3 text-sm text-slate-500">No hits.</p>
+              <p className="py-3 text-sm text-slate-500">{t('replace.noHits')}</p>
             ) : (
               <ul className="divide-y divide-slate-100">
                 {shown.map((h) => (
                   <li key={h.id}>
-                    <label className="flex cursor-pointer items-start gap-2 py-1.5">
-                      <input type="checkbox" className="mt-1" checked={selected.has(h.id)} onChange={() => toggleHit(h.id)} />
-                      <span className="w-48 shrink-0 truncate font-mono text-[11px] text-slate-500" title={`${h.file} · ${h.key}`}>
-                        {shortName(h.file).name} · {h.key}
-                      </span>
-                      <span className="min-w-0 flex-1 text-[13px] leading-relaxed">
-                        <GameText text={h.before} className="text-slate-600" />
-                        <del className="mx-px rounded-sm bg-rose-100 text-rose-800">{h.match}</del>
-                        <ins className="mx-px rounded-sm bg-emerald-100 text-emerald-800 no-underline">{h.replacement}</ins>
-                        <GameText text={h.after} className="text-slate-600" />
-                      </span>
-                    </label>
+                    <Tip text={t('help.replace.hit')} block>
+                      <label className="flex w-full cursor-pointer items-start gap-2 py-1.5">
+                        <input type="checkbox" className="mt-1" checked={selected.has(h.id)} onChange={() => toggleHit(h.id)} />
+                        <span className="w-48 shrink-0 truncate font-mono text-[11px] text-slate-500" title={`${h.file} · ${h.key}`}>
+                          {shortName(h.file).name} · {h.key}
+                        </span>
+                        <span className="min-w-0 flex-1 text-[13px] leading-relaxed">
+                          <GameText text={h.before} className="text-slate-600" />
+                          <del className="mx-px rounded-sm bg-rose-100 text-rose-800">{h.match}</del>
+                          <ins className="mx-px rounded-sm bg-emerald-100 text-emerald-800 no-underline">{h.replacement}</ins>
+                          <GameText text={h.after} className="text-slate-600" />
+                        </span>
+                      </label>
+                    </Tip>
                   </li>
                 ))}
               </ul>
             )}
             {!showAll && hits.length > SHOWN && (
-              <button type="button" className="mt-2 text-xs underline" onClick={() => setShowAll(true)}>
-                Show all {hits.length} hits (the selection already covers them)
-              </button>
+              <Tip text={t('help.replace.showAll')}>
+                <button type="button" className="mt-2 text-xs underline" onClick={() => setShowAll(true)}>
+                  {t('replace.showAll', { count: hits.length })}
+                </button>
+              </Tip>
             )}
           </section>
         )}
 
         {history.length > 0 && (
-          <section className="mt-6" aria-label="Replace history">
-            <h3 className="text-xs font-medium uppercase tracking-wide text-slate-500">History (.cache/replace/log.jsonl)</h3>
+          <section className="mt-6" aria-label={t('replace.history')}>
+            <h3 className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-slate-500">
+              {t('replace.history')}
+              <PanelHelp text={t('help.replace.history')} label={t('common.whatIsThis')} />
+            </h3>
             <ul className="mt-1 divide-y divide-slate-100 text-xs">
               {history.map((e) => (
                 <li key={e.id} className="flex flex-wrap items-center gap-3 py-1.5">
-                  <span className="text-slate-500">{new Date(e.at).toLocaleString()}</span>
+                  <span className="text-slate-500">{date(new Date(e.at))}</span>
                   <span className="min-w-0 flex-1 truncate">
-                    {e.pairs.map((p) => `${p.find} → ${p.replace}`).join(', ')}: {e.applied} hits, {e.rows} rows
+                    {t('replace.historyEntry', { pairs: e.pairs.map((p) => `${p.find} → ${p.replace}`).join(', '), count: e.applied, rows: e.rows })}
                   </span>
                   {e.undone ? (
-                    <span className="text-slate-400">undone</span>
+                    <span className="text-slate-400">{t('replace.historyUndone')}</span>
                   ) : (
-                    <button type="button" disabled={busy} onClick={() => void undo(e.id)} className="rounded bg-white px-2 py-0.5 ring-1 ring-slate-300">
-                      Undo
-                    </button>
+                    <Tip text={t('help.replace.undo')} align="end">
+                      <button type="button" disabled={busy} onClick={() => void undo(e.id)} className="rounded bg-white px-2 py-0.5 ring-1 ring-slate-300">
+                        {t('replace.undo')}
+                      </button>
+                    </Tip>
                   )}
                 </li>
               ))}

@@ -2,7 +2,8 @@
 // In a plain browser during development: the dev server's /__tw endpoints (dev-fs-plugin.ts).
 // Both give core the same ProjectFs, so the UI and core code paths are identical.
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import type { ProjectFs, ReadFs } from '@tw/core';
+import { CoreError, type ProjectFs, type ReadFs } from '@tw/core';
+import { i18n } from './i18n/index.tsx';
 
 export interface Backend {
   kind: 'tauri' | 'dev';
@@ -40,12 +41,19 @@ async function pickFolder(title: string): Promise<string | null> {
 
 const tauriBackend: Backend = {
   kind: 'tauri',
-  pick: () => pickFolder('Open a project folder (with project.yaml)'),
+  pick: () => pickFolder(i18n().t('dialog.openProject')),
   async open(path) {
-    const root = await invoke<string>('open_project', { path });
+    let root: string;
+    try {
+      root = await invoke<string>('open_project', { path });
+    } catch (e) {
+      // The Rust shell answers in English; map the common case to its message code (M3b).
+      if (String(e).includes('no project.yaml')) throw new CoreError('project.noYaml', {}, String(e));
+      throw e;
+    }
     return { root, fs: tauriFs };
   },
-  pickNewSource: () => pickFolder('Pick the new source version (a folder laid out like sources/<lang>/)'),
+  pickNewSource: () => pickFolder(i18n().t('dialog.pickNewSource')),
   async openNewSource(path) {
     const root = await invoke<string>('open_external', { path });
     return { root, fs: tauriExternal };
@@ -53,7 +61,7 @@ const tauriBackend: Backend = {
 };
 
 async function ok(res: Response): Promise<Response> {
-  if (!res.ok) throw new Error(await res.text());
+  if (!res.ok) throw new CoreError('ui.backendError', { detail: await res.text() }, 'dev backend error');
   return res;
 }
 
@@ -82,13 +90,13 @@ const devBackend: Backend = {
   },
   async open() {
     const res = await fetch('/__tw/info');
-    if (!res.ok) throw new Error('The dev project is not served. Start the UI with "npm run dev:web", or run it in the desktop app.');
+    if (!res.ok) throw new CoreError('ui.devNotServed', {}, 'the dev project is not served');
     const { root } = (await res.json()) as { root: string };
     return { root, fs: devFs };
   },
   async pickNewSource() {
     const { root } = (await (await ok(await fetch('/__tw/ext-info'))).json()) as { root: string | null };
-    if (!root) throw new Error('No new source is configured for dev mode: set TW_DEV_NEW_SOURCE in .env.web.local.');
+    if (!root) throw new CoreError('ui.devNoNewSource', {}, 'no new source is configured for dev mode');
     return root;
   },
   async openNewSource(path) {
