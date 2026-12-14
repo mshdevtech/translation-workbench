@@ -47,9 +47,28 @@ export interface ProjectConfig {
   credits: CreditConfig[];
   /** `tm` thresholds (§4, §6 step 7), with the spec defaults. */
   tmSettings: TmSettings;
-  /** `deepl` section, kept as read; M5 defines it. */
-  deepl?: unknown;
+  /** `deepl` section (§4 caps, §7), with defaults. */
+  deeplSettings: DeeplSettings;
 }
+
+/** §7: DeepL caps and run defaults, from `deepl:` in project.yaml. */
+export interface DeeplSettings {
+  /** Hard stops in billed characters: per run, per calendar day (UTC), per project (all runs). */
+  caps: { run: number; day: number; project: number };
+  /** Default input language of a run: `source`, or a reference id. */
+  input: string;
+  /** Rows whose input reference is empty are sent from the source instead. */
+  fallbackToSource: boolean;
+  /** The DeepL glossary used read-only: `auto` (the one glossary for the run's language pair), `none`, or a glossary name. */
+  glossary: string;
+}
+
+export const DEFAULT_DEEPL: DeeplSettings = {
+  caps: { run: 20_000, day: 50_000, project: 450_000 },
+  input: 'source',
+  fallbackToSource: true,
+  glossary: 'auto',
+};
 
 /** §6 step 7. Scores are edit-distance ratios; overlaps are shares of the query's trigrams. */
 export interface TmSettings {
@@ -263,6 +282,39 @@ export function parseProjectYaml(text: string): ProjectConfig {
     }
   }
 
+  // deepl (§7)
+  const deeplSettings: DeeplSettings = { ...DEFAULT_DEEPL, caps: { ...DEFAULT_DEEPL.caps } };
+  if (doc.deepl !== undefined) {
+    if (!isObj(doc.deepl)) bad('config.notMapping', { field: 'deepl' }, 'deepl must be a mapping');
+    else {
+      for (const [k, v] of Object.entries(doc.deepl)) {
+        if (k === 'caps') {
+          if (!isObj(v)) {
+            bad('config.notMapping', { field: 'deepl.caps' }, 'deepl.caps must be a mapping');
+            continue;
+          }
+          for (const [c, n] of Object.entries(v)) {
+            if (c !== 'run' && c !== 'day' && c !== 'project') bad('config.unknownField', { field: `deepl.caps.${c}` }, `deepl.caps: unknown field "${c}"`);
+            else if (typeof n !== 'number' || !Number.isInteger(n) || n < 0) bad('config.notCount', { field: `deepl.caps.${c}` }, `deepl.caps.${c} must be a whole number of characters`);
+            else deeplSettings.caps[c] = n;
+          }
+        } else if (k === 'input') {
+          const s = scalar(v);
+          if (s === undefined || (s !== 'source' && !reference.some((r) => r.id === s))) {
+            bad('config.unknownReference', { field: 'deepl.input', value: String(v) }, `deepl.input "${String(v)}" must be source or a declared reference`);
+          } else deeplSettings.input = s;
+        } else if (k === 'fallback_to_source') {
+          if (typeof v !== 'boolean') bad('config.notBoolean', { field: 'deepl.fallback_to_source' }, 'deepl.fallback_to_source must be true or false');
+          else deeplSettings.fallbackToSource = v;
+        } else if (k === 'glossary') {
+          const s = scalar(v);
+          if (s === undefined || s.trim() === '') bad('config.required', { field: 'deepl.glossary' }, 'deepl.glossary must be auto, none or a glossary name');
+          else deeplSettings.glossary = s.trim();
+        } else bad('config.unknownField', { field: `deepl.${k}` }, `deepl: unknown field "${k}"`);
+      }
+    }
+  }
+
   if (problems.length > 0) throw new ProjectConfigError(problems, issues);
   const config: ProjectConfig = {
     game,
@@ -273,9 +325,9 @@ export function parseProjectYaml(text: string): ProjectConfig {
     emptyPolicy: policy as EmptyPolicy,
     credits,
     tmSettings,
+    deeplSettings,
   };
   if (emptyReference !== undefined) config.emptyReference = emptyReference;
-  if (doc.deepl !== undefined) config.deepl = doc.deepl;
   return config;
 }
 

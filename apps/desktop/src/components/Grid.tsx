@@ -31,6 +31,7 @@ import { FILTERS, filterHelp, filterLabel, isFuzzyFlag } from './filters.ts';
 import { QaCell, SourceCell, StatusCell, TargetCell, TextCell } from './cells.tsx';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
 import { DiffPanel, renamedFrom } from './DiffPanel.tsx';
+import { DraftPanel } from './DraftPanel.tsx';
 import { QaPanel } from './QaPanel.tsx';
 import { TmPanel } from './TmPanel.tsx';
 
@@ -106,6 +107,13 @@ export function Grid({
   const [selectedCount, setSelectedCount] = useState(0);
   const [confirm, setConfirm] = useState<{ what: 'selected' | 'shown'; rows: Unit[] } | undefined>();
   useEffect(() => setFocused(undefined), [file]);
+  const acceptDrafts = useStore((s) => s.acceptDrafts);
+  const [selectedDrafts, setSelectedDrafts] = useState(0);
+  const [draftConfirm, setDraftConfirm] = useState<Unit[] | undefined>();
+  const focusedRef = useRef<Unit | undefined>(undefined);
+  focusedRef.current = focused;
+  // The DeepL column shows only when this file has drafts (§7 step 7, §8 grid columns).
+  const hasDrafts = file.units.some((u) => u.mt.deepl);
   const searchRef = useRef<HTMLInputElement>(null);
   const filterRef = useRef(filter);
   filterRef.current = filter;
@@ -117,6 +125,11 @@ export function Grid({
         searchRef.current?.focus();
         searchRef.current?.select();
       }
+      // §8: Ctrl+Enter takes the draft of the focused row (not while a cell is being edited).
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && focusedRef.current?.mt.deepl && (apiRef.current?.getEditingCells().length ?? 0) === 0) {
+        e.preventDefault();
+        takeDrafts([focusedRef.current]);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -124,6 +137,18 @@ export function Grid({
 
   // Commit an open editor before this grid goes away (file switch), while its events still work.
   const apiRef = useRef<GridApi<Unit> | null>(null);
+
+  /** Takes the DeepL drafts of these rows into their targets (status mt, origin deepl). */
+  const takeDrafts = (rows: Unit[]) => {
+    acceptDrafts(rows.map((unit) => ({ file: file.path, unit })));
+    const api = apiRef.current;
+    if (api) {
+      api.refreshCells({ force: true });
+      api.onFilterChanged();
+      setSelectedDrafts(api.getSelectedRows().filter((u) => u.mt.deepl && u.target !== u.mt.deepl).length);
+    }
+    rerender((x) => x + 1);
+  };
   useEffect(() => () => apiRef.current?.stopEditing(false), []);
 
   const columns = useMemo(() => {
@@ -156,6 +181,7 @@ export function Grid({
         textCol(`ref:${r.id}`, t('grid.col.ref', { id: r.id, lang: r.lang }), t('help.grid.col.ref', { id: r.id }), (u) => u.refs[r.id]),
       ),
       ...config.bases.map((b) => textCol(`base:${b.name}`, t('grid.col.base', { name: b.name }), t('help.grid.col.base', { name: b.name }), (u) => u.bases[b.name])),
+      ...(hasDrafts ? [textCol('mt:deepl', t('grid.col.deepl'), t('help.grid.col.deepl'), (u) => u.mt.deepl)] : []),
       {
         colId: 'target',
         field: 'target',
@@ -226,7 +252,7 @@ export function Grid({
       },
     ];
     return all.map((c) => ({ ...c, hide: hidden.has(c.colId!) }));
-  }, [config, hidden, changed, file.path, t, m, qaOf]);
+  }, [config, hidden, changed, file.path, t, m, qaOf, hasDrafts]);
 
   const toggle = (id: string) => {
     const next = new Set(hidden);
@@ -357,6 +383,18 @@ export function Grid({
               {t('grid.acceptShown')}
             </button>
           </Tip>
+          {hasDrafts && (
+            <Tip text={t('help.grid.acceptDrafts')}>
+              <button
+                type="button"
+                disabled={selectedDrafts === 0}
+                onClick={() => setDraftConfirm(apiRef.current?.getSelectedRows().filter((u) => u.mt.deepl && u.target !== u.mt.deepl) ?? [])}
+                className="rounded-md bg-white px-2 py-1 text-xs font-medium text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50 disabled:opacity-40"
+              >
+                {t('grid.acceptDrafts', { count: n(selectedDrafts) })}
+              </button>
+            </Tip>
+          )}
           <Tip text={t('help.grid.keep')}>
             <button
               type="button"
@@ -382,7 +420,13 @@ export function Grid({
             .filter((c) => c.colId !== 'target')
             .map((c) => {
               const id = c.colId!;
-              const name = id.startsWith('ref:') ? id.slice(4) : id.startsWith('base:') ? t('grid.toggle.base', { name: id.slice(5) }) : t(`grid.toggle.${id}`);
+              const name = id.startsWith('ref:')
+                ? id.slice(4)
+                : id.startsWith('base:')
+                  ? t('grid.toggle.base', { name: id.slice(5) })
+                  : id === 'mt:deepl'
+                    ? t('grid.toggle.deepl')
+                    : t(`grid.toggle.${id}`);
               return (
                 <Tip key={id} text={t('help.grid.toggleColumn', { name })}>
                   <button
@@ -425,10 +469,15 @@ export function Grid({
             setFocused(row?.data);
           }}
           rowSelection={{ mode: 'multiRow', checkboxes: true, headerCheckbox: true, selectAll: 'filtered', enableClickSelection: false }}
-          onSelectionChanged={(e) => setSelectedCount(e.api.getSelectedRows().length)}
+          onSelectionChanged={(e) => {
+            const rows = e.api.getSelectedRows();
+            setSelectedCount(rows.length);
+            setSelectedDrafts(rows.filter((u) => u.mt.deepl && u.target !== u.mt.deepl).length);
+          }}
         />
       </div>
       {focused && <QaPanel unit={focused} />}
+      {focused?.mt.deepl && <DraftPanel unit={focused} onTake={() => takeDrafts([focused])} />}
       {focused && inReview(focused) && <DiffPanel unit={focused} onAccept={accept} />}
       {focused && (
         <TmPanel
@@ -443,6 +492,22 @@ export function Grid({
             rerender((x) => x + 1);
           }}
         />
+      )}
+      {draftConfirm && (
+        <ConfirmDialog
+          title={t('grid.draftsTitle')}
+          confirmLabel={t('grid.draftsConfirm', { count: draftConfirm.length })}
+          confirmHelp={t('help.grid.draftsConfirm')}
+          onCancel={() => setDraftConfirm(undefined)}
+          onConfirm={() => {
+            takeDrafts(draftConfirm);
+            setDraftConfirm(undefined);
+          }}
+        >
+          <p>
+            <Rich text={t('grid.draftsBody', { count: draftConfirm.length })} />
+          </p>
+        </ConfirmDialog>
       )}
       {confirm && (
         <ConfirmDialog

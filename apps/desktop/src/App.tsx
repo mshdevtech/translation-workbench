@@ -6,6 +6,7 @@ import { AutopreparePanel } from './components/AutopreparePanel.tsx';
 import { ConfirmDialog } from './components/ConfirmDialog.tsx';
 import { FileList, Progress, shortName } from './components/FileList.tsx';
 import { Grid } from './components/Grid.tsx';
+import { DeeplPanel } from './components/DeeplPanel.tsx';
 import { QueuePanel } from './components/QueuePanel.tsx';
 import { ReplacePanel } from './components/ReplacePanel.tsx';
 import { Settings } from './components/Settings.tsx';
@@ -234,7 +235,7 @@ function Workspace({ project }: { project: Project }) {
   const version = useStore((s) => s.version);
   const [showReport, setShowReport] = useState(false);
   const [showImport, setShowImport] = useState(false);
-  const [view, setView] = useState<'grid' | 'replace' | 'prepare' | 'queue'>('grid');
+  const [view, setView] = useState<'grid' | 'replace' | 'prepare' | 'queue' | 'deepl'>('grid');
   const [queueFilter, setQueueFilter] = useState('queue');
   const [jump, setJump] = useState<{ key: string; nonce: number } | undefined>();
   const qa = useStore((s) => s.qa);
@@ -311,6 +312,9 @@ function Workspace({ project }: { project: Project }) {
           </Button>
           <Button onClick={() => setView((v) => (v === 'prepare' ? 'grid' : 'prepare'))} aria-pressed={view === 'prepare'} help={t('help.header.autoprepare')}>
             {t('header.autoprepare')}
+          </Button>
+          <Button onClick={() => setView((v) => (v === 'deepl' ? 'grid' : 'deepl'))} aria-pressed={view === 'deepl'} help={t('help.header.deepl')}>
+            {t('header.deepl')}
           </Button>
           <Button onClick={() => setView((v) => (v === 'replace' ? 'grid' : 'replace'))} aria-pressed={view === 'replace'} help={t('help.header.replace')}>
             {t('header.replace')}
@@ -393,6 +397,8 @@ function Workspace({ project }: { project: Project }) {
                 setView('grid');
               }}
             />
+          ) : view === 'deepl' ? (
+            <DeeplPanel project={project} currentFile={file?.path} onClose={() => setView('grid')} />
           ) : view === 'queue' ? (
             <QueuePanel
               project={project}

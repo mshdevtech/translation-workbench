@@ -192,6 +192,98 @@ fn write_file(request: Request<'_>, state: State<'_, ProjectRoot>) -> Result<(),
     })
 }
 
+
+// ---------------------------------------------------------------- DeepL (§7)
+//
+// The only network access of the app. DeepL blocks browser calls (CORS), so core's DeepL module
+// sends its requests through this command. The key is read here and never reaches the webview:
+// from the DEEPL_API_KEY environment variable, else from `.env` in the project folder (which must
+// be git-ignored). Only the paths M5 needs are allowed, with GET, and POST for translate.
+
+fn key_from_env_file(path: &Path) -> Option<String> {
+    let text = fs::read_to_string(path).ok()?;
+    text.lines().find_map(|line| {
+        let value = line.trim().strip_prefix("DEEPL_API_KEY=")?.trim();
+        let value = value.trim_matches(|c| c == '"' || c == '\'');
+        (!value.is_empty()).then(|| value.to_string())
+    })
+}
+
+fn deepl_key(state: &ProjectRoot) -> Result<String, String> {
+    if let Ok(k) = std::env::var("DEEPL_API_KEY") {
+        if !k.trim().is_empty() {
+            return Ok(k.trim().to_string());
+        }
+    }
+    if let Ok(dir) = root(state) {
+        if let Some(k) = key_from_env_file(&dir.join(".env")) {
+            return Ok(k);
+        }
+    }
+    Err("no DeepL key: set DEEPL_API_KEY in the environment or in .env in the project folder".into())
+}
+
+fn is_lang(s: &str) -> bool {
+    !s.is_empty() && s.chars().all(|c| c.is_ascii_lowercase() || c == '-')
+}
+
+/// The same paths as core's DEEPL_PATHS.
+fn deepl_path_allowed(method: &str, path: &str) -> bool {
+    match (method, path) {
+        ("POST", "/v2/translate") => true,
+        ("GET", "/v2/usage") | ("GET", "/v3/glossaries") => true,
+        ("GET", "/v2/languages?type=source") | ("GET", "/v2/languages?type=target") => true,
+        ("GET", p) => {
+            let Some(rest) = p.strip_prefix("/v3/glossaries/") else { return false };
+            let Some((id, query)) = rest.split_once("/entries?") else { return false };
+            if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+                return false;
+            }
+            let Some((s, t)) = query.split_once('&') else { return false };
+            matches!((s.strip_prefix("source_lang="), t.strip_prefix("target_lang=")), (Some(a), Some(b)) if is_lang(a) && is_lang(b))
+        }
+        _ => false,
+    }
+}
+
+#[derive(serde::Serialize)]
+struct DeeplResponse {
+    status: u16,
+    body: String,
+}
+
+static HTTP: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+
+#[tauri::command]
+async fn deepl_request(
+    method: String,
+    path: String,
+    body: Option<String>,
+    state: State<'_, ProjectRoot>,
+) -> Result<DeeplResponse, String> {
+    if !deepl_path_allowed(&method, &path) {
+        return Err(format!("DeepL path not allowed: {method} {path}"));
+    }
+    let key = deepl_key(&state)?;
+    let host = if key.ends_with(":fx") { "https://api-free.deepl.com" } else { "https://api.deepl.com" };
+    let client = HTTP.get_or_init(|| {
+        reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(60))
+            .build()
+            .expect("HTTP client")
+    });
+    let url = format!("{host}{path}");
+    let req = if method == "POST" { client.post(&url) } else { client.get(&url) };
+    let mut req = req.header("Authorization", format!("DeepL-Auth-Key {key}"));
+    if let Some(b) = body {
+        req = req.header("Content-Type", "application/json").body(b);
+    }
+    let res = req.send().await.map_err(|e| format!("DeepL request failed: {e}"))?;
+    let status = res.status().as_u16();
+    let body = res.text().await.map_err(|e| format!("DeepL response unreadable: {e}"))?;
+    Ok(DeeplResponse { status, body })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -248,6 +340,32 @@ mod tests {
         assert_eq!(out, vec!["a/b/c.txt".to_string(), "top.txt".to_string()]);
         fs::remove_dir_all(&dir).unwrap();
     }
+    #[test]
+    fn deepl_allows_only_the_m5_paths() {
+        assert!(deepl_path_allowed("POST", "/v2/translate"));
+        assert!(deepl_path_allowed("GET", "/v2/usage"));
+        assert!(deepl_path_allowed("GET", "/v3/glossaries"));
+        assert!(deepl_path_allowed("GET", "/v2/languages?type=target"));
+        assert!(!deepl_path_allowed("GET", "/v2/languages?type=all"));
+        assert!(deepl_path_allowed("GET", "/v3/glossaries/abc-123/entries?source_lang=ru&target_lang=uk"));
+        assert!(!deepl_path_allowed("GET", "/v2/translate"));
+        assert!(!deepl_path_allowed("POST", "/v2/usage"));
+        assert!(!deepl_path_allowed("DELETE", "/v3/glossaries/abc"));
+        assert!(!deepl_path_allowed("GET", "/v3/glossaries/abc"));
+        assert!(!deepl_path_allowed("GET", "/v3/glossaries/a/entries?source_lang=ru&target_lang=uk&x=1"));
+        assert!(!deepl_path_allowed("GET", "/v3/glossaries/../entries?source_lang=ru&target_lang=uk"));
+    }
+
+    #[test]
+    fn deepl_key_is_read_from_env_file() {
+        let dir = std::env::temp_dir().join(format!("tw-key-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(".env"), "OTHER=1\nDEEPL_API_KEY=\"abc:fx\"\n").unwrap();
+        assert_eq!(key_from_env_file(&dir.join(".env")).as_deref(), Some("abc:fx"));
+        assert_eq!(key_from_env_file(&dir.join("missing")), None);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -258,6 +376,7 @@ pub fn run() {
         .manage(ExternalRoot::default())
         .invoke_handler(tauri::generate_handler![
             open_project,
+            deepl_request,
             list_files,
             read_file,
             write_file,

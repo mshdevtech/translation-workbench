@@ -14,6 +14,21 @@ function resolveIn(root: string, rel: string): string {
   return path.join(root, rel);
 }
 
+/** GET paths of core's DEEPL_PATHS (POST is only /v2/translate). Kept in sync by hand. */
+const DEEPL_GET = /^\/v2\/usage$|^\/v2\/languages\?type=(?:source|target)$|^\/v3\/glossaries$|^\/v3\/glossaries\/[A-Za-z0-9-]+\/entries\?source_lang=[a-z-]+&target_lang=[a-z-]+$/;
+
+let repoRoot = '';
+function deeplKey(): string | undefined {
+  const fromEnv = process.env.DEEPL_API_KEY?.trim();
+  if (fromEnv) return fromEnv;
+  try {
+    const m = /^DEEPL_API_KEY=(.+)$/m.exec(fs.readFileSync(path.join(repoRoot, '.env'), 'utf8'));
+    return m?.[1]?.trim().replace(/^["']|["']$/g, '') || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function listIn(base: string): string[] {
   if (!fs.existsSync(base)) return [];
   return (fs.readdirSync(base, { recursive: true, withFileTypes: true }) as fs.Dirent[])
@@ -41,6 +56,7 @@ export function devFs(): Plugin {
       if (config.mode !== 'web') return;
       // TW_DEV_PROJECT / TW_DEV_NEW_SOURCE from the environment or .env.web.local (git-ignored).
       const env = loadEnv(config.mode, config.root, 'TW_');
+      repoRoot = path.resolve(config.root, '../..');
       root = path.resolve(process.env.TW_DEV_PROJECT ?? env.TW_DEV_PROJECT ?? path.join(config.root, '../../data'));
       const ext = process.env.TW_DEV_NEW_SOURCE ?? env.TW_DEV_NEW_SOURCE;
       if (ext) external = path.resolve(ext);
@@ -71,6 +87,23 @@ export function devFs(): Plugin {
             if (url.pathname === '/remove' && req.method === 'POST') {
               fs.rmSync(resolveIn(root, p), { force: true });
               return res.end('ok');
+            }
+            // DeepL (§7), the dev twin of the deepl_request Rust command: same allowed paths, and the
+            // key stays on the server side (DEEPL_API_KEY from the environment or the repo's .env).
+            if (url.pathname === '/deepl' && req.method === 'POST') {
+              const { method, path: apiPath, body: apiBody } = JSON.parse((await body(req)).toString('utf8')) as { method: string; path: string; body?: string };
+              const allowed = (method === 'POST' && apiPath === '/v2/translate') || (method === 'GET' && DEEPL_GET.test(apiPath));
+              if (!allowed) throw new Error(`DeepL path not allowed: ${method} ${apiPath}`);
+              const key = deeplKey();
+              if (!key) throw new Error('no DeepL key: set DEEPL_API_KEY in the environment or in .env');
+              const host = key.endsWith(':fx') ? 'https://api-free.deepl.com' : 'https://api.deepl.com';
+              const r = await fetch(host + apiPath, {
+                method,
+                headers: { Authorization: `DeepL-Auth-Key ${key}`, ...(apiBody ? { 'Content-Type': 'application/json' } : {}) },
+                ...(apiBody ? { body: apiBody } : {}),
+              });
+              res.setHeader('content-type', 'application/json');
+              return res.end(JSON.stringify({ status: r.status, body: await r.text() }));
             }
             // A new source version to update from (read-only), the dev twin of open_external.
             if (url.pathname === '/ext-info') {
