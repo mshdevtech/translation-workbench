@@ -7,6 +7,7 @@ import { ConfirmDialog } from './components/ConfirmDialog.tsx';
 import { FileList, Progress, shortName } from './components/FileList.tsx';
 import { Grid } from './components/Grid.tsx';
 import { DeeplPanel } from './components/DeeplPanel.tsx';
+import { HelpButton } from './components/HelpGuide.tsx';
 import { QueuePanel } from './components/QueuePanel.tsx';
 import { ReplacePanel } from './components/ReplacePanel.tsx';
 import { Settings } from './components/Settings.tsx';
@@ -45,7 +46,10 @@ function Start() {
       <div className="w-full max-w-lg rounded-xl bg-white p-6 shadow-sm ring-1 ring-slate-200">
         <div className="flex items-start justify-between gap-3">
           <h1 className="text-lg font-semibold text-slate-900">{t('app.name')}</h1>
-          <Settings />
+          <span className="flex items-center gap-2">
+            <HelpButton />
+            <Settings />
+          </span>
         </div>
         <p className="mt-1 text-sm text-slate-600">
           <Rich text={t('start.intro')} />
@@ -336,6 +340,7 @@ function Workspace({ project }: { project: Project }) {
           <Button onClick={() => void close()} disabled={running !== undefined || exporting} help={t('help.header.close')} align="end">
             {t('header.close')}
           </Button>
+          <HelpButton auto />
           <Settings />
         </div>
       </header>

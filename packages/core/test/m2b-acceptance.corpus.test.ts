@@ -4,6 +4,10 @@
 // 2. a simulated new source with planted changed, new, removed, renamed and whitespace rows:
 //    exact counts, unchanged rows untouched and out of the queue, work files differ only there.
 // All writes go to a temp folder; data/ is never changed (the user's work/ and export/ are hidden).
+//
+// The counts in part 1 belong to the en source the owner measured them on (82,326 rows). When a
+// newer mod version is put into sources/, those two checks are skipped with a note; the rest of
+// the file runs on any version (DECISIONS, 2026-12-14).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,6 +17,8 @@ import { DATA_DIR } from './corpus.ts';
 import { MemFs, NodeFs } from './fs-helpers.ts';
 
 const hasProject = fs.existsSync(path.join(DATA_DIR, 'project.yaml')) && fs.existsSync(path.join(DATA_DIR, 'versions/2025-08'));
+/** Rows of the en source the owner's counts were measured on (2026-11-05). */
+const SNAPSHOT_ROWS = 82_326;
 
 describe.skipIf(!hasProject)('M2b acceptance on data/', { timeout: 300_000 }, () => {
   let out: string;
@@ -42,7 +48,11 @@ describe.skipIf(!hasProject)('M2b acceptance on data/', { timeout: 300_000 }, ()
   // by parts; 2 of them (mkscript_dilemmas …_islam_hajj, whose new key also gained a stray CR)
   // have an empty text in bases/uk, so there is no target to carry (§10 step 4 "keeps its
   // target"): they count as new untranslated rows. Hence 529 and 1,496 (DECISIONS, M2b).
-  it('matches the expected update counts', () => {
+  it('matches the expected update counts', (ctx) => {
+    if (imported.report.units !== SNAPSHOT_ROWS) {
+      console.log(`sources/ has ${imported.report.units} rows, not the ${SNAPSHOT_ROWS} the expected counts were measured on: skipped`);
+      ctx.skip();
+    }
     expect(report.changed).toBe(116);
     expect(report.whitespaceOnly).toBe(5);
     expect(report.renamed).toBe(529);
@@ -52,7 +62,8 @@ describe.skipIf(!hasProject)('M2b acceptance on data/', { timeout: 300_000 }, ()
     expect(report.renamed + report.added).toBe(531 + 1_494);
   });
 
-  it('leaves the project in the state the report describes', () => {
+  it('leaves the project in the state the report describes', (ctx) => {
+    if (imported.report.units !== SNAPSHOT_ROWS) ctx.skip();
     const units = imported.files.flatMap((f) => f.units);
     const by = (pred: (u: (typeof units)[number]) => boolean) => units.filter(pred).length;
     expect(by((u) => u.flags.some((f) => f.startsWith('key-renamed:')))).toBe(529);
