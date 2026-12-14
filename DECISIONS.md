@@ -5,6 +5,19 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 
 ---
 
+## 2026-12-14 · M4 follow-up: allowed forms for forbidden words
+
+- **Finding.** On the real project, the stem of the forbidden word "слідуючий" also caught "слідуючи" in 10 rows. "Слідуючи" is the adverbial participle of "слідувати", which is correct, so all 10 were false errors that blocked export.
+- **Decision (decided).**
+  - A forbidden word can list `allow`: forms the stem catches but that are correct words. They are never flagged; case and spacing are ignored.
+  - It works in `style.yaml` (`{ word: utilize, use: use, allow: [utility] }`) and in packs.
+  - The Ukrainian pack now allows "слідуючи" for "слідуючий". A row with both forms still gets the error for the wrong one.
+- **Also done at the owner's request,** on the real project (`data/`, through the M2c replace, logged and undoable): "в залежності від" → "залежно від" in 21 rows of 5 files.
+- **Result:** rows with QA errors fell from 132 to 101, with no forbidden-word errors left. What is left: 86 markup count (mostly lost `[[url:...]]` links), 8 Latin letters in Cyrillic words, 8 Russian "э".
+- **Tests:** 592 core tests and 16 desktop tests pass.
+
+---
+
 ## 2026-12-14 · M4 QA, glossary, Global queue: results and decisions
 
 ### Acceptance (§11)

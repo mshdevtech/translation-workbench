@@ -56,6 +56,12 @@ describe('Ukrainian pack', () => {
     for (const [good] of cases) expect(checkUnit(unit('Text', good), ctx).filter((i) => i.rule === 'forbidden'), good).toEqual([]);
   });
 
+  it('does not flag the correct forms the stem also catches ("слідуючи", from "слідувати")', () => {
+    const forbidden = (target: string) => checkUnit(unit('Text', target), ctx).filter((i) => i.rule === 'forbidden').map((i) => i.params.word);
+    expect(forbidden('Слідуючи прикладу предків')).toEqual([]);
+    expect(forbidden('слідуючи прикладу, слідуючого дня')).toEqual(['слідуючого']);
+  });
+
   it('applies the sample style: quotes, dash and ellipsis', () => {
     expect(rules('He said "go"', 'Він сказав "йди"')).toEqual([['quotes', 'warning', { found: '"', expected: '«»' }]]);
     expect(rules('Iron - men', 'Залізні - люди')).toEqual([['dash', 'warning', { found: '-', expected: '—' }]]);

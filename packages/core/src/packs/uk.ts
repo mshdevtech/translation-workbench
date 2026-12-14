@@ -5,7 +5,8 @@
 // - Latin letters mixed into a Cyrillic word (look-alikes such as Latin "i" or "o"): error.
 // - Apostrophe form inside Cyrillic words: a typographic or look-alike apostrophe where style.yaml
 //   asks for another one (replaces the generic apostrophe rule): warning.
-// - The owner's forbidden-word list (error), with the wanted replacement. style.yaml adds to it.
+// - The owner's forbidden-word list (error), with the wanted replacement and the correct forms
+//   the stem also catches (`allow`). style.yaml adds to it.
 // - Style defaults: quotes «», dash —, ellipsis … (one character), apostrophe '.
 import { wordsIn } from '../discover.ts';
 import type { LanguagePack } from '../qa.ts';
@@ -21,7 +22,8 @@ export const ukPack: LanguagePack = {
   id: 'uk',
   style: { quotes: '«»', dash: '—', ellipsis: '…', apostrophe: "'" },
   forbidden: [
-    { word: 'слідуючий', use: 'наступний' },
+    // "слідуючи" (following, the adverbial participle of "слідувати") is correct: not the calque.
+    { word: 'слідуючий', use: 'наступний', allow: ['слідуючи'] },
     { word: 'приймати участь', use: 'брати участь' },
     { word: 'на протязі', use: 'протягом' },
     { word: 'в залежності від', use: 'залежно від' },

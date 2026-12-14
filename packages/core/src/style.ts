@@ -15,8 +15,10 @@
 //   forbidden:            # words and phrases that must not appear in the target (error)
 //     - { word: utilize, use: use }
 //     - { word: in order to, use: to, exact: true }
+//     - { word: utilize, use: use, allow: [utility] }
 //
-// Forbidden words match inflected forms (stem matching, terms.ts) unless `exact: true`.
+// Forbidden words match inflected forms (stem matching, terms.ts) unless `exact: true`. `allow`
+// lists forms the stem also catches but that are correct words; they are never flagged.
 // A pack's own forbidden words are kept, and the file's are added to them.
 import { parse } from 'yaml';
 import { CoreError, type CoreMessage, type MessageParams } from './messages.ts';
@@ -31,6 +33,8 @@ export interface ForbiddenWord {
   use: string;
   /** Match the word only as written (no inflected forms). */
   exact?: boolean;
+  /** Forms the stem also catches that are correct words; never flagged (case is ignored). */
+  allow?: string[];
 }
 
 /** Typography and length settings; undefined means the check is off. */
@@ -143,6 +147,12 @@ export function parseStyleYaml(text: string, known: { rules: readonly string[]; 
         const use = f.use === undefined || f.use === null ? '' : String(f.use).trim();
         const word: ForbiddenWord = { word: f.word.trim(), use };
         if (f.exact === true) word.exact = true;
+        if (f.allow !== undefined && f.allow !== null) {
+          if (!Array.isArray(f.allow) || !f.allow.every((a) => typeof a === 'string' && a.trim() !== '')) {
+            return void bad('style.notList', { field: `${where}.allow` }, `${where}.allow must be a list of words`);
+          }
+          word.allow = f.allow.map((a: string) => a.trim());
+        }
         out.forbidden.push(word);
       });
     }

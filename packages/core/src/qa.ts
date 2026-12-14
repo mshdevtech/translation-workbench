@@ -62,6 +62,7 @@ export const GENERIC_SETTINGS: StyleSettings = { lengthRatio: 2, lengthMinSource
 const plain = (text: string) => blankMarkup(text);
 const visibleLength = (text: string) => [...plain(text).replace(/\u0001/g, '').trim()].length;
 const distinct = (chars: Iterable<string>) => [...new Set(chars)].join(' ');
+const normalizeTerm = (s: string) => s.trim().replace(/\s+/gu, ' ').toLocaleLowerCase();
 
 function multisetDiff(a: string[], b: string[]): { missing: string[]; extra: string[] } {
   const count = new Map<string, number>();
@@ -155,8 +156,11 @@ export const GENERIC_RULES: QaRule[] = [
       const out: MessageParams[] = [];
       for (const h of ctx.forbiddenMatcher.find(u.target)) {
         if (seen.has(h.term)) continue;
+        const word = u.target.slice(h.start, h.end);
+        const f = ctx.forbidden[h.term]!;
+        if (f.allow?.some((a) => normalizeTerm(a) === normalizeTerm(word))) continue;
         seen.add(h.term);
-        out.push({ word: u.target.slice(h.start, h.end), use: ctx.forbidden[h.term]!.use || '—' });
+        out.push({ word, use: f.use || '—' });
       }
       return out;
     },
