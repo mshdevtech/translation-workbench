@@ -15,6 +15,7 @@ export const FILTERS: Record<string, RowFilter> = {
   'qa-error': (_u, i) => i.some((x) => x.severity === 'error'),
   'qa-warning': (_u, i) => i.some((x) => x.severity === 'warning'),
   glossary: (_u, i) => i.some((x) => x.rule === 'glossary'),
+  draft: (u) => u.status === 'untranslated' && !!u.mt.deepl,
   changed: (u) => u.prevSource !== '' && !u.flags.includes('source-whitespace'),
   renamed: (u) => renamedFrom(u) !== undefined,
   whitespace: (u) => u.flags.includes('source-whitespace'),

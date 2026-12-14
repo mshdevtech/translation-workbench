@@ -5,8 +5,16 @@ import {
   acceptUnchangedRename,
   applyAutoprepare,
   type AutopreparePlan,
+  acceptDraft,
+  attachDrafts,
   buildTm,
   checkProject,
+  type DeeplPlan,
+  type DeeplRunOptions,
+  type DeeplRunResult,
+  loadDeeplCache,
+  planDeepl,
+  runDeepl,
   checkUnit,
   planAutoprepare,
   projectQaContext,
@@ -69,6 +77,16 @@ function recheckFile(qa: QaState, path: string): QaState {
 
 const NO_ISSUES: QaIssue[] = [];
 
+/** §7 step 7: DeepL drafts live in `mt.deepl`, rebuilt from the cache after every load. */
+async function withDrafts(fs: ProjectFs, project: Project): Promise<Project> {
+  try {
+    attachDrafts(project, await loadDeeplCache(fs));
+  } catch {
+    /* an unreadable cache only means no drafts are shown */
+  }
+  return project;
+}
+
 interface State {
   phase: 'start' | 'loading' | 'ready' | 'error';
   root?: string | undefined;
@@ -110,6 +128,11 @@ interface State {
   prepared?: AutopreparePlan | undefined;
   planPrepare(): void;
   applyPrepare(): Promise<{ files: number; rows: number } | undefined>;
+  /** DeepL (§7): a dry run (no cost), and a run of a confirmed plan. Drafts go to mt.deepl. */
+  planDeepl(options: DeeplRunOptions): Promise<DeeplPlan>;
+  runDeepl(plan: DeeplPlan): Promise<DeeplRunResult>;
+  /** Takes the DeepL drafts of these rows into their targets (status mt, origin deepl). */
+  acceptDrafts(rows: { file: string; unit: Unit }[]): number;
   /** Marks rows keep-as-is (skipped by autoprepare) or clears the mark. */
   keepMany(rows: { file: string; unit: Unit }[], keep: boolean): number;
   /** Saves and closes the project; back to the start screen. */
@@ -161,7 +184,7 @@ export const useStore = create<State>((set, get) => ({
     try {
       const { root, fs } = await backend.open(path);
       const t0 = performance.now();
-      const project = await loadProject(fs);
+      const project = await withDrafts(fs, await loadProject(fs));
       const loadMs = Math.round(performance.now() - t0);
       try {
         localStorage.setItem(RECENT_KEY, path);
@@ -221,6 +244,7 @@ export const useStore = create<State>((set, get) => ({
     try {
       await get().flush();
       const r = await firstImport(fs, project, base, { status: reviewed ? 'reviewed' : 'inherited' });
+      await withDrafts(fs, r.project);
       set({ project: r.project, qa: computeQa(r.project), lastRun: { kind: 'import', report: r.report }, version: get().version + 1 });
     } catch (e) {
       set({ runError: messages(e)[0] });
@@ -240,6 +264,7 @@ export const useStore = create<State>((set, get) => ({
       await get().flush();
       const next = await backend.openNewSource(picked);
       const r = await updateSource(fs, project, next.fs);
+      await withDrafts(fs, r.project);
       set({ project: r.project, qa: computeQa(r.project), lastRun: { kind: 'update', report: r.report, from: next.root }, version: get().version + 1 });
     } catch (e) {
       set({ runError: messages(e)[0] });
@@ -271,7 +296,7 @@ export const useStore = create<State>((set, get) => ({
     const { fs } = get();
     if (!fs) return;
     await get().flush();
-    const project = await loadProject(fs);
+    const project = await withDrafts(fs, await loadProject(fs));
     tmCache = undefined;
     set({ project, qa: computeQa(project), version: get().version + 1, prepared: undefined });
   },
@@ -298,6 +323,36 @@ export const useStore = create<State>((set, get) => ({
     tmCache = undefined;
     set({ version: get().version + 1, qa: computeQa(project) });
     return r;
+  },
+
+  async planDeepl(options) {
+    const { project, fs } = get();
+    if (!project || !fs) throw new CoreError('ui.noProject', {}, 'no project is open');
+    tmCache = undefined; // rows filled since the last build must not be sent
+    return planDeepl(fs, project, backend.deepl, options, { tm: get().getTm() });
+  },
+
+  async runDeepl(plan) {
+    const { project, fs } = get();
+    if (!project || !fs) throw new CoreError('ui.noProject', {}, 'no project is open');
+    await get().flush();
+    const r = await runDeepl(fs, project, plan, backend.deepl);
+    set({ version: get().version + 1 });
+    return r;
+  },
+
+  acceptDrafts(rows) {
+    const touched = new Set<string>();
+    let n = 0;
+    for (const { file, unit } of rows) {
+      const next = acceptDraft(unit);
+      if (next === unit) continue;
+      Object.assign(unit, next);
+      touched.add(file);
+      n++;
+    }
+    for (const f of touched) get().changed(f);
+    return n;
   },
 
   keepMany(rows, keep) {

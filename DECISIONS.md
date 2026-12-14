@@ -5,6 +5,100 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 
 ---
 
+## 2026-12-14 · M5 DeepL: results and decisions
+
+### Owner decisions for M5 (asked before building)
+
+- **Caps:** 20,000 per run, 50,000 per day, 450,000 per project. Written into `data/project.yaml` under `deepl:` (`caps`), and also the app's defaults.
+- **Default input language:** the Russian reference (`deepl.input: ru` in `data/project.yaml`). Rows without a Russian text fall back to the English source; this is an option per run. The app's own default is `source`, which suits any project.
+- **DeepL glossary:** the existing "Default glossary" (ru→uk, 6 entries) is used **read-only**. `glossary.tsv` is English→Ukrainian, so it has nothing to sync into a ru→uk glossary, and §4 is not changed.
+- **Paid calls:** I asked before the first paid call. Everything was built and tested against a fake DeepL first.
+
+### Acceptance (§11): on the real project, ru→uk, with the Default glossary
+
+| Check | Estimated | Billed (`billed_characters`) | `/v2/usage` change |
+| --- | ---: | ---: | ---: |
+| 100-row sample (95 distinct texts) | 2,746 | 2,746 | +2,746 |
+| Full run with the cap per run lowered to 2,000 | 1,481 | 1,481 | +1,481 |
+| Repeat over the 151 rows already translated | 0 | 0 | 0 |
+
+- **The estimate equals the billed characters exactly** (difference 0) on 145 texts: trimmed masked text minus tag characters, per part between `||`.
+- **A cap stops a run.** The capped run sent one batch of 50 texts (1,481 characters) and stopped before the batch that would cross 2,000: `stopped: cap-run`, with 483 texts left for a later run.
+- **A repeated run costs nothing.** 145 texts were served from the cache, 0 were sent, and `/v2/usage` did not change.
+- **Total spend for M5: 4,227 characters.** The account stands at 4,227 of 500,000.
+- **Finding: `/v2/usage` lags behind a batch run.** Read right after the 100-row sample it showed 1,417; a few seconds later it showed 2,746. In M0, with single small requests, it looked immediate. The ledger therefore records DeepL's per-text `billed_characters` (as decided in M0), and `/v2/usage` is used only for the credit display and the account limit.
+- **Finding: QA catches DeepL's own mistakes.** If all 113 drafts were accepted, QA would report 4 length warnings and 1 error: DeepL returned "Шведські хirdmanny" for "Шведские хирдманны", with Latin letters in a Cyrillic word.
+- **Browser check** (a copy of the project, with the real cache):
+  - the dry run in English and Ukrainian, from the source and from Russian with the glossary;
+  - the sample confirmation, cancelled with nothing sent;
+  - the DeepL draft column and the "DeepL draft waiting" filter (140 rows);
+  - Ctrl+Enter took a draft, saved as `mt` / `deepl` in the work file;
+  - "Accept drafts" for 2 ticked rows, with confirmation;
+  - every control has its help popup.
+- **Tests:** 610 core tests (17 for DeepL, against a fake DeepL that simulates retries, quota and dropped spaces), 16 desktop tests and 7 Rust tests pass. Typecheck is clean and the build works.
+
+### Decisions (within §7)
+
+1. **Structure.** `packages/core/src/deepl.ts` is pure: scope, segments, the dry run, caps, the cache, the ledger, drafts and accepting them. All network goes through a `DeeplTransport`, with one protocol adapter (`deeplHttpTransport`) over a host request function:
+   - the app: one Rust command, `deepl_request`, using `reqwest` with rustls;
+   - the browser preview: the dev server's `/__tw/deepl`;
+   - the CLI: `fetch`.
+
+   **The key never reaches the webview.** It is read from `DEEPL_API_KEY`, else from `.env` in the project folder (the CLI and the dev server also look in the repository's `.env`). Only these paths are allowed, in Rust and in Node alike: `GET /v2/usage`, `GET /v2/languages?type=source|target`, `GET /v3/glossaries`, `GET /v3/glossaries/{id}/entries?...`, and `POST /v2/translate`.
+2. **Scope (§7 step 1).**
+   - Rows are `untranslated` and not skipped by autoprepare, in all files or the file open in the grid.
+   - Rows with an exact TM match are left out and counted (free with Autoprepare).
+   - There is **one request per distinct text**; rows with the same text share it.
+3. **Sending (§7 step 5).**
+   - Each part between `||` is sent separately.
+   - Markup is masked as tags and sent with `tag_handling=xml`, so tags are not billed.
+   - **Whitespace and tags at the ends are kept out of the request** and put back afterwards: whitespace is billed, and edge tags (a closing colour tag, a trailing `\n`) come back exactly in place.
+   - Parts with no letters are not sent.
+   - The space next to a tag that DeepL drops (M0 finding 2) is repaired from the source.
+   - `context` is not used: one value per request would apply to all 50 texts of a batch.
+4. **Caps (§7 step 4).**
+   - The caps per run, per day (UTC) and per project are counted from the ledger's billed characters. The account limit comes from `/v2/usage`.
+   - They are **checked before every batch of up to 50 texts.** A batch that would cross a cap is not sent, and the run stops with its reason.
+   - The dry run shows which limit will stop a run, and roughly where.
+   - 429 and 5xx are retried 3 times (after 1 s, 2 s and 4 s). 456 (quota) stops the run.
+   - Each batch is cached as soon as it returns, so **a stopped run resumes for free.**
+   - Every run needs a confirmation in the app. The CLI sends only with `--run`.
+5. **Supported pairs** come from `/v2/languages`. A pair DeepL lacks is reported in the dry run, and the run is disabled (core refuses it as well).
+6. **Cache (§7 step 6).**
+   - `.cache/deepl/cache.jsonl` is keyed by a hash of provider, language pair, glossary version and text.
+   - The glossary version is the glossary id plus a hash of its entries, so editing the glossary re-translates only the affected language.
+   - **Drafts are rebuilt from the cache on every load** (`attachDrafts`, latest translation per text). So `mt.deepl` needs **no new work-file column, and §4 is not changed**. Drafts are local to the machine, because `.cache/` is git-ignored; accepted drafts are in the work files.
+7. **Ledger (§7 step 8).** `.cache/deepl/ledger.jsonl` holds one line per run: kind, the language pairs actually sent, rows, sent and cached texts, estimated and billed characters, and the stop reason. The app shows the last 10.
+8. **Drafts and accepting (§7 step 7, §8).**
+   - Drafts go to `mt.deepl` only. Taking a draft sets the target, status `mt` and origin `deepl`. `mt` rows never enter the TM, which was already true.
+   - Drafts can be taken three ways: Ctrl+Enter on the focused row (not while editing), the draft panel's "Take" button, or "Accept drafts" for ticked rows (with confirmation).
+   - The "DeepL draft" column appears in files that have drafts, and the "DeepL draft waiting" filter lists rows with a draft to take.
+9. **`deepl:` in project.yaml** (§4 lists it as "deepl caps"):
+   - `caps: { run, day, project }`;
+   - `input` (`source` or a reference id);
+   - `fallback_to_source`;
+   - `glossary` (`auto`: the one glossary for the pair, `none`, or a glossary name).
+
+   Bad values are reported as config codes.
+10. **CLI:** `tw deepl <project>` runs a dry run. The options are `--input`, `--no-fallback`, `--file`, `--sample <n>`, `--cap-run <n>` (lower for one call), `--run` and `--ledger`. The acceptance runs above used it.
+
+### Ukrainian terms used in the new interface text (for the owner's review)
+
+| English | Ukrainian |
+| --- | --- |
+| DeepL draft | Чернетка DeepL |
+| Accept drafts | Прийняти чернетки |
+| Take (Ctrl+Enter) | Взяти (Ctrl+Enter) |
+| DeepL draft waiting (filter) | Є чернетка DeepL |
+| Estimate (no cost) | Оцінка (безкоштовно) |
+| Sample / Run | Зразок / Запустити |
+| Credit left | Залишок кредиту |
+| Cap per run / day / project | Ліміт на запуск / денний ліміт / ліміт проєкту |
+| Ledger | Журнал витрат |
+| Translate from | Перекладати з |
+
+---
+
 ## 2026-12-14 · Find and replace writes all or nothing
 
 - **Finding.** While fixing the 8 rows with Latin letters in Cyrillic words, a replacement with a real line break (instead of the literal `\n` of game text) reached `applyReplace`.

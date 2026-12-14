@@ -86,6 +86,9 @@ describe('catalogs', () => {
       ...['form', 'hits', 'replacement', 'example'].flatMap((c) => [`replace.col.${c}`, `help.replace.col.${c}`]),
       ...['fileLine', 'file', 'line'].map((a) => `core.at.${a}`),
       ...AG_KEYS.map((k) => `ag.${k}`),
+      ...['cap-run', 'cap-day', 'cap-project', 'account', 'quota', 'error'].flatMap((r) => [`deepl.stopped.${r}`, `deepl.limitedBy.${r}`, `deepl.reason.${r}`]),
+      ...['sample', 'run'].map((k) => `deepl.kind.${k}`),
+      ...['at', 'kind', 'pairs', 'rows', 'sent', 'cached', 'estimated', 'billed', 'stopped'].flatMap((c) => [`deepl.col.${c}`, `help.deepl.col.${c}`]),
     ];
     expect(keys.filter((k) => !(k in en))).toEqual([]);
   });

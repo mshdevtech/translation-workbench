@@ -2,7 +2,7 @@
 // In a plain browser during development: the dev server's /__tw endpoints (dev-fs-plugin.ts).
 // Both give core the same ProjectFs, so the UI and core code paths are identical.
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import { CoreError, type ProjectFs, type ReadFs } from '@tw/core';
+import { CoreError, type DeeplRequest, type DeeplTransport, deeplHttpTransport, type ProjectFs, type ReadFs } from '@tw/core';
 import { i18n } from './i18n/index.tsx';
 
 export interface Backend {
@@ -15,7 +15,26 @@ export interface Backend {
   pickNewSource(): Promise<string | null>;
   /** Opens that folder read-only. */
   openNewSource(path: string): Promise<{ root: string; fs: ReadFs }>;
+  /** DeepL (§7), through the Rust side or the dev server; the key never reaches the page. */
+  deepl: DeeplTransport;
 }
+
+/** A transport failure (no key, no network) as a translatable message. */
+const deeplFailure = (e: unknown) => new CoreError('deepl.unreachable', { detail: String(e) }, `DeepL unreachable: ${String(e)}`);
+
+const tauriDeepl: DeeplRequest = async (method, path, body) => {
+  try {
+    return await invoke<{ status: number; body: string }>('deepl_request', { method, path, body: body ?? null });
+  } catch (e) {
+    throw deeplFailure(e);
+  }
+};
+
+const devDeepl: DeeplRequest = async (method, path, body) => {
+  const res = await fetch('/__tw/deepl', { method: 'POST', body: JSON.stringify({ method, path, body }) });
+  if (!res.ok) throw deeplFailure(await res.text());
+  return (await res.json()) as { status: number; body: string };
+};
 
 const tauriFs: ProjectFs = {
   list: (dir) => invoke<string[]>('list_files', { dir }),
@@ -58,6 +77,7 @@ const tauriBackend: Backend = {
     const root = await invoke<string>('open_external', { path });
     return { root, fs: tauriExternal };
   },
+  deepl: deeplHttpTransport(tauriDeepl),
 };
 
 async function ok(res: Response): Promise<Response> {
@@ -102,6 +122,7 @@ const devBackend: Backend = {
   async openNewSource(path) {
     return { root: path, fs: devExternal };
   },
+  deepl: deeplHttpTransport(devDeepl),
 };
 
 export const backend: Backend = isTauri() ? tauriBackend : devBackend;

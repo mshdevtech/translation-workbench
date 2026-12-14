@@ -23,3 +23,4 @@ export * from './style.ts';
 export * from './qa.ts';
 export * from './packs/index.ts';
 export * from './packs/uk.ts';
+export * from './deepl.ts';
