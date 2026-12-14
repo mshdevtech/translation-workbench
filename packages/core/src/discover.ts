@@ -11,7 +11,7 @@
 // what a word is. Example: for "chief" with the default stem "chie", the list can hold chief,
 // chiefs, chief's, chiefdom and chieftain; "mischief" is not listed (the stem is not at its start).
 import type { Project } from './project.ts';
-import { blankMarkup, type ReplaceScope } from './replace.ts';
+import { blankMarkup, type ReplaceScope, scopeFilter } from './replace.ts';
 
 const WORD = /[\p{L}\p{M}\p{N}_]+(?:['’ʼ][\p{L}\p{M}\p{N}_]+)*/gu;
 
@@ -66,14 +66,13 @@ export function discoverForms(
   const stem = chars.slice(0, len).join('');
   const stemLower = stem.toLocaleLowerCase();
   const maxExamples = options.maxExamples ?? 3;
-  const files = options.scope?.files ? new Set(options.scope.files) : undefined;
-  const statuses = options.scope?.statuses ? new Set(options.scope.statuses) : undefined;
+  const inScope = scopeFilter(options.scope);
   const byForm = new Map<string, WordForm & { lastRow: string }>();
   if (stem === '') return { stem, forms: [] };
   for (const file of project.files) {
-    if (files && !files.has(file.path)) continue;
+    if (!inScope.file(file.path)) continue;
     for (const u of file.units) {
-      if (u.target === '' || (statuses && !statuses.has(u.status))) continue;
+      if (!inScope.unit(u)) continue;
       for (const w of wordsIn(u.target)) {
         const lower = w.text.toLocaleLowerCase();
         if (!lower.startsWith(stemLower)) continue;

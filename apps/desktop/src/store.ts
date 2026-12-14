@@ -6,7 +6,15 @@ import {
   applyAutoprepare,
   type AutopreparePlan,
   buildTm,
+  checkProject,
+  checkUnit,
   planAutoprepare,
+  projectQaContext,
+  type QaContext,
+  type QaIssue,
+  qaKey,
+  type QaSummary,
+  summarize,
   setKeepAsIs,
   type Tm,
   exportProject,
@@ -31,6 +39,36 @@ import { backend } from './backend.ts';
 
 export type SaveState = 'saved' | 'pending' | 'saving' | 'error';
 
+/** QA results (§9): computed on load and after edits, never stored in work files. */
+export interface QaState {
+  project: Project;
+  ctx: QaContext;
+  /** Issues by qaKey(file, key). */
+  issues: Map<string, QaIssue[]>;
+  summary: QaSummary;
+}
+
+function computeQa(project: Project): QaState {
+  const ctx = projectQaContext(project);
+  const { issues, summary } = checkProject(project, ctx);
+  return { project, ctx, issues, summary };
+}
+
+/** Rechecks one file after an edit; returns a new state object so the UI re-renders. */
+function recheckFile(qa: QaState, path: string): QaState {
+  const file = qa.project.files.find((f) => f.path === path);
+  if (!file) return qa;
+  for (const u of file.units) {
+    const list = checkUnit(u, qa.ctx);
+    const k = qaKey(path, u.key);
+    if (list.length > 0) qa.issues.set(k, list);
+    else qa.issues.delete(k);
+  }
+  return { ...qa, summary: summarize(qa.issues.values()) };
+}
+
+const NO_ISSUES: QaIssue[] = [];
+
 interface State {
   phase: 'start' | 'loading' | 'ready' | 'error';
   root?: string | undefined;
@@ -51,6 +89,9 @@ interface State {
   running?: 'import' | 'update' | undefined;
   lastRun?: { kind: 'import'; report: ImportReport } | { kind: 'update'; report: UpdateReport; from: string } | undefined;
   runError?: CoreMessage | undefined;
+  qa?: QaState | undefined;
+  /** The QA issues of one row (empty for a clean or untranslated row). */
+  qaOf(file: string, key: string): QaIssue[];
 
   runImport(base: string, reviewed: boolean): Promise<void>;
   runUpdate(): Promise<void>;
@@ -110,6 +151,10 @@ export const useStore = create<State>((set, get) => ({
   version: 0,
   exporting: false,
 
+  qaOf(file, key) {
+    return get().qa?.issues.get(qaKey(file, key)) ?? NO_ISSUES;
+  },
+
   async open(path) {
     tmCache = undefined;
     set({ phase: 'loading', errors: [], project: undefined, selected: undefined, exported: undefined, prepared: undefined });
@@ -123,7 +168,7 @@ export const useStore = create<State>((set, get) => ({
       } catch {
         /* storage unavailable: nothing to remember */
       }
-      set({ phase: 'ready', root, fs, project, loadMs, selected: project.files[0]?.path, dirty: new Set(), save: 'saved' });
+      set({ phase: 'ready', root, fs, project, qa: computeQa(project), loadMs, selected: project.files[0]?.path, dirty: new Set(), save: 'saved' });
     } catch (e) {
       set({ phase: 'error', errors: messages(e) });
     }
@@ -141,7 +186,8 @@ export const useStore = create<State>((set, get) => ({
 
   changed(path) {
     const dirty = new Set(get().dirty).add(path);
-    set({ dirty, save: 'pending', version: get().version + 1 });
+    const qa = get().qa;
+    set({ dirty, save: 'pending', version: get().version + 1, qa: qa ? recheckFile(qa, path) : qa });
     clearTimeout(timer);
     timer = setTimeout(() => void get().flush(), AUTOSAVE_MS);
   },
@@ -175,7 +221,7 @@ export const useStore = create<State>((set, get) => ({
     try {
       await get().flush();
       const r = await firstImport(fs, project, base, { status: reviewed ? 'reviewed' : 'inherited' });
-      set({ project: r.project, lastRun: { kind: 'import', report: r.report }, version: get().version + 1 });
+      set({ project: r.project, qa: computeQa(r.project), lastRun: { kind: 'import', report: r.report }, version: get().version + 1 });
     } catch (e) {
       set({ runError: messages(e)[0] });
     } finally {
@@ -194,7 +240,7 @@ export const useStore = create<State>((set, get) => ({
       await get().flush();
       const next = await backend.openNewSource(picked);
       const r = await updateSource(fs, project, next.fs);
-      set({ project: r.project, lastRun: { kind: 'update', report: r.report, from: next.root }, version: get().version + 1 });
+      set({ project: r.project, qa: computeQa(r.project), lastRun: { kind: 'update', report: r.report, from: next.root }, version: get().version + 1 });
     } catch (e) {
       set({ runError: messages(e)[0] });
     } finally {
@@ -227,7 +273,7 @@ export const useStore = create<State>((set, get) => ({
     await get().flush();
     const project = await loadProject(fs);
     tmCache = undefined;
-    set({ project, version: get().version + 1, prepared: undefined });
+    set({ project, qa: computeQa(project), version: get().version + 1, prepared: undefined });
   },
 
   getTm() {
@@ -250,7 +296,7 @@ export const useStore = create<State>((set, get) => ({
     await get().flush();
     const r = await applyAutoprepare(fs, project, prepared);
     tmCache = undefined;
-    set({ version: get().version + 1 });
+    set({ version: get().version + 1, qa: computeQa(project) });
     return r;
   },
 
@@ -271,7 +317,7 @@ export const useStore = create<State>((set, get) => ({
   async close() {
     await get().flush();
     set({
-      phase: 'start', project: undefined, fs: undefined, root: undefined, selected: undefined, dirty: new Set(), save: 'saved',
+      phase: 'start', project: undefined, qa: undefined, fs: undefined, root: undefined, selected: undefined, dirty: new Set(), save: 'saved',
       exported: undefined, exportError: undefined, lastRun: undefined, runError: undefined, errors: [], prepared: undefined,
     });
   },

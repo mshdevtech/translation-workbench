@@ -9,8 +9,6 @@ import {
   type ProjectConfig,
   type ProjectFile,
   setStatus,
-  skipReason,
-  STATUSES,
   type Status,
   type Unit,
   useSuggestion,
@@ -29,40 +27,14 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { type Params, Rich, Tip, useI18n } from '../i18n/index.tsx';
 import { useStore } from '../store.ts';
 import { agLocaleText } from './agLocale.ts';
-import { StatusCell, TargetCell, TextCell } from './cells.tsx';
+import { FILTERS, filterHelp, filterLabel, isFuzzyFlag } from './filters.ts';
+import { QaCell, SourceCell, StatusCell, TargetCell, TextCell } from './cells.tsx';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
 import { DiffPanel, renamedFrom } from './DiffPanel.tsx';
+import { QaPanel } from './QaPanel.tsx';
 import { TmPanel } from './TmPanel.tsx';
 
-/** Status filter values: a status, or a group defined by the review state. Names and help: filter.<id>. */
-export const FILTERS = {
-  all: () => true,
-  queue: (u: Unit) => u.status === 'needs-review',
-  changed: (u: Unit) => u.prevSource !== '' && !u.flags.includes('source-whitespace'),
-  renamed: (u: Unit) => renamedFrom(u) !== undefined,
-  whitespace: (u: Unit) => u.flags.includes('source-whitespace'),
-  bulk: (u: Unit) => u.flags.includes('bulk-replace'),
-  fuzzy: (u: Unit) => u.flags.some(isFuzzyFlag),
-  choose: (u: Unit) => u.flags.includes('choose'),
-  keep: (u: Unit) => u.flags.includes('keep-as-is'),
-  skipped: (u: Unit) => skipReason(u) !== undefined,
-  ...Object.fromEntries(STATUSES.map((s) => [s, (u: Unit) => u.status === s])),
-} as Record<string, (u: Unit) => boolean>;
-
 type T = (key: string, params?: Params) => string;
-const isStatus = (id: string) => (STATUSES as readonly string[]).includes(id);
-
-/** The filter's name in the interface language. */
-export function filterLabel(t: T, id: string): string {
-  return isStatus(id) ? t('filter.status', { status: t(`status.${id}`) }) : t(`filter.${id}`);
-}
-
-/** What the filter shows: help for the filter select (a native option cannot show a popup). */
-function filterHelp(t: T, id: string): string {
-  return isStatus(id) ? t(`help.status.${id}`) : t(`help.filter.${id}`);
-}
-
-const isFuzzyFlag = (f: string) => f === 'fuzzy' || f.startsWith('fuzzy:');
 
 function changeLabel(t: T, u: Unit): string {
   const fz = u.flags.find(isFuzzyFlag);
@@ -82,7 +54,7 @@ function changeLabel(t: T, u: Unit): string {
 
 ModuleRegistry.registerModules([AllCommunityModule]);
 
-const theme = themeQuartz.withParams({
+export const gridTheme = themeQuartz.withParams({
   fontSize: 13,
   headerFontSize: 12,
   spacing: 6,
@@ -104,14 +76,30 @@ function loadHidden(): Set<string> {
   }
 }
 
-export function Grid({ file, config, filter, onFilter }: { file: ProjectFile; config: ProjectConfig; filter: string; onFilter: (f: string) => void }) {
-  const { t, n, lang } = useI18n();
+export function Grid({
+  file,
+  config,
+  filter,
+  onFilter,
+  focus,
+}: {
+  file: ProjectFile;
+  config: ProjectConfig;
+  filter: string;
+  onFilter: (f: string) => void;
+  /** A row to scroll to and focus (opened from the Global queue); a new nonce jumps again. */
+  focus?: { key: string; nonce: number } | undefined;
+}) {
+  const { t, n, m, lang } = useI18n();
+  const qaOf = useStore((s) => s.qaOf);
+  const qa = useStore((s) => s.qa);
   const localeText = useMemo(() => agLocaleText(t), [t]);
   const changed = useStore((s) => s.changed);
   const [search, setSearch] = useState('');
   const [hidden, setHidden] = useState(loadHidden);
   const [focused, setFocused] = useState<Unit | undefined>();
   const [tick, rerender] = useState(0);
+  const [gridReady, setGridReady] = useState(false);
   const version = useStore((s) => s.version);
   const acceptMany = useStore((s) => s.acceptMany);
   const keepMany = useStore((s) => s.keepMany);
@@ -143,12 +131,12 @@ export function Grid({ file, config, filter, onFilter }: { file: ProjectFile; co
     // commit during teardown, when AG Grid no longer dispatches cellValueChanged. (Found in the
     // M2 browser check: 3 of 10 edits were exported but never autosaved.)
     const markDirty = () => queueMicrotask(() => changed(file.path));
-    const textCol = (id: string, header: string, help: string, get: (u: Unit) => string | undefined): ColDef<Unit> => ({
+    const textCol = (id: string, header: string, help: string, get: (u: Unit) => string | undefined, renderer = TextCell): ColDef<Unit> => ({
       colId: id,
       headerName: header,
       headerTooltip: help,
       valueGetter: (p) => (p.data ? (get(p.data) ?? '') : ''),
-      cellRenderer: TextCell,
+      cellRenderer: renderer,
       tooltipValueGetter: (p) => p.value as string,
       flex: 1,
       minWidth: 160,
@@ -163,7 +151,7 @@ export function Grid({ file, config, filter, onFilter }: { file: ProjectFile; co
         tooltipField: 'key',
         cellClass: 'font-mono text-[11px] text-slate-500',
       },
-      textCol('source', t('grid.col.source', { lang: config.languages.source }), t('help.grid.col.source'), (u) => u.source),
+      textCol('source', t('grid.col.source', { lang: config.languages.source }), t('help.grid.col.source'), (u) => u.source, SourceCell),
       ...config.languages.reference.map((r) =>
         textCol(`ref:${r.id}`, t('grid.col.ref', { id: r.id, lang: r.lang }), t('help.grid.col.ref', { id: r.id }), (u) => u.refs[r.id]),
       ),
@@ -213,6 +201,21 @@ export function Grid({ file, config, filter, onFilter }: { file: ProjectFile; co
         },
       },
       {
+        colId: 'qa',
+        headerName: t('grid.col.qa'),
+        headerTooltip: t('help.grid.col.qa'),
+        width: 76,
+        valueGetter: (p) => (p.data ? qaOf(p.data.file, p.data.key).length : 0),
+        cellRenderer: QaCell,
+        tooltipValueGetter: (p) =>
+          p.data
+            ? qaOf(p.data.file, p.data.key)
+                .map((i) => m({ code: `qa.${i.rule}`, params: i.params }))
+                .join('\n') || undefined
+            : undefined,
+        filter: false,
+      },
+      {
         colId: 'change',
         headerName: t('grid.col.change'),
         headerTooltip: t('help.grid.col.change'),
@@ -223,7 +226,7 @@ export function Grid({ file, config, filter, onFilter }: { file: ProjectFile; co
       },
     ];
     return all.map((c) => ({ ...c, hide: hidden.has(c.colId!) }));
-  }, [config, hidden, changed, file.path, t]);
+  }, [config, hidden, changed, file.path, t, m, qaOf]);
 
   const toggle = (id: string) => {
     const next = new Set(hidden);
@@ -282,9 +285,26 @@ export function Grid({ file, config, filter, onFilter }: { file: ProjectFile; co
 
   const counts = useMemo(() => {
     const out: Record<string, number> = {};
-    for (const [id, test] of Object.entries(FILTERS)) out[id] = file.units.filter(test).length;
+    for (const [id, test] of Object.entries(FILTERS)) out[id] = file.units.filter((u) => test(u, qaOf(file.path, u.key))).length;
     return out;
-  }, [file, version, tick]);
+  }, [file, version, tick, qa, qaOf]);
+
+  // Jump to a row opened from the Global queue: show all rows, scroll to it and focus its target.
+  useEffect(() => {
+    const api = apiRef.current;
+    const focusKey = focus?.key;
+    if (!focusKey || !api) return;
+    const node = api.getRowNode(focusKey);
+    if (!node) return;
+    if (node.rowIndex === null) onFilter('all');
+    requestAnimationFrame(() => {
+      const n2 = api.getRowNode(focusKey);
+      if (n2?.rowIndex === null || n2?.rowIndex === undefined) return;
+      api.ensureIndexVisible(n2.rowIndex, 'middle');
+      api.setFocusedCell(n2.rowIndex, 'target');
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focus?.nonce, gridReady]);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -382,7 +402,7 @@ export function Grid({ file, config, filter, onFilter }: { file: ProjectFile; co
         <AgGridReact<Unit>
           key={lang}
           localeText={localeText}
-          theme={theme}
+          theme={gridTheme}
           rowData={file.units}
           columnDefs={columns}
           getRowId={(p) => p.data.key}
@@ -394,9 +414,12 @@ export function Grid({ file, config, filter, onFilter }: { file: ProjectFile; co
           stopEditingWhenCellsLoseFocus
           tooltipShowDelay={600}
           onCellValueChanged={onChanged}
-          onGridReady={(e) => (apiRef.current = e.api)}
+          onGridReady={(e) => {
+            apiRef.current = e.api;
+            setGridReady(true);
+          }}
           isExternalFilterPresent={() => filterRef.current !== 'all'}
-          doesExternalFilterPass={(node: IRowNode<Unit>) => !!node.data && (FILTERS[filterRef.current]?.(node.data) ?? true)}
+          doesExternalFilterPass={(node: IRowNode<Unit>) => !!node.data && (FILTERS[filterRef.current]?.(node.data, qaOf(node.data.file, node.data.key)) ?? true)}
           onCellFocused={(e) => {
             const row = e.rowIndex === null || e.rowIndex === undefined ? undefined : e.api.getDisplayedRowAtIndex(e.rowIndex);
             setFocused(row?.data);
@@ -405,6 +428,7 @@ export function Grid({ file, config, filter, onFilter }: { file: ProjectFile; co
           onSelectionChanged={(e) => setSelectedCount(e.api.getSelectedRows().length)}
         />
       </div>
+      {focused && <QaPanel unit={focused} />}
       {focused && inReview(focused) && <DiffPanel unit={focused} onAccept={accept} />}
       {focused && (
         <TmPanel

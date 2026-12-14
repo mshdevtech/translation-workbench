@@ -81,7 +81,8 @@ export function Rich({ text }: { text: string }) {
 
 /**
  * Help popup for a control (SPEC §8): shown on hover and on keyboard focus, read by screen readers
- * through aria-describedby. `align` puts it under the left or the right edge of the control.
+ * through aria-describedby. Hidden popups take no space (display: none), so a popup near the edge
+ * never widens the page; the 300 ms delay is a CSS animation (.tip-in in styles.css). `align` puts it under the left or the right edge of the control.
  */
 export function Tip({ text, children, align = 'start', block = false }: { text: string; children: ReactElement; align?: 'start' | 'end' | undefined; block?: boolean }) {
   const id = useId();
@@ -104,7 +105,7 @@ export function Tip({ text, children, align = 'start', block = false }: { text: 
       <span
         role="tooltip"
         id={id}
-        className={`pointer-events-none invisible absolute top-full z-40 mt-1 w-max max-w-xs rounded-md bg-slate-800 px-2.5 py-1.5 text-left text-xs font-normal leading-snug text-white opacity-0 shadow-lg transition-opacity delay-300 group-focus-within/tip:visible group-focus-within/tip:opacity-100 group-hover/tip:visible group-hover/tip:opacity-100 ${align === 'end' ? 'right-0' : 'left-0'}`}
+        className={`tip-in pointer-events-none absolute top-full z-40 mt-1 hidden w-max max-w-xs rounded-md bg-slate-800 px-2.5 py-1.5 text-left text-xs font-normal leading-snug text-white shadow-lg group-focus-within/tip:block group-hover/tip:block ${align === 'end' ? 'right-0' : 'left-0'}`}
       >
         {text}
       </span>
