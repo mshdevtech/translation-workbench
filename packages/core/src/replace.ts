@@ -274,6 +274,7 @@ export async function applyReplace(
   const skipped: ApplyResult['skipped'] = [];
   const changes: ReplaceChange[] = [];
   const touched = new Set<string>();
+  const originals: [Unit, Pick<Unit, 'target' | 'status' | 'flags'>][] = [];
   let applied = 0;
   for (const file of project.files) {
     for (const u of file.units) {
@@ -293,6 +294,7 @@ export async function applyReplace(
         applied++;
       }
       changes.push({ file: file.path, key: u.key, before: toRow(u), after: target });
+      originals.push([u, { target: u.target, status: u.status, flags: u.flags }]);
       Object.assign(u, {
         target,
         status: u.status === 'reviewed' ? 'edited' : u.status,
@@ -302,15 +304,23 @@ export async function applyReplace(
     }
   }
 
+  // Serialize every touched work file before writing any. A value a work file cannot store (a tab
+  // or a line break in a replacement) fails here, and nothing changes on disk or in memory.
+  let outputs: { file: string; work: string; after: Uint8Array }[];
+  try {
+    outputs = project.files
+      .filter((file) => touched.has(file.path))
+      .map((file) => ({ file: file.path, work: workFilePath(project.config, file.path), after: writeWorkFile(toWorkRows(file)) }));
+  } catch (e) {
+    for (const [u, o] of originals) Object.assign(u, o);
+    throw e;
+  }
   const files: ReplaceLogEntry['files'] = [];
-  for (const file of project.files) {
-    if (!touched.has(file.path)) continue;
-    const work = workFilePath(project.config, file.path);
+  for (const { file, work, after } of outputs) {
     const before = await readOrNull(fs, work);
     if (before) await fs.write(joinPath(REPLACE_DIR, id, work), before);
-    const after = writeWorkFile(toWorkRows(file));
     await fs.write(work, after);
-    files.push({ file: file.path, work, existed: before !== null, afterHash: bytesHash(after) });
+    files.push({ file, work, existed: before !== null, afterHash: bytesHash(after) });
   }
   const rows = changes.length;
   const entry: Omit<ReplaceLogEntry, 'undone'> = {
