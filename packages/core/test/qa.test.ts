@@ -121,16 +121,25 @@ describe('style.yaml (§4)', () => {
       forbidden: [{ word: 'utilize', use: '' }, { word: 'in order to', use: 'to', exact: true }],
     });
     expect(parseStyleYaml('', known)).toEqual({ rules: {}, forbidden: [] });
+    expect(parseStyleYaml('forbidden: [{ word: utilize, use: use, allow: [utility] }]', known).forbidden).toEqual([{ word: 'utilize', use: 'use', allow: ['utility'] }]);
+  });
+
+  it('skips forms listed in allow, and still flags the others', () => {
+    const style = parseStyleYaml('forbidden: [{ word: utilize, use: use, allow: [Utilization] }]', { rules: [], packs: [] });
+    const ctx = qaContext({ targetLang: 'en', style });
+    const words = (t: string) => checkUnit(unit('Text here', t), ctx).filter((i) => i.rule === 'forbidden').map((i) => i.params.word);
+    expect(words('Good utilization')).toEqual([]);
+    expect(words('Good utilization, then we utilized it')).toEqual(['utilized']);
   });
 
   it('reports every problem as a code', () => {
     try {
-      parseStyleYaml('colour: red\nquotes: "«"\nellipsis: ".."\nrules: { spelling: off, dash: maybe }\nforbidden: [ { use: x } ]\npack: zz\nlength_ratio: 0.5\n', known);
+      parseStyleYaml('colour: red\nquotes: "«"\nellipsis: ".."\nrules: { spelling: off, dash: maybe }\nforbidden: [ { use: x }, { word: y, allow: z } ]\npack: zz\nlength_ratio: 0.5\n', known);
       expect.unreachable();
     } catch (e) {
       expect(e).toBeInstanceOf(StyleError);
       expect((e as StyleError).issues.map((i) => i.code)).toEqual([
-        'style.unknownField', 'style.unknownPack', 'style.chars', 'style.chars', 'style.number', 'style.unknownRule', 'style.oneOf', 'style.forbiddenWord',
+        'style.unknownField', 'style.unknownPack', 'style.chars', 'style.chars', 'style.number', 'style.unknownRule', 'style.oneOf', 'style.forbiddenWord', 'style.notList',
       ]);
     }
   });
