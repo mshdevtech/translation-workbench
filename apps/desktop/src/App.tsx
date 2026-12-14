@@ -6,6 +6,7 @@ import { AutopreparePanel } from './components/AutopreparePanel.tsx';
 import { ConfirmDialog } from './components/ConfirmDialog.tsx';
 import { FileList, Progress, shortName } from './components/FileList.tsx';
 import { Grid } from './components/Grid.tsx';
+import { QueuePanel } from './components/QueuePanel.tsx';
 import { ReplacePanel } from './components/ReplacePanel.tsx';
 import { Settings } from './components/Settings.tsx';
 import { Rich, Tip, useI18n } from './i18n/index.tsx';
@@ -233,7 +234,14 @@ function Workspace({ project }: { project: Project }) {
   const version = useStore((s) => s.version);
   const [showReport, setShowReport] = useState(false);
   const [showImport, setShowImport] = useState(false);
-  const [view, setView] = useState<'grid' | 'replace' | 'prepare'>('grid');
+  const [view, setView] = useState<'grid' | 'replace' | 'prepare' | 'queue'>('grid');
+  const [queueFilter, setQueueFilter] = useState('queue');
+  const [jump, setJump] = useState<{ key: string; nonce: number } | undefined>();
+  const qa = useStore((s) => s.qa);
+  const openQueue = (f: string) => {
+    setQueueFilter(f);
+    setView('queue');
+  };
   const select = useStore((s) => s.select);
   const [confirmRenames, setConfirmRenames] = useState(false);
   const [filter, setFilter] = useState('all');
@@ -287,6 +295,20 @@ function Workspace({ project }: { project: Project }) {
               {t('header.acceptRenames', { count: n(unchangedRenames.length) })}
             </Button>
           )}
+          {qa && (
+            <Button
+              onClick={() => openQueue(qa.summary.errorRows > 0 ? 'qa-error' : 'qa-warning')}
+              help={t('help.header.qa')}
+              aria-label={t('header.qaLabel', { errors: qa.summary.errorRows, warnings: qa.summary.warningRows })}
+            >
+              <span className={qa.summary.errorRows > 0 ? 'text-rose-700' : 'text-slate-700'}>{t('header.qaErrors', { count: qa.summary.errorRows })}</span>
+              <span className="text-slate-400"> · </span>
+              <span className="text-amber-700">{t('header.qaWarnings', { count: qa.summary.warningRows })}</span>
+            </Button>
+          )}
+          <Button onClick={() => setView((v) => (v === 'queue' ? 'grid' : 'queue'))} aria-pressed={view === 'queue'} help={t('help.header.queue')}>
+            {t('header.queue')}
+          </Button>
           <Button onClick={() => setView((v) => (v === 'prepare' ? 'grid' : 'prepare'))} aria-pressed={view === 'prepare'} help={t('help.header.autoprepare')}>
             {t('header.autoprepare')}
           </Button>
@@ -335,15 +357,26 @@ function Workspace({ project }: { project: Project }) {
           role="status"
           className={`border-b px-4 py-1.5 text-xs ${exportError ? 'border-rose-200 bg-rose-50 text-rose-800' : 'border-emerald-200 bg-emerald-50 text-emerald-800'}`}
         >
-          {exportError
-            ? t('export.failed', { error: m(exportError) })
-            : t('export.done', {
+          {exportError ? (
+            <>
+              {t('export.failed', { error: m(exportError) })}
+              {exportError.code === 'export.qaErrors' && (
+                <Tip text={t('help.export.showErrors')}>
+                  <button type="button" className="ml-2 font-medium underline" onClick={() => openQueue('qa-error')}>
+                    {t('export.showErrors')}
+                  </button>
+                </Tip>
+              )}
+            </>
+          ) : (
+            t('export.done', {
                 count: exported!.files,
                 at: time(exported!.at),
                 translated: exported!.translated,
                 fallback: exported!.fallback,
                 policy: project.config.emptyPolicy,
-              })}
+              })
+          )}
         </div>
       )}
       {showImport && !hasTranslations && <ImportPanel project={project} onClose={() => setShowImport(false)} />}
@@ -360,10 +393,22 @@ function Workspace({ project }: { project: Project }) {
                 setView('grid');
               }}
             />
+          ) : view === 'queue' ? (
+            <QueuePanel
+              project={project}
+              filter={queueFilter}
+              onFilter={setQueueFilter}
+              onClose={() => setView('grid')}
+              onOpen={(path, key) => {
+                select(path);
+                setJump({ key, nonce: Date.now() });
+                setView('grid');
+              }}
+            />
           ) : view === 'replace' ? (
             <ReplacePanel project={project} currentFile={file?.path} onClose={() => setView('grid')} />
           ) : file ? (
-            <Grid key={file.path} file={file} config={project.config} filter={filter} onFilter={setFilter} />
+            <Grid key={file.path} file={file} config={project.config} filter={filter} onFilter={setFilter} focus={jump} />
           ) : (
             <p className="p-6 text-sm text-slate-500">{t('workspace.noFiles')}</p>
           )}

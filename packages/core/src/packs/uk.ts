@@ -1,0 +1,63 @@
+// Ukrainian language pack for QA, SPEC §9 (M4). Loaded when the target language is `uk` (or
+// style.yaml says `pack: uk`). The generic engine (qa.ts) knows nothing about Ukrainian.
+//
+// - Russian-only letters (ы, э, ъ, ё) in the target: error.
+// - Latin letters mixed into a Cyrillic word (look-alikes such as Latin "i" or "o"): error.
+// - Apostrophe form inside Cyrillic words: a typographic or look-alike apostrophe where style.yaml
+//   asks for another one (replaces the generic apostrophe rule): warning.
+// - The owner's forbidden-word list (error), with the wanted replacement. style.yaml adds to it.
+// - Style defaults: quotes «», dash —, ellipsis … (one character), apostrophe '.
+import { wordsIn } from '../discover.ts';
+import type { LanguagePack } from '../qa.ts';
+import { blankMarkup } from '../replace.ts';
+
+const RUSSIAN_ONLY = /[ыэъёЫЭЪЁ]/gu;
+const CYRILLIC = /\p{Script=Cyrillic}/u;
+const LATIN = /\p{Script=Latin}/u;
+/** Characters used as an apostrophe in Ukrainian text, right or wrong. */
+const APOSTROPHE_LIKE = "'’ʼ‘`´′";
+
+export const ukPack: LanguagePack = {
+  id: 'uk',
+  style: { quotes: '«»', dash: '—', ellipsis: '…', apostrophe: "'" },
+  forbidden: [
+    { word: 'слідуючий', use: 'наступний' },
+    { word: 'приймати участь', use: 'брати участь' },
+    { word: 'на протязі', use: 'протягом' },
+    { word: 'в залежності від', use: 'залежно від' },
+    { word: 'міроприємство', use: 'захід' },
+    { word: 'получати', use: 'отримувати' },
+  ],
+  rules: [
+    {
+      id: 'uk.russian-letters',
+      severity: 'error',
+      check(u) {
+        const found = [...blankMarkup(u.target).matchAll(RUSSIAN_ONLY)].map((m) => m[0]);
+        return found.length > 0 ? [{ letters: [...new Set(found)].join(' ') }] : [];
+      },
+    },
+    {
+      id: 'uk.mixed-script',
+      severity: 'error',
+      check(u) {
+        const words = wordsIn(u.target)
+          .map((w) => w.text)
+          .filter((w) => CYRILLIC.test(w) && LATIN.test(w));
+        return [...new Set(words)].map((word) => ({ word }));
+      },
+    },
+    {
+      id: 'apostrophe',
+      severity: 'warning',
+      check(u, ctx) {
+        const want = ctx.settings.apostrophe;
+        if (!want) return [];
+        const found = [...blankMarkup(u.target).matchAll(/(?<=\p{Script=Cyrillic})(.)(?=\p{Script=Cyrillic})/gu)]
+          .map((m) => m[1]!)
+          .filter((c) => APOSTROPHE_LIKE.includes(c) && c !== want);
+        return found.length > 0 ? [{ found: [...new Set(found)].join(' '), expected: want }] : [];
+      },
+    },
+  ],
+};

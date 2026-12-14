@@ -1,0 +1,210 @@
+// M4: glossary, style.yaml and the generic QA engine (SPEC §6 step 8, §9). English examples only;
+// the Ukrainian pack has its own test (qa-uk.test.ts).
+import { describe, expect, it } from 'vitest';
+import {
+  checkProject,
+  checkUnit,
+  compileTerms,
+  CoreError,
+  exportProject,
+  Glossary,
+  loadProject,
+  messageOf,
+  parseGlossary,
+  parseStyleYaml,
+  projectQaContext,
+  qaContext,
+  qaKey,
+  renderingCandidates,
+  stemOf,
+  StyleError,
+  type Unit,
+} from '../src/index.ts';
+import { PLANTED, PLANTED_GLOSSARY, plantedFiles } from './fixtures/qa-planted.ts';
+import { MemFs } from './fs-helpers.ts';
+
+const unit = (source: string, target: string, status: Unit['status'] = 'edited'): Unit => ({
+  key: 'k', file: 'f', source, target, status, refs: {}, bases: {}, mt: {}, origin: 'manual', sourceHash: '', prevSource: '', flags: [], note: '', extra: {},
+});
+
+describe('terms (whole words, stems)', () => {
+  it('stems a word by dropping up to 2 characters, keeping at least 3', () => {
+    expect(stemOf('Province')).toBe('Provin');
+    expect(stemOf('chief')).toBe('chi');
+    expect(stemOf('tax')).toBe('tax');
+  });
+
+  it('finds exact terms as whole words, ignoring case, longest first, never inside markup', () => {
+    const m = compileTerms([{ text: 'order', stem: false }, { text: 'Public order', stem: false }]);
+    expect(m.find('PUBLIC   ORDER and order, but not orders or [[col:order]]')).toEqual([
+      { start: 0, end: 14, term: 1 },
+      { start: 19, end: 24, term: 0 },
+    ]);
+  });
+
+  it('finds stem terms with inflected endings', () => {
+    const m = compileTerms([{ text: 'Province', stem: true }]);
+    expect(m.has('two provinces', 0)).toBe(true);
+    expect(m.has('the provincial road', 0)).toBe(true);
+    expect(m.has('a province’s border', 0)).toBe(true);
+    expect(m.has('improvinces', 0)).toBe(false);
+  });
+});
+
+describe('glossary.tsv (§4)', () => {
+  it('reads the columns by header name, note optional, comments and blank lines skipped', () => {
+    expect(parseGlossary('# terms\ntarget\tsource\n\nWarlord\tChief\n')).toEqual([{ source: 'Chief', target: 'Warlord', note: '', line: 4 }]);
+    expect(parseGlossary(PLANTED_GLOSSARY).map((e) => [e.source, e.target, e.note])).toEqual([
+      ['Chief', 'Warlord', 'title'],
+      ['Public order', 'Civic peace', 'stat'],
+    ]);
+  });
+
+  it('refuses a missing header column, empty terms and duplicate sources, with the line', () => {
+    const code = (t: string) => {
+      try {
+        parseGlossary(t);
+      } catch (e) {
+        return messageOf(e);
+      }
+      return undefined;
+    };
+    expect(code('term\ttranslation\n')).toEqual({ code: 'glossary.header', params: { found: 'term translation', line: 1 } });
+    expect(code('source\ttarget\nChief\t\n')).toEqual({ code: 'glossary.emptyTerm', params: { line: 2 } });
+    expect(code('source\ttarget\nChief\tA\nchief\tB\n')).toEqual({ code: 'glossary.duplicate', params: { term: 'chief', first: 2, line: 3 } });
+  });
+
+  it('flags a source term whose target is missing (§6 step 8), allowing inflected target forms', () => {
+    const g = new Glossary(parseGlossary(PLANTED_GLOSSARY));
+    expect(g.missing('The chief rides', 'The warlords ride')).toEqual([]);
+    expect(g.missing('The chief rides', 'The leader rides').map((e) => e.source)).toEqual(['Chief']);
+    expect(g.missing('Mischief', 'Trouble')).toEqual([]);
+    expect(g.sourceHits('Chief of public ORDER').map((h) => h.entry.source)).toEqual(['Chief', 'Public order']);
+    expect(g.targetHits('Civic peace for the warlord').map((h) => h.entry.source)).toEqual(['Public order', 'Chief']);
+    // A 3-letter target word takes endings too ("men" in "menfolk"); 1 and 2 letters match exactly.
+    const troop = new Glossary(parseGlossary('source\ttarget\nTroop\tArmed men\n'));
+    expect(troop.missing('One troop', 'the armed menfolk')).toEqual([]);
+  });
+
+  it('suggests the current rendering of a term for a glossary-driven replace', () => {
+    const g = new Glossary(parseGlossary(PLANTED_GLOSSARY));
+    const files = [
+      {
+        units: [
+          { source: 'The chief rides', target: 'The leader rides' },
+          { source: 'Our chief speaks', target: 'Our leader speaks' },
+          { source: 'A chief falls', target: 'A leader falls' },
+          { source: 'Chief', target: 'Chief' }, // a copy of the source: not a rendering
+          { source: 'The horse runs', target: 'The steed runs' },
+          { source: 'Our town', target: 'Our village' },
+        ],
+      },
+    ];
+    expect(renderingCandidates({ files }, g, g.entries[0]!, 2)).toEqual([
+      { word: 'leader', rows: 3 },
+      { word: 'falls', rows: 1 },
+    ]);
+  });
+});
+
+describe('style.yaml (§4)', () => {
+  const known = { rules: ['length', 'dash'], packs: ['xx'] };
+  it('reads typography, rules and forbidden words', () => {
+    expect(parseStyleYaml('quotes: "“”‘’"\ndash: —\nellipsis: "..."\napostrophe: ’\nlength_ratio: 1.4\nrules: { dash: off, length: error }\nforbidden:\n  - utilize\n  - { word: in order to, use: to, exact: true }\npack: none\n', known)).toEqual({
+      pack: 'none',
+      quotes: '“”‘’',
+      dash: '—',
+      ellipsis: '...',
+      apostrophe: '’',
+      lengthRatio: 1.4,
+      rules: { dash: 'off', length: 'error' },
+      forbidden: [{ word: 'utilize', use: '' }, { word: 'in order to', use: 'to', exact: true }],
+    });
+    expect(parseStyleYaml('', known)).toEqual({ rules: {}, forbidden: [] });
+  });
+
+  it('reports every problem as a code', () => {
+    try {
+      parseStyleYaml('colour: red\nquotes: "«"\nellipsis: ".."\nrules: { spelling: off, dash: maybe }\nforbidden: [ { use: x } ]\npack: zz\nlength_ratio: 0.5\n', known);
+      expect.unreachable();
+    } catch (e) {
+      expect(e).toBeInstanceOf(StyleError);
+      expect((e as StyleError).issues.map((i) => i.code)).toEqual([
+        'style.unknownField', 'style.unknownPack', 'style.chars', 'style.chars', 'style.number', 'style.unknownRule', 'style.oneOf', 'style.forbiddenWord',
+      ]);
+    }
+  });
+});
+
+describe('generic QA rules (§9)', () => {
+  it('detects every planted error, and nothing else (M4 acceptance)', async () => {
+    const p = await loadProject(new MemFs(plantedFiles()));
+    expect(p.report.warnings).toEqual([]);
+    const { issues, summary } = checkProject(p, projectQaContext(p));
+    for (const row of PLANTED) {
+      expect((issues.get(qaKey('text/db/qa.loc.tsv', row.key)) ?? []).map((i) => i.rule), row.key).toEqual(row.expect);
+    }
+    const errors = PLANTED.filter((r) => r.expect.some((x) => ['markup-count', 'markup-order', 'empty-target', 'forbidden'].includes(x))).length;
+    expect(summary.errorRows).toBe(errors);
+    expect(summary.warningRows).toBe(PLANTED.filter((r) => r.expect.length > 0).length - errors);
+  });
+
+  it('gives each issue a message code and parameters', () => {
+    const ctx = qaContext({ targetLang: 'en', style: parseStyleYaml('forbidden: [{ word: utilize, use: use }]', { rules: [], packs: [] }), glossary: parseGlossary(PLANTED_GLOSSARY) });
+    expect(checkUnit(unit('Gain %n gold, chief', 'Earn %+n gold, leader; we utilize it'), ctx)).toEqual([
+      { rule: 'markup-count', severity: 'error', params: { missing: '%n', extra: '%+n' } },
+      { rule: 'forbidden', severity: 'error', params: { word: 'utilize', use: 'use' } },
+      { rule: 'glossary', severity: 'warning', params: { term: 'Chief', target: 'Warlord' } },
+    ]);
+  });
+
+  it('never checks untranslated rows', () => {
+    const ctx = qaContext({ targetLang: 'en' });
+    expect(checkUnit(unit('Gain %n gold', '', 'untranslated'), ctx)).toEqual([]);
+  });
+
+  it('lets style.yaml change a severity or switch a rule off', () => {
+    const style = parseStyleYaml('rules: { markup-count: warning, same-as-source: off }', { rules: ['markup-count', 'same-as-source'], packs: [] });
+    const ctx = qaContext({ targetLang: 'en', style });
+    expect(checkUnit(unit('Gain %n gold', 'Gain gold'), ctx).map((i) => [i.rule, i.severity])).toEqual([['markup-count', 'warning']]);
+    expect(checkUnit(unit('Ravenna harbour', 'Ravenna harbour'), ctx)).toEqual([]);
+  });
+
+  it('keeps typography checks off when neither a pack nor style.yaml sets them', () => {
+    const ctx = qaContext({ targetLang: 'en' });
+    expect(checkUnit(unit('Wait', 'He said "wait"... - now'), ctx)).toEqual([]);
+  });
+});
+
+describe('export and QA (§9: an error blocks export)', () => {
+  it('blocks export when a row has a QA error, before anything is written', async () => {
+    const fs = new MemFs(plantedFiles());
+    const p = await loadProject(fs);
+    await expect(exportProject(fs, p)).rejects.toThrow(CoreError);
+    try {
+      await exportProject(fs, p);
+    } catch (e) {
+      expect(messageOf(e)).toEqual({ code: 'export.qaErrors', params: { count: 8, errors: 8 } });
+    }
+    expect(fs.writes.filter((w) => w.startsWith('export/'))).toEqual([]);
+  });
+
+  it('exports when only warnings are left', async () => {
+    const rows = PLANTED.filter((r) => !r.expect.some((x) => ['markup-count', 'markup-order', 'empty-target', 'forbidden'].includes(x)));
+    const fs = new MemFs(plantedFiles({ rows }));
+    const p = await loadProject(fs);
+    expect(checkProject(p, projectQaContext(p)).summary.warnings).toBeGreaterThan(0);
+    await expect(exportProject(fs, p)).resolves.toMatchObject({ files: 1 });
+  });
+
+  it('opens a project whose glossary or style is broken, with a load warning and the file name', async () => {
+    const files = plantedFiles({ style: 'quotes: "«"\n' });
+    files['glossary.tsv'] = 'term\ttranslation\n';
+    const p = await loadProject(new MemFs(files));
+    expect(p.glossary).toEqual([]);
+    expect(p.report.warnings).toEqual([
+      { code: 'glossary.header', params: { found: 'term translation', line: 1, file: 'glossary.tsv' } },
+      { code: 'style.chars', params: { field: 'quotes', count: '2, 4', file: 'style.yaml' } },
+    ]);
+  });
+});

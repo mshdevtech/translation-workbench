@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { STATUSES } from '@tw/core';
+import { knownRuleIds, STATUSES } from '@tw/core';
+import { FILTERS } from '../src/components/filters.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { AG_KEYS } from '../src/components/agLocale.ts';
@@ -74,12 +75,14 @@ describe('catalogs', () => {
   it('has the keys the UI builds from codes', () => {
     const keys = [
       ...STATUSES.flatMap((s) => [`status.${s}`, `help.status.${s}`]),
-      ...['all', 'queue', 'changed', 'renamed', 'whitespace', 'bulk', 'fuzzy', 'choose', 'keep', 'skipped'].flatMap((f) => [`filter.${f}`, `help.filter.${f}`]),
+      ...Object.keys(FILTERS).filter((f) => !(STATUSES as readonly string[]).includes(f)).flatMap((f) => [`filter.${f}`, `help.filter.${f}`]),
+      ...['error', 'warning'].flatMap((x) => [`qa.severity.${x}`, `help.qa.severity.${x}`]),
+      ...knownRuleIds().map((r) => `core.qa.${r}`),
       ...['file', 'rows', 'fromBase', 'fromTm', 'fuzzy', 'suggest', 'untranslated', 'skipped', 'billable'].flatMap((c) => [`prepare.col.${c}`, `help.prepare.col.${c}`]),
-      ...['key', 'source', 'status', 'change'].map((c) => `grid.toggle.${c}`),
+      ...['key', 'source', 'status', 'qa', 'change'].map((c) => `grid.toggle.${c}`),
       ...['saved', 'pending', 'saving', 'error'].map((s) => `save.${s}`),
       ...['unchanged', 'changed', 'whitespace', 'renamed', 'added', 'removed'].map((r) => `run.${r}`),
-      ...['forms', 'pairs'].flatMap((m) => [`replace.mode.${m}`, `help.replace.mode.${m}`]),
+      ...['forms', 'pairs', 'glossary'].flatMap((m) => [`replace.mode.${m}`, `help.replace.mode.${m}`]),
       ...['form', 'hits', 'replacement', 'example'].flatMap((c) => [`replace.col.${c}`, `help.replace.col.${c}`]),
       ...['fileLine', 'file', 'line'].map((a) => `core.at.${a}`),
       ...AG_KEYS.map((k) => `ag.${k}`),

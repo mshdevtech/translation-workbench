@@ -16,6 +16,7 @@ import { CoreError } from './messages.ts';
 import { sourceHash } from './hash.ts';
 import type { Status, Unit } from './model.ts';
 import { type Project, toWorkRows, workFilePath } from './project.ts';
+import { compileTerms } from './terms.ts';
 import { readWorkFile, type WorkRow, writeWorkFile } from './workfile.ts';
 
 export interface ReplacePair {
@@ -33,6 +34,22 @@ export interface ReplaceScope {
   files?: string[];
   /** Row statuses to search; all with a target when omitted. */
   statuses?: Status[];
+  /**
+   * Only rows whose source text contains this term as whole words, case ignored (M4: the
+   * glossary-driven replace limits itself to rows whose source has the glossary term).
+   */
+  sourceTerm?: string;
+}
+
+/** A row filter for a scope: the target must be non-empty, and the row must match the scope. */
+export function scopeFilter(scope: ReplaceScope = {}): { file(path: string): boolean; unit(u: Unit): boolean } {
+  const files = scope.files ? new Set(scope.files) : undefined;
+  const statuses = scope.statuses ? new Set(scope.statuses) : undefined;
+  const term = scope.sourceTerm?.trim() ? compileTerms([{ text: scope.sourceTerm, stem: false }]) : undefined;
+  return {
+    file: (path) => !files || files.has(path),
+    unit: (u) => u.target !== '' && (!statuses || statuses.has(u.status)) && (!term || term.has(u.source, 0)),
+  };
 }
 
 export interface Hit {
@@ -52,8 +69,8 @@ export interface Hit {
 }
 
 const MARKUP = /\[\[[^\]]*\]\]|%[+-]?[A-Za-z]|<[^<>\n]*>|\\n|\|\|/g;
-const W = '\\p{L}\\p{M}\\p{N}_';
-const APOS = "'’ʼ";
+export const W = '\\p{L}\\p{M}\\p{N}_';
+export const APOS = "'’ʼ";
 
 /** Spans of markup that find and replace never touches. */
 export function protectedSpans(text: string): [number, number][] {
@@ -141,13 +158,12 @@ export function parsePairs(text: string): ReplacePair[] {
 /** Every hit in target text, in file and grid order. Rows with an empty target are skipped. */
 export function findHits(project: Project, pairs: readonly ReplacePair[], options: ReplaceOptions = {}, scope: ReplaceScope = {}): Hit[] {
   const c = compileReplace(pairs, options);
-  const files = scope.files ? new Set(scope.files) : undefined;
-  const statuses = scope.statuses ? new Set(scope.statuses) : undefined;
+  const inScope = scopeFilter(scope);
   const hits: Hit[] = [];
   for (const file of project.files) {
-    if (files && !files.has(file.path)) continue;
+    if (!inScope.file(file.path)) continue;
     for (const u of file.units) {
-      if (u.target === '' || (statuses && !statuses.has(u.status))) continue;
+      if (!inScope.unit(u)) continue;
       for (const h of c.find(u.target)) {
         hits.push({
           id: `${file.path}\u0000${u.key}\u0000${h.start}`,

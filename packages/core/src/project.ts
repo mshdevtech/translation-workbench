@@ -7,7 +7,11 @@ import { type Adapter, FormatError } from './adapter.ts';
 import { twLocTsv } from './adapters/tw-loc-tsv.ts';
 import { parseProjectYaml, refDir, sourceDir, workDir, type ProjectConfig } from './config.ts';
 import { joinPath, type ProjectFs, type ReadFs } from './fs.ts';
-import { CoreError, type CoreMessage, msg } from './messages.ts';
+import { GLOSSARY_FILE, type GlossaryEntry, parseGlossary } from './glossary.ts';
+import { CoreError, type CoreMessage, messageOf, msg } from './messages.ts';
+import { PACKS } from './packs/index.ts';
+import { knownRuleIds } from './qa.ts';
+import { EMPTY_STYLE, parseStyleYaml, STYLE_FILE, StyleError, type StyleConfig } from './style.ts';
 import { sourceHash } from './hash.ts';
 import { buildKeyIndex } from './keyindex.ts';
 import type { SourceRow, Status, Unit } from './model.ts';
@@ -72,6 +76,48 @@ export interface Project {
   config: ProjectConfig;
   files: ProjectFile[];
   report: LoadReport;
+  /** glossary.tsv (§4); empty when the file is missing or cannot be read (a load warning says why). */
+  glossary: GlossaryEntry[];
+  /** style.yaml (§4, §9); the defaults when the file is missing or invalid (a load warning says why). */
+  style: StyleConfig;
+}
+
+async function readOptional(fs: ReadFs, path: string): Promise<string | undefined> {
+  let bytes: Uint8Array;
+  try {
+    bytes = await fs.read(path);
+  } catch {
+    return undefined;
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+/**
+ * glossary.tsv and style.yaml are optional. A broken one does not stop the project from opening:
+ * it is left out, and each problem becomes a load warning with the file name.
+ */
+async function readGlossaryAndStyle(fs: ReadFs, warnings: CoreMessage[]): Promise<{ glossary: GlossaryEntry[]; style: StyleConfig }> {
+  let glossary: GlossaryEntry[] = [];
+  let style: StyleConfig = EMPTY_STYLE;
+  const g = await readOptional(fs, GLOSSARY_FILE);
+  if (g !== undefined) {
+    try {
+      glossary = parseGlossary(g);
+    } catch (e) {
+      const m = messageOf(e);
+      warnings.push({ code: m.code, params: { ...m.params, file: GLOSSARY_FILE } });
+    }
+  }
+  const st = await readOptional(fs, STYLE_FILE);
+  if (st !== undefined) {
+    try {
+      style = parseStyleYaml(st, { rules: knownRuleIds(), packs: Object.keys(PACKS) });
+    } catch (e) {
+      const list = e instanceof StyleError ? e.issues : [messageOf(e)];
+      for (const m of list) warnings.push({ code: m.code, params: { ...m.params, file: STYLE_FILE } });
+    }
+  }
+  return { glossary, style };
 }
 
 const ADAPTERS: Record<string, Adapter> = { 'tw-loc-tsv': twLocTsv as Adapter };
@@ -134,6 +180,7 @@ export async function loadProject(fs: ProjectFs): Promise<Project> {
   }
   const config = parseProjectYaml(new TextDecoder().decode(yamlBytes));
   const warnings: CoreMessage[] = [];
+  const { glossary, style } = await readGlossaryAndStyle(fs, warnings);
 
   // Sources
   const src = await readFolder(fs, config, sourceDir(config));
@@ -264,6 +311,8 @@ export async function loadProject(fs: ProjectFs): Promise<Project> {
   return {
     config,
     files,
+    glossary,
+    style,
     report: {
       files: files.length,
       units: files.reduce((n, f) => n + f.units.length, 0),

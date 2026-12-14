@@ -5,6 +5,105 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 
 ---
 
+## 2026-12-14 · M4 QA, glossary, Global queue: results and decisions
+
+### Acceptance (§11)
+
+- **Planted-error fixtures are all detected.**
+  - `packages/core/test/fixtures/qa-planted.ts` is a small English project with one planted problem per row: markup count (`%n` turned into `%+n`, lost `[[...]]`, lost `\n`, lost `||`), markup order, empty target on a translated row, target equal to source, leading, trailing and double spaces, length, a forbidden word in an inflected form and as an exact phrase, a missing glossary term (one word and a phrase), quotes, dash, ellipsis and apostrophe. It also has clean rows: an inflected glossary target, matching markup, `PLACEHOLDER`, and an untranslated row.
+  - `qa.test.ts` checks every row's exact list of rules.
+  - `qa-uk.test.ts` plants the Ukrainian cases: Russian letters, Latin letters inside Cyrillic words, apostrophe forms, the six forbidden words in inflected forms, and the sample style.
+- **Export is blocked on errors.** `exportProject` refuses with `export.qaErrors` before it writes anything; with warnings only, it exports. In the app, Export shows the count and a "Show the rows with errors" button that opens the Global queue on those rows.
+- **Glossary-driven replace on the reference mod** (`m4-acceptance.test.ts`, with `data/glossary.tsv`; the entry and the word are picked from the data).
+  - The entry with the most translated rows has its term in 592 rows. The most frequent rendering in those rows has 4 forms: 417 hits in scope, against 719 in the whole project.
+  - Preview equals applied, and no row outside the scope is touched. One undo restores byte-identical work files.
+  - Checked in the browser as well (Governor → Намісник): 59 hits in 18 files, applied; QA warnings fell from 11,291 to 11,243; undo restored 18 work files byte for byte and the count went back to 11,291.
+- **Real data** (the current project, 82,326 rows, Ukrainian pack). QA takes 1.2 s for the whole project.
+  - **132 rows have errors**, which block export until they are fixed or the rules are relaxed in `style.yaml`: 86 markup count, mostly `[[url:...]]` links dropped from the target; 31 forbidden words (mostly "в залежності від"); 8 Latin letters inside Cyrillic words ("Cформований", "Волоc", "завоюванняl"); 8 Russian "э".
+  - **About 11,300 rows have warnings:** 5,202 target equals source (many inherited rows still in English); 4,814 spaced hyphens as dashes; 1,023 "..."; 633 other quotes; about 775 missing glossary terms; 216 length; 66 apostrophes; a few spaces.
+- **Browser check** (dev project, in Ukrainian):
+  - the QA summary in the header;
+  - export blocked with the button to the error rows;
+  - the Global queue (427 groups, 642 rows for the review queue);
+  - opening a queue row in its file, which focuses the row's target;
+  - glossary highlights in the source and target columns;
+  - the glossary-driven replace from choosing an entry to undo;
+  - no sideways page scroll in the grid, queue and replace views.
+- **Tests:** 590 core tests and 16 desktop tests pass, and the no-literal-strings check passes. Typecheck is clean.
+
+### Decisions (within §6 step 8, §8 and §9)
+
+1. **Rule engine.** It is language-neutral (`qa.ts`).
+   - A rule returns one parameter set per problem, and the UI translates `qa.<rule id>`.
+   - QA runs only on rows that are not `untranslated`. Results are computed on load and rechecked per file after each edit, and they are never written to work files.
+   - Rules: `markup-count` and `markup-order` (error), `empty-target` (error), `same-as-source`, `space-leading`, `space-trailing`, `space-double`, `length`, `forbidden` (error), `glossary`, `quotes`, `dash`, `ellipsis`, `apostrophe`. All others are warnings, as in the §9 table.
+   - Markup is the find-and-replace set: `[[...]]`, `%n`/`%d` with an optional sign, `<...>`, the literal `\n`, and `||`. Each token is compared exactly, as a multiset and then in order.
+2. **Rule details** (choices the spec leaves open):
+   - `same-as-source` skips `PLACEHOLDER` rows and rows without words.
+   - The space rules flag only what the source does not have.
+   - `length` compares visible characters (markup removed). It warns above **2.0×** the source, for sources of at least 10 characters. Both values are settable.
+   - `dash` flags only dashes standing between spaces or at a line edge, so hyphens inside words and ranges are fine.
+   - `quotes` flags quote characters that are not the configured ones.
+   - Typography checks are off unless a pack or `style.yaml` sets them.
+3. **Language packs** (`packs/`).
+   - A pack is chosen by the target language, or by `pack:` in `style.yaml` (`none` turns packs off).
+   - A pack brings rules (a rule with a generic id replaces the generic one), style defaults and forbidden words.
+   - **Ukrainian pack** (`packs/uk.ts`):
+     - Russian-only letters (ы, э, ъ, ё) are an error.
+     - Latin letters inside a Cyrillic word are an error. Whole Latin words are fine.
+     - The apostrophe inside Cyrillic words is checked, including look-alikes (` ´ ′ ‘ ’ ʼ), as a warning.
+     - Style defaults: «», —, … (one character), and '.
+   - **The owner's six forbidden words are built into the pack,** each with its replacement. `style.yaml` adds more. This keeps the defaults working without a file; the owner may prefer to move the list into `style.yaml` instead.
+4. **Matching inflected forms without a dictionary** (`terms.ts`).
+   - Terms are found as whole words with the find-and-replace boundaries (Unicode letters, an apostrophe inside a word, markup as a boundary), ignoring case.
+   - **Glossary source terms match exactly.** Glossary targets and forbidden words use a **stem**: a word of 3 or more characters is matched by its first n−2 characters (at least 3) followed by any word characters. Words of 1 or 2 characters match exactly.
+   - Example: "Провінція" also finds "провінції", and "Бойовий дух" finds "бойового духу".
+   - It is a heuristic. A forbidden word can opt out with `exact: true`.
+   - Found in the browser check: a 3-letter word first had to match exactly, so "бойового духу" was reported as missing "Бойовий дух". The stem rule now covers 3-letter words.
+5. **`style.yaml` format** (§4: QA toggles, quote and dash style, forbidden words). It is documented in `style.ts` with English examples:
+   - `pack`, `quotes` (2 characters, or 4 with the inner pair), `dash`, `ellipsis` (`…` or `...`), `apostrophe`;
+   - `length_ratio`, `length_min_source`;
+   - `rules` (`error`, `warning` or `off` per rule id);
+   - `forbidden` (a word, or `{ word, use, exact }`).
+
+   A broken `style.yaml` or `glossary.tsv` does not stop the project from opening: each problem becomes a load warning with the file name, and the file is left out.
+6. **`glossary.tsv`** is read by header names (`source` and `target` required, `note` optional, any order; other columns are ignored). `#` lines and blank lines are skipped, and a duplicate source is refused with its line number.
+   - **No new columns are needed for M4,** so §4 is not changed. Word forms come from the stem rule and from the word-form discovery of M2d.
+7. **Glossary highlighting.**
+   - Source terms are marked in the source column and the diff panel. The targets of those terms are marked in the target.
+   - The popup shows the term, its translation and the note.
+8. **Global queue.**
+   - It shows rows from all files, filtered by the same filters as the Files view plus three new ones: QA errors, QA warnings and missing glossary term.
+   - Rows are grouped by the normalized source (§6 step 4), largest group first.
+   - Choosing a group lists its rows. A target can be edited there, or the row opened in its file.
+   - **Search is an in-memory scan** of source, target and key in all files: case is ignored, and there is no index. On 82k rows it keeps up with typing. SQLite FTS5 (§2) can replace it later if projects grow.
+   - Group edit (§8 "Editing") is not part of M4.
+9. **Glossary-driven replace** is a third mode of Find and replace, built on M2c and M2d.
+   - The user picks a glossary entry. The replace is then limited to rows whose source has the term: `ReplaceScope.sourceTerm`, kept in the replace log.
+   - The replacement word is set to the glossary target with its first letter in lower case, so the replace keeps the case of each hit. Found in the browser check: as typed, "Намісник" would have stayed capitalized in mid-sentence.
+   - The app suggests the current rendering: words frequent in rows that lack the glossary target and rare elsewhere. For Governor → Намісник on the real data, the first suggestion is "губернатор" (33 rows).
+   - Forms, preview, apply, the log and undo are the M2c and M2d ones. A suggested form the user must check, such as an adjective, stays visible in the list.
+10. **Export** runs QA itself (`assertExportable`), so the CLI and the app block the same way. The M2 acceptance test now edits rows without markup, because its plain test text would otherwise be a markup error.
+11. **Help popups no longer widen the page.** A hidden popup takes no space (`display: none`), and the 300 ms delay is a CSS animation. Before, popups near the right edge made the page scroll sideways.
+
+### Ukrainian terms used in the new interface text (for the owner's review)
+
+| English | Ukrainian |
+| --- | --- |
+| Global queue | Глобальна черга |
+| QA errors / warnings | Помилки якості / попередження |
+| QA problems (panel) | Проблеми якості |
+| QA (column) | Якість |
+| Error / Warning | Помилка / Попередження |
+| Glossary term missing (filter) | Немає терміна з глосарію |
+| From glossary (replace mode) | З глосарію |
+| Glossary term | Термін із глосарію |
+| Current rendering? | Теперішній переклад? |
+| Translations (queue column) | Переклади |
+| Show the rows with errors | Показати рядки з помилками |
+
+---
+
 ## 2026-11-09 · M3b interface language and help: results and decisions
 
 ### Acceptance (§11)

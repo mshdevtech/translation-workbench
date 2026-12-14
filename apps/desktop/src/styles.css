@@ -12,3 +12,16 @@ body {
   color: #0f172a;
   font-family: ui-sans-serif, system-ui, "Segoe UI", Roboto, sans-serif;
 }
+
+/* Help popups (i18n/index.tsx Tip): fade in after 300 ms of hover or focus. */
+.tip-in {
+  animation: tip-in 120ms ease-out 300ms both;
+}
+@keyframes tip-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}

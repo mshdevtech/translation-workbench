@@ -4,7 +4,9 @@
 import type { EmptyPolicy, ProjectConfig } from './config.ts';
 import { EXPORT_DIR } from './config.ts';
 import { joinPath, type ProjectFs } from './fs.ts';
+import { CoreError } from './messages.ts';
 import type { SourceRow } from './model.ts';
+import { checkProject, projectQaContext } from './qa.ts';
 import { isTranslated, type Project, type ProjectFile } from './project.ts';
 
 export interface ExportOptions {
@@ -50,7 +52,19 @@ export function exportFile(file: ProjectFile, options: ExportOptions): Uint8Arra
   return file.adapter.write(file.envelope, exportRows(file, options).rows);
 }
 
+/**
+ * §9: a QA error blocks export. Thrown before anything is written; the UI lists the rows.
+ * Warnings do not block.
+ */
+export function assertExportable(project: Project): void {
+  const { summary } = checkProject(project, projectQaContext(project));
+  if (summary.errorRows > 0) {
+    throw new CoreError('export.qaErrors', { count: summary.errorRows, errors: summary.errors }, `export blocked: ${summary.errors} QA errors in ${summary.errorRows} rows`);
+  }
+}
+
 export async function exportProject(fs: ProjectFs, project: Project): Promise<ExportSummary> {
+  assertExportable(project);
   const options = exportOptions(project.config);
   const summary: ExportSummary = { files: 0, translated: 0, fallback: 0, written: [] };
   await Promise.all(

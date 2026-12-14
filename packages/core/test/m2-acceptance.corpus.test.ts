@@ -5,7 +5,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { editTarget, exportProject, loadProject, saveWorkFile, twLocTsv } from '../src/index.ts';
+// M4: the 10 edits use rows without markup, so the plain test text passes QA (a QA error blocks export).
+import { editTarget, exportProject, loadProject, markupOf, saveWorkFile, twLocTsv } from '../src/index.ts';
 import { DATA_DIR } from './corpus.ts';
 import { NodeFs } from './fs-helpers.ts';
 
@@ -31,7 +32,7 @@ describe.skipIf(!hasProject)('M2 acceptance on data/', () => {
         let j = -1;
         for (; fi < project.files.length; fi++) {
           if (edited.has(project.files[fi]!.path)) continue;
-          j = project.files[fi]!.units.findIndex((u) => u.status === 'untranslated' && u.source !== '');
+          j = project.files[fi]!.units.findIndex((u) => u.status === 'untranslated' && u.source !== '' && markupOf(u.source).length === 0);
           if (j >= 0) break;
         }
         const file = project.files[fi]!;

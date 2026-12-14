@@ -14,6 +14,7 @@ import {
   type Hit,
   messageOf,
   parsePairs,
+  renderingCandidates,
   type Project,
   readReplaceLog,
   type ReplaceLogEntry,
@@ -30,7 +31,7 @@ import {
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { PanelHelp, Rich, Tip, useI18n } from '../i18n/index.tsx';
 import { useStore } from '../store.ts';
-import { GameText } from './cells.tsx';
+import { GameText, useGlossary } from './cells.tsx';
 import { shortName } from './FileList.tsx';
 
 const SHOWN = 400;
@@ -49,12 +50,23 @@ const fail = (code: string, params: Record<string, string | number> = {}): never
   throw new CoreError(code, params, code);
 };
 
+/**
+ * A glossary target as the replacement word: first letter in lower case, because a glossary lists
+ * terms in their dictionary form ("Warlord"), and the replace keeps the case of each hit
+ * (warlord, Warlord, WARLORD). Typed by the user, it is used as is.
+ */
+const asWord = (term: string | undefined) => (term ? term.charAt(0).toLocaleLowerCase() + term.slice(1) : '');
+
 const input = 'rounded-md border border-slate-300 px-2 py-1 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100';
 
 export function ReplacePanel({ project, currentFile, onClose }: { project: Project; currentFile: string | undefined; onClose: () => void }) {
   const { t, n, m, date } = useI18n();
   const { fs, flush, reload } = useStore();
-  const [mode, setMode] = useState<'forms' | 'pairs'>('forms');
+  const [mode, setMode] = useState<'forms' | 'pairs' | 'glossary'>('forms');
+  // Glossary-driven replace (M4): an entry; the replace is limited to rows whose source has its term.
+  const glossary = useGlossary();
+  const [entryIndex, setEntryIndex] = useState(0);
+  const entry = mode === 'glossary' ? glossary?.entries[entryIndex] : undefined;
   // Word forms (M2d)
   const [word, setWord] = useState('');
   const [stemLength, setStemLength] = useState<number | undefined>();
@@ -90,8 +102,32 @@ export function ReplacePanel({ project, currentFile, onClose }: { project: Proje
     if (where === 'file' && currentFile) s.files = [currentFile];
     if (where === 'path') s.files = project.files.map((f) => f.path).filter((p) => p.toLowerCase().includes(pathFilter.trim().toLowerCase()));
     if (statuses.size < SEARCHABLE.length) s.statuses = [...statuses];
+    if (entry) s.sourceTerm = entry.source;
     return s;
-  }, [where, currentFile, pathFilter, statuses, project]);
+  }, [where, currentFile, pathFilter, statuses, project, entry]);
+
+  // Rows with the glossary term in the source, those without its target, and likely renderings.
+  const termStats = useMemo(() => {
+    if (!entry || !glossary) return undefined;
+    let rows = 0;
+    let missing = 0;
+    for (const f of project.files) {
+      for (const u of f.units) {
+        if (u.target === '' || !glossary.sourceHas(entry, u.source)) continue;
+        rows++;
+        if (!glossary.hasTarget(entry, u.target)) missing++;
+      }
+    }
+    return { rows, missing, candidates: renderingCandidates(project, glossary, entry, 6) };
+  }, [entry, glossary, project]);
+  const pickEntry = (i: number) => {
+    setEntryIndex(i);
+    setReplacementWord(asWord(glossary?.entries[i]?.target));
+    setWord('');
+    setStemLength(undefined);
+    setRows(undefined);
+    setHits(undefined);
+  };
   const options: ReplaceOptions = { matchCase };
   const current = () => useStore.getState().project ?? project;
 
@@ -147,7 +183,7 @@ export function ReplacePanel({ project, currentFile, onClose }: { project: Proje
     setResult(undefined);
     setUndone(undefined);
     try {
-      const p = mode === 'forms' ? pairsFromForms() : parsePairs(pairsText);
+      const p = mode !== 'pairs' ? pairsFromForms() : parsePairs(pairsText);
       if (p.length === 0) fail('ui.replace.noPairs', { example: t('replace.pairExample') });
       await flush();
       const found = findHits(current(), p, options, scope);
@@ -215,7 +251,7 @@ export function ReplacePanel({ project, currentFile, onClose }: { project: Proje
         <h2 className="text-sm font-semibold text-slate-900">{t('replace.title')}</h2>
         <PanelHelp text={t('help.replace.panel')} label={t('common.whatIsThis')} />
         <div role="tablist" aria-label={t('replace.modeLabel')} className="flex rounded-md ring-1 ring-slate-300">
-          {(['forms', 'pairs'] as const).map((md) => (
+          {(['forms', 'pairs', 'glossary'] as const).map((md) => (
             <Tip key={md} text={t(`help.replace.mode.${md}`)}>
               <button
                 type="button"
@@ -225,8 +261,10 @@ export function ReplacePanel({ project, currentFile, onClose }: { project: Proje
                   setMode(md);
                   setHits(undefined);
                   setError(undefined);
+                  setRows(undefined);
+                  if (md === 'glossary') setReplacementWord(asWord(glossary?.entries[entryIndex]?.target));
                 }}
-                className={`px-2.5 py-1 text-xs font-medium ${md === 'forms' ? 'rounded-l-md' : 'rounded-r-md'} ${mode === md ? 'bg-slate-800 text-white' : 'bg-white text-slate-700 hover:bg-slate-50'}`}
+                className={`px-2.5 py-1 text-xs font-medium ${md === 'forms' ? 'rounded-l-md' : md === 'glossary' ? 'rounded-r-md' : ''} ${mode === md ? 'bg-slate-800 text-white' : 'bg-white text-slate-700 hover:bg-slate-50'}`}
               >
                 {t(`replace.mode.${md}`)}
               </button>
@@ -243,8 +281,55 @@ export function ReplacePanel({ project, currentFile, onClose }: { project: Proje
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3 text-sm">
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-          {mode === 'forms' ? (
+          {mode !== 'pairs' ? (
             <div className="space-y-2">
+              {mode === 'glossary' &&
+                (!glossary || glossary.entries.length === 0 ? (
+                  <p className="text-xs text-slate-500">{t('replace.glossary.none')}</p>
+                ) : (
+                  <div className="space-y-1.5 rounded-md bg-slate-50 p-2 ring-1 ring-slate-200">
+                    <label className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-slate-700">
+                      {t('replace.glossary.entry')}
+                      <Tip text={t('help.replace.glossary.entry')}>
+                        <select
+                          value={entryIndex}
+                          onChange={(e) => pickEntry(Number(e.target.value))}
+                          className="rounded-md border border-slate-300 bg-white px-2 py-1 text-sm font-normal"
+                        >
+                          {glossary.entries.map((g, i) => (
+                            <option key={g.line} value={i}>
+                              {t('replace.glossary.option', { source: g.source, target: g.target })}
+                            </option>
+                          ))}
+                        </select>
+                      </Tip>
+                    </label>
+                    {termStats && (
+                      <p className="text-xs text-slate-600">
+                        <Rich text={t('replace.glossary.stats', { count: termStats.rows, missing: termStats.missing, term: entry?.source ?? '' })} />
+                      </p>
+                    )}
+                    {termStats && termStats.candidates.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                        <span className="text-slate-600">{t('replace.glossary.candidates')}</span>
+                        {termStats.candidates.map((c) => (
+                          <Tip key={c.word} text={t('help.replace.glossary.candidate', { count: c.rows })}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setWord(c.word);
+                                setStemLength(undefined);
+                              }}
+                              className="rounded bg-white px-1.5 py-0.5 ring-1 ring-slate-300 hover:bg-slate-100"
+                            >
+                              {c.word}
+                            </button>
+                          </Tip>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
               <div className="flex flex-wrap items-end gap-3">
                 <label className="block">
                   <span className="text-xs font-medium text-slate-700">{t('replace.word')}</span>
@@ -404,7 +489,7 @@ export function ReplacePanel({ project, currentFile, onClose }: { project: Proje
           </div>
         </div>
 
-        {mode === 'forms' && rows && (
+        {mode !== 'pairs' && rows && (
           <section className="mt-4" aria-label={t('replace.formsSection')}>
             <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 pb-2">
               <p className="text-sm text-slate-800">
