@@ -150,6 +150,21 @@ describe('findHits', () => {
 });
 
 describe('applyReplace and undoReplace', () => {
+  it('writes nothing, on disk or in memory, when one touched file cannot be written', async () => {
+    // File a sorts first and is fine; file b gets a real line break, which a work file cannot
+    // store. Before the fix, a was already written (without a log entry) when b failed.
+    const fs = project();
+    const p = await loadProject(fs);
+    const pairs = [{ find: 'chiefs', replace: 'war\nlords' }];
+    const hits = findHits(p, pairs);
+    expect(new Set(hits.map((h) => h.file))).toEqual(new Set(['text/db/a.loc.tsv', 'text/db/b.loc.tsv']));
+    const targets = p.files.flatMap((f) => f.units.map((u) => [u.target, u.status, u.flags.join(' ')]));
+    await expect(applyReplace(fs, p, hits, { pairs, now: NOW })).rejects.toMatchObject({ code: 'format.tabOrLineBreak' });
+    expect(fs.writes).toEqual([]);
+    expect(p.files.flatMap((f) => f.units.map((u) => [u.target, u.status, u.flags.join(' ')]))).toEqual(targets);
+    expect(await readReplaceLog(fs)).toEqual([]);
+  });
+
   it('applies the selected hits as one operation, flags rows, and logs it in .cache/', async () => {
     const fs = project();
     const p = await loadProject(fs);

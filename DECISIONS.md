@@ -5,6 +5,25 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 
 ---
 
+## 2026-12-14 · Find and replace writes all or nothing
+
+- **Finding.** While fixing the 8 rows with Latin letters in Cyrillic words, a replacement with a real line break (instead of the literal `\n` of game text) reached `applyReplace`.
+  - Its 5th touched work file failed to serialize, after 4 files had already been written and snapshotted. No log entry was written, so that partial replace could not be undone from the app.
+  - The 4 files were restored from the snapshot, checked byte for byte against it, and the orphan snapshot was removed. `data/` matched its state before the run.
+- **Decision (decided).**
+  - `applyReplace` now serializes every touched work file before it writes anything.
+  - If one fails (a tab or line break the work file cannot store), nothing changes on disk or in memory: the units it had already changed are put back, and the error is raised.
+  - A regression test covers it; it fails on the old code.
+- **Done at the owner's request,** on the real project, through the logged replace (undoable). There were 8 rows in 5 files:
+  - three look-alike letters ("Cформований", "Волоc" ×2, "Cкандинавські");
+  - a stray Latin "l" ("завоюванняl", from "territorial");
+  - the female name "Alexandra", spelled "Александr" ×2, now "Олександра" as the project spells it elsewhere;
+  - a broken line break (`\n\ nУ` → `\n\nУ`).
+- **Result:** no "Latin letters in a Cyrillic word" errors are left. Rows with QA errors fell from 101 to 94: 86 markup count and 8 Russian "э".
+- **Tests:** 593 core tests and 16 desktop tests pass.
+
+---
+
 ## 2026-12-14 · M4 follow-up: allowed forms for forbidden words
 
 - **Finding.** On the real project, the stem of the forbidden word "слідуючий" also caught "слідуючи" in 10 rows. "Слідуючи" is the adverbial participle of "слідувати", which is correct, so all 10 were false errors that blocked export.
