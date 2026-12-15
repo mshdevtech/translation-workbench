@@ -228,18 +228,76 @@ fn key_from_env_file(path: &Path) -> Option<String> {
     })
 }
 
-fn deepl_key(state: &ProjectRoot) -> Result<String, String> {
+// The key saved from Settings lives in the system keychain (Windows Credential Manager, macOS
+// Keychain, Secret Service on Linux), never in a project file, so it cannot be committed.
+const KEYRING_SERVICE: &str = "io.github.mshdevtech.translationworkbench";
+const KEYRING_USER: &str = "deepl-api-key";
+
+fn keychain_entry() -> Result<keyring::Entry, String> {
+    keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER).map_err(|e| format!("keychain: {e}"))
+}
+
+fn key_from_keychain() -> Option<String> {
+    keychain_entry().ok()?.get_password().ok().filter(|k| !k.trim().is_empty())
+}
+
+/// Where the key comes from, in this order: the environment, the keychain (Settings), the
+/// project's .env file.
+fn find_deepl_key(state: &ProjectRoot) -> Option<(&'static str, String)> {
     if let Ok(k) = std::env::var("DEEPL_API_KEY") {
         if !k.trim().is_empty() {
-            return Ok(k.trim().to_string());
+            return Some(("env", k.trim().to_string()));
         }
     }
-    if let Ok(dir) = root(state) {
-        if let Some(k) = key_from_env_file(&dir.join(".env")) {
-            return Ok(k);
-        }
+    if let Some(k) = key_from_keychain() {
+        return Some(("keychain", k.trim().to_string()));
     }
-    Err("no DeepL key: set DEEPL_API_KEY in the environment or in .env in the project folder".into())
+    let dir = root(state).ok()?;
+    key_from_env_file(&dir.join(".env")).map(|k| ("project", k))
+}
+
+fn deepl_key(state: &ProjectRoot) -> Result<String, String> {
+    find_deepl_key(state)
+        .map(|(_, k)| k)
+        .ok_or_else(|| "no DeepL key: add it in Settings, or set DEEPL_API_KEY".into())
+}
+
+/// The last characters of a key, enough to recognise it, never the key itself.
+fn key_hint(key: &str) -> String {
+    let chars: Vec<char> = key.chars().collect();
+    chars[chars.len().saturating_sub(4)..].iter().collect()
+}
+
+#[derive(serde::Serialize)]
+struct DeeplKeyStatus {
+    /// env, keychain, project or none
+    source: &'static str,
+    hint: Option<String>,
+}
+
+#[tauri::command]
+fn deepl_key_status(state: State<'_, ProjectRoot>) -> DeeplKeyStatus {
+    match find_deepl_key(&state) {
+        Some((source, key)) => DeeplKeyStatus { source, hint: Some(key_hint(&key)) },
+        None => DeeplKeyStatus { source: "none", hint: None },
+    }
+}
+
+#[tauri::command]
+fn deepl_key_save(key: String) -> Result<(), String> {
+    let key = key.trim();
+    if key.is_empty() || key.chars().any(char::is_whitespace) {
+        return Err("the DeepL key must be one word without spaces".into());
+    }
+    keychain_entry()?.set_password(key).map_err(|e| format!("keychain: {e}"))
+}
+
+#[tauri::command]
+fn deepl_key_clear() -> Result<(), String> {
+    match keychain_entry()?.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(e) => Err(format!("keychain: {e}")),
+    }
 }
 
 fn is_lang(s: &str) -> bool {
@@ -395,6 +453,24 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// Writes, reads and deletes a throwaway entry in the real system keychain.
+    /// Run by hand: cargo test -- --ignored keychain_round_trip
+    #[test]
+    #[ignore]
+    fn keychain_round_trip() {
+        let e = keyring::Entry::new(KEYRING_SERVICE, "selftest").unwrap();
+        e.set_password("abc:fx").unwrap();
+        assert_eq!(e.get_password().unwrap(), "abc:fx");
+        e.delete_credential().unwrap();
+        assert!(matches!(e.get_password(), Err(keyring::Error::NoEntry)));
+    }
+
+    #[test]
+    fn key_hint_shows_only_the_end() {
+        assert_eq!(key_hint("abcdef-123:fx"), "3:fx");
+        assert_eq!(key_hint("ab"), "ab");
+    }
+
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -407,6 +483,9 @@ pub fn run() {
             open_project,
             create_project,
             deepl_request,
+            deepl_key_status,
+            deepl_key_save,
+            deepl_key_clear,
             list_files,
             read_file,
             write_file,

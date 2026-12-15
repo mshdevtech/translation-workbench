@@ -90,6 +90,7 @@ describe('catalogs', () => {
       ...['sample', 'run'].map((k) => `deepl.kind.${k}`),
       ...['fill-source', 'keep-empty', 'fill-reference'].map((p) => `newProject.policy.${p}`),
       ...['source', 'reference', 'base', 'version'].map((p) => `newProject.step.${p}`),
+      ...['keychain', 'env', 'project'].map((s) => `settings.deepl.source.${s}`),
       ...['open', 'file', 'edit', 'reuse', 'deepl', 'check', 'review', 'export'].flatMap((s) => [`guide.step.${s}.title`, `guide.step.${s}.text`]),
       ...['doubleClick', 'enter', 'ctrlEnter', 'ctrlF', 'ctrlZ', 'hover'].map((k) => `guide.key.${k}`),
       ...['at', 'kind', 'pairs', 'rows', 'sent', 'cached', 'estimated', 'billed', 'stopped'].flatMap((c) => [`deepl.col.${c}`, `help.deepl.col.${c}`]),

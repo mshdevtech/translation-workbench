@@ -850,5 +850,23 @@
 
   "core.import.noBase": "No base named {base} in project.yaml.",
   "core.import.notEmpty": {"one": "Every file already has translations ({count} row); the first import fills only files that have none.", "other": "Every file already has translations ({count} rows); the first import fills only files that have none."},
-  "core.import.noVersionSource": "Version {version} has no {lang} source folder, so the base cannot be joined to it."
+  "core.import.noVersionSource": "Version {version} has no {lang} source folder, so the base cannot be joined to it.",
+
+  "settings.deepl": "DeepL key",
+  "settings.deepl.none": "No key yet. Paste your DeepL API key below.",
+  "settings.deepl.source.keychain": "Saved on this computer (ends in …{hint}).",
+  "settings.deepl.source.env": "Taken from the DEEPL_API_KEY environment variable (ends in …{hint}).",
+  "settings.deepl.source.project": "Taken from the .env file in the project folder (ends in …{hint}).",
+  "settings.deepl.input": "New DeepL key",
+  "settings.deepl.placeholder": "Paste the key here",
+  "settings.deepl.save": "Save key",
+  "settings.deepl.check": "Check key",
+  "settings.deepl.remove": "Remove key",
+  "settings.deepl.ok": "The key works. Characters left this month: {left}.",
+  "settings.deepl.fail": "DeepL did not accept the key: {detail}",
+  "help.settings.deepl.input": "Your DeepL API key, from your account page on deepl.com (API keys). It is kept in the computer's password store, never in the project, so it cannot end up in Git.",
+  "help.settings.deepl.save": "Save the key on this computer and check it with DeepL right away. Checking is free.",
+  "help.settings.deepl.check": "Ask DeepL whether the key works and how many characters are left this month. Free.",
+  "help.settings.deepl.remove": "Delete the saved key from this computer.",
+  "core.ui.deeplKeySave": "The key was not saved: {detail}"
 }

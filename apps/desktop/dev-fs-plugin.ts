@@ -18,9 +18,19 @@ function resolveIn(root: string, rel: string): string {
 const DEEPL_GET = /^\/v2\/usage$|^\/v2\/languages\?type=(?:source|target)$|^\/v3\/glossaries$|^\/v3\/glossaries\/[A-Za-z0-9-]+\/entries\?source_lang=[a-z-]+&target_lang=[a-z-]+$/;
 
 let repoRoot = '';
-function deeplKey(): string | undefined {
+/** A key saved from Settings in the browser preview: kept in memory only (dev twin of the keychain). */
+let savedKey = '';
+function deeplKeySource(): { source: string; key: string } | undefined {
   const fromEnv = process.env.DEEPL_API_KEY?.trim();
-  if (fromEnv) return fromEnv;
+  if (fromEnv) return { source: 'env', key: fromEnv };
+  if (savedKey) return { source: 'keychain', key: savedKey };
+  const fromFile = deeplKeyFromFile();
+  return fromFile ? { source: 'project', key: fromFile } : undefined;
+}
+function deeplKey(): string | undefined {
+  return deeplKeySource()?.key;
+}
+function deeplKeyFromFile(): string | undefined {
   try {
     const m = /^DEEPL_API_KEY=(.+)$/m.exec(fs.readFileSync(path.join(repoRoot, '.env'), 'utf8'));
     return m?.[1]?.trim().replace(/^["']|["']$/g, '') || undefined;
@@ -104,6 +114,17 @@ export function devFs(): Plugin {
             if (url.pathname === '/remove' && req.method === 'POST') {
               fs.rmSync(resolveIn(root, p), { force: true });
               return res.end('ok');
+            }
+            // The DeepL key from Settings (dev twin of deepl_key_status / _save / _clear).
+            if (url.pathname === '/deepl-key') {
+              if (req.method === 'POST') {
+                const key = (await body(req)).toString('utf8').trim();
+                if (!key || /\s/.test(key)) throw new Error('the DeepL key must be one word without spaces');
+                savedKey = key;
+              } else if (req.method === 'DELETE') savedKey = '';
+              const found = deeplKeySource();
+              res.setHeader('content-type', 'application/json');
+              return res.end(JSON.stringify({ source: found?.source ?? 'none', hint: found ? found.key.slice(-4) : null }));
             }
             // DeepL (§7), the dev twin of the deepl_request Rust command: same allowed paths, and the
             // key stays on the server side (DEEPL_API_KEY from the environment or the repo's .env).

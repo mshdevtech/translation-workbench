@@ -5,6 +5,24 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 
 ---
 
+## 2026-12-15 · The DeepL key in Settings
+
+- **At the owner's request, so users edit no files:** the DeepL key is entered in **Settings → DeepL key**. The section is there on the start screen too, so a key can be added before any project is open.
+- **Storage:** the key is kept in the **system keychain** through the `keyring` crate (v3; Windows Credential Manager, macOS Keychain, Secret Service). It is stored under service `io.github.mshdevtech.translationworkbench` and user `deepl-api-key`. It is never kept in a project file, so it cannot be committed.
+- **Where the key comes from,** in order: the `DEEPL_API_KEY` environment variable, then the keychain, then `.env` in the project folder. Settings says which one is used.
+- **The page never receives the key:**
+  - Rust commands `deepl_key_status`, `deepl_key_save` and `deepl_key_clear`; the status gives the source and only the last 4 characters;
+  - **Save key** refuses an empty key or one with spaces;
+  - after saving, the app checks the key with DeepL's free `/v2/usage` and shows the characters left this month, or DeepL's own refusal;
+  - **Check key** repeats that check; **Remove key** deletes the keychain entry.
+- **Dev twin:** `/__tw/deepl-key` keeps a saved key in memory only.
+- **Checked:**
+  - in the preview: a bad key was refused with DeepL's 403 message, and removing it fell back to the `.env` key;
+  - against the real Windows Credential Manager: the ignored test `keychain_round_trip` writes, reads and deletes a throwaway entry, and passes. Run it with `cargo test -- --ignored keychain_round_trip`.
+- **Text:** the README's DeepL section and the comment in a new `project.yaml` now point to Settings. `.env` still works.
+
+---
+
 ## 2026-12-15 · Installer and releases
 
 - **At the owner's request, so non-technical users need no command line:** the app is shipped as a Windows installer.
