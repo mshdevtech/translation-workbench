@@ -132,7 +132,7 @@ Adapter { id, detect(path), read(file) -> { envelope, rows }, write(envelope, ro
 | `tw-loc-tsv` | M1 | Total War loc tables, details below |
 | `csv-generic` | M6 | Column mapping dialog, language suggestions from content |
 | `po` | M6 | Standard GNU PO |
-| `lua` | M6 | Strings in table assignments such as `key = "text"`. Use a real Lua parser and write back by byte offsets, never regex rewrite. Keep comments and `PLACEHOLDER` values |
+| `lua` | M6 | Text-like strings anywhere: table values and list items (keyed by path, such as `TABLE.key` or `LIST[3]`), and strings in code (keyed by the enclosing function and their order, such as `Check#4`). Never keys, indexes, comparisons or code names. Use a real Lua parser and write back by byte offsets, never regex rewrite. Keep comments and `PLACEHOLDER` values |
 | `skyrim` | M6 | Via xTranslator XML first. STRINGS and ESP later |
 
 **`tw-loc-tsv`, measured on the reference mod**

@@ -55,6 +55,23 @@ export interface ImportReport extends UpdateCounts {
   baseEmpty: number;
   /** Base rows with text whose key is in no source file of that version: to work/_obsolete/. */
   baseKeysWithoutSource: number;
+  /**
+   * Base rows keyed by scope and order (`Check#4`: strings in Lua code, M6) whose scope holds a
+   * different number of such rows in the base than in the source version: the translator worked
+   * on other code, so the order does not pair texts reliably. Not imported; they stay untranslated.
+   */
+  misaligned: number;
+}
+
+/** The scope of a key made of a scope and an order, e.g. "Check" for "Check#4". */
+const positionalScope = (key: string) => /^(.+)#\d+$/.exec(key)?.[1];
+function scopeCounts(keys: Iterable<string>): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const k of keys) {
+    const s = positionalScope(k);
+    if (s !== undefined) out.set(s, (out.get(s) ?? 0) + 1);
+  }
+  return out;
 }
 
 const zero = (): UpdateCounts => ({
@@ -270,10 +287,21 @@ async function writeResult(fs: ProjectFs, project: Project, plan: Plan, removedS
   }
 }
 
+/** The files a first import fills: nothing translated, no note or flag, no obsolete row (see firstImport). */
+export function filesForFirstImport(project: Pick<Project, 'files'>): string[] {
+  return project.files
+    .filter((f) => f.obsoleteWork.length === 0 && f.units.every((u) => u.status === 'untranslated' && u.flags.length === 0 && u.note === ''))
+    .map((f) => f.path);
+}
+
 /**
  * §10 "First import of an existing translation". Joins the base to its `made_from` version (or
- * the current source), then runs the update flow to the current source. Refuses to run over a
- * project that already has translations.
+ * the current source), then runs the update flow to the current source.
+ *
+ * It fills only files that have nothing yet: no translated row, no note or flag, no obsolete row.
+ * On a new project that is every file. Later it is the files added since, such as the Lua scripts
+ * once the lua adapter reads them (M6), while files already worked on are never touched. It
+ * refuses when no file is left to fill.
  */
 export async function firstImport(
   fs: ProjectFs,
@@ -284,8 +312,14 @@ export async function firstImport(
   const { config } = project;
   const base = config.bases.find((b) => b.name === baseName);
   if (!base) throw new CoreError('import.noBase', { base: baseName }, `no base named "${baseName}" in project.yaml`);
-  const translated = project.files.reduce((n, f) => n + f.units.filter((u) => u.status !== 'untranslated').length + f.obsoleteWork.length, 0);
-  if (translated > 0) throw new CoreError('import.notEmpty', { count: translated }, `the project already has translations (${translated} rows); the first import runs only on an empty project`);
+  const eligible = new Set(filesForFirstImport(project));
+  const whole = eligible.size === project.files.length;
+  if (eligible.size === 0) {
+    const translated = project.files.reduce((n, f) => n + f.units.filter((u) => u.status !== 'untranslated').length, 0);
+    throw new CoreError('import.notEmpty', { count: translated }, `every file already has translations (${translated} rows); the first import fills only files that have none`);
+  }
+  /** On a new project every base file takes part (base files with no source go to obsolete); later only new files. */
+  const takesPart = (file: string) => whole || eligible.has(file);
 
   const version = base.madeFrom === undefined ? undefined : config.versions.find((v) => v.id === base.madeFrom);
   const fromDir = version ? version.sources[config.languages.source] : sourceDir(config);
@@ -295,18 +329,27 @@ export async function firstImport(
   const from = await textsOf(fs, config, fromDir);
   const baseTexts = await textsOf(fs, config, base.folder);
   const counts = zero();
-  const report = { base: base.name, fromVersion: version?.id, status, imported: 0, baseEmpty: 0, baseKeysWithoutSource: 0 };
+  const report = { base: base.name, fromVersion: version?.id, status, imported: 0, baseEmpty: 0, baseKeysWithoutSource: 0, misaligned: 0 };
 
   // Join the base to the version it was made from.
   const state = new Map<string, Map<string, WorkRow>>();
   const obsoleteBase = new Map<string, WorkRow[]>();
   const origin = `base:${base.name}` as const;
   for (const [file, rows] of baseTexts) {
+    if (!takesPart(file)) continue;
     const src = from.get(file);
     const srcMap = src ? asMap(src) : new Map<string, string>();
     const s = new Map<string, WorkRow>();
     const baseOnly: string[] = [];
+    const srcScopes = scopeCounts(srcMap.keys());
+    const baseScopes = scopeCounts(rows.map((r) => r.key));
+    const misaligned = new Set([...new Set([...srcScopes.keys(), ...baseScopes.keys()])].filter((sc) => srcScopes.get(sc) !== baseScopes.get(sc)));
     for (const { key, text } of rows) {
+      const scope = positionalScope(key);
+      if (scope !== undefined && misaligned.has(scope)) {
+        if (text !== '') report.misaligned++;
+        continue;
+      }
       if (text === '') {
         if (srcMap.has(key)) report.baseEmpty++;
         continue;
@@ -338,10 +381,10 @@ export async function firstImport(
   }
 
   // Then update from that version to the current source (§10 step 3), or take the join as is.
-  const current = new Map(project.files.map((f) => [f.path, f.units.map((u) => ({ key: u.key, text: u.source }))]));
+  const current = new Map(project.files.filter((f) => eligible.has(f.path)).map((f) => [f.path, f.units.map((u) => ({ key: u.key, text: u.source }))]));
   let plan: Plan;
   if (version) {
-    plan = planUpdate(new Map([...from].map(([f, rows]) => [f, asMap(rows)])), state, current, counts);
+    plan = planUpdate(new Map([...from].filter(([f]) => takesPart(f)).map(([f, rows]) => [f, asMap(rows)])), state, current, counts);
   } else {
     const work = new Map<string, WorkRow[]>();
     for (const [file, rows] of current) {
