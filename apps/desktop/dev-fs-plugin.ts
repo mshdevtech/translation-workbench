@@ -68,6 +68,23 @@ export function devFs(): Plugin {
           try {
             const url = new URL(req.url ?? '/', 'http://localhost');
             const p = url.searchParams.get('path') ?? url.searchParams.get('dir') ?? '';
+            // New project (dev twin of create_project): a new or empty folder becomes the root.
+            if (url.pathname === '/create' && req.method === 'POST') {
+              const dir = path.resolve(p);
+              fs.mkdirSync(dir, { recursive: true });
+              if (fs.readdirSync(dir).length > 0) throw new Error(`${dir}: the folder is not empty`);
+              root = dir;
+              res.setHeader('content-type', 'application/json');
+              return res.end(JSON.stringify({ root }));
+            }
+            // A folder to read from (dev twin of open_external), outside the project.
+            if (url.pathname === '/ext-open' && req.method === 'POST') {
+              const dir = path.resolve(p);
+              if (!fs.statSync(dir).isDirectory()) throw new Error(`${dir}: not a folder`);
+              external = dir;
+              res.setHeader('content-type', 'application/json');
+              return res.end(JSON.stringify({ root: external }));
+            }
             if (url.pathname === '/info') {
               res.setHeader('content-type', 'application/json');
               return res.end(JSON.stringify({ root }));

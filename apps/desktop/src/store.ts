@@ -8,6 +8,12 @@ import {
   acceptDraft,
   attachDrafts,
   buildTm,
+  copyTranslatable,
+  detectFolders,
+  NEW_PROJECT_FILES,
+  type NewProjectOptions,
+  newProjectYaml,
+  validateNewProject,
   checkProject,
   type DeeplPlan,
   type DeeplRunOptions,
@@ -46,6 +52,22 @@ import { create } from 'zustand';
 import { backend } from './backend.ts';
 
 export type SaveState = 'saved' | 'pending' | 'saving' | 'error';
+
+export interface NewProjectInput {
+  folder: string;
+  options: Omit<NewProjectOptions, 'folders'>;
+  sourceDir: string;
+  refs: { id: string; lang: string; dir: string }[];
+  baseDir?: string | undefined;
+  versionDir?: string | undefined;
+}
+
+export interface NewProjectProgress {
+  /** source, reference, base or version */
+  step: string;
+  done: number;
+  total: number;
+}
 
 /** QA results (§9): computed on load and after edits, never stored in work files. */
 export interface QaState {
@@ -139,6 +161,12 @@ interface State {
   close(): Promise<void>;
 
   open(path: string): Promise<void>;
+  /**
+   * New project (§8 setup): checks the form, creates the folder, copies in the files an adapter
+   * reads, writes project.yaml and the other project files, then opens the project. Returns the
+   * form's problems instead when there are any (nothing is created then).
+   */
+  createNew(input: NewProjectInput, progress: (p: NewProjectProgress) => void): Promise<CoreMessage[]>;
   pickAndOpen(): Promise<void>;
   select(path: string): void;
   changed(path: string): void;
@@ -195,6 +223,47 @@ export const useStore = create<State>((set, get) => ({
     } catch (e) {
       set({ phase: 'error', errors: messages(e) });
     }
+  },
+
+  async createNew(input, progress) {
+    const { options } = input;
+    // Everything that can be checked is checked before the folder is made.
+    let source;
+    try {
+      source = await backend.openNewSource(input.sourceDir);
+    } catch (e) {
+      return [{ code: 'newProject.sourceFolder', params: { path: input.sourceDir, detail: messageOf(e).params.detail ?? '' } }];
+    }
+    const folders = detectFolders(await source.fs.list(''));
+    const full: NewProjectOptions = { ...options, folders };
+    const problems = validateNewProject(full);
+    if (input.versionDir && !options.base?.madeFrom) problems.push({ code: 'newProject.versionId', params: {} });
+    if (problems.length > 0) return problems;
+    let created;
+    try {
+      created = await backend.createProject(input.folder);
+    } catch (e) {
+      return messages(e);
+    }
+    const { fs } = created;
+    const copy = async (dir: string, from: Awaited<ReturnType<typeof backend.openNewSource>>, step: string) => {
+      await copyTranslatable(from.fs, fs, dir, (done, total) => progress({ step, done, total }));
+    };
+    try {
+      await copy(`sources/${options.source}`, source, 'source');
+      for (const r of input.refs) await copy(`refs/${r.id}`, await backend.openNewSource(r.dir), 'reference');
+      if (input.baseDir && options.base) await copy(`bases/${options.base.name}`, await backend.openNewSource(input.baseDir), 'base');
+      if (input.versionDir && options.base?.madeFrom) {
+        await copy(`versions/${options.base.madeFrom}/sources/${options.source}`, await backend.openNewSource(input.versionDir), 'version');
+      }
+      const enc = new TextEncoder();
+      for (const [path, text] of Object.entries(NEW_PROJECT_FILES)) await fs.write(path, enc.encode(text));
+      await fs.write('project.yaml', enc.encode(newProjectYaml(full)));
+    } catch (e) {
+      return messages(e);
+    }
+    await get().open(input.folder);
+    return [];
   },
 
   async pickAndOpen() {
