@@ -1,0 +1,46 @@
+name: release
+
+# Builds the Windows installers and attaches them to a draft GitHub Release.
+# Start it by pushing a version tag that matches "version" in apps/desktop/src-tauri/tauri.conf.json:
+#   git tag v0.1.0 && git push origin v0.1.0
+# or run it by hand from the Actions tab. Check the draft release, then press Publish.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: apps/desktop
+          tauriScript: pnpm tauri
+          tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
+          releaseName: Translation Workbench __VERSION__
+          releaseBody: |
+            Download **Translation Workbench___VERSION___x64-setup.exe** below and double-click it.
+
+            Windows may say "Windows protected your PC", because the installer is not signed yet:
+            click **More info**, then **Run anyway**. The app then opens from the Start menu or the desktop shortcut.
+          releaseDraft: true
+          prerelease: false
