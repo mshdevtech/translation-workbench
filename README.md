@@ -10,7 +10,15 @@ Hover over any button to see what it does. The **Help** button opens a short gui
 
 ---
 
-## Start the app
+## Install (no command line)
+
+1. Open the [Releases page](https://github.com/mshdevtech/translation-workbench/releases) and download
+   **Translation Workbench_…_x64-setup.exe** from the newest release.
+2. Double-click it and follow the setup. The app runs in its own window (no browser), from the Start menu.
+3. Windows may say "Windows protected your PC", because the installer is not signed yet:
+   click **More info**, then **Run anyway**.
+
+## Start the app from the source code (for developers)
 
 You need [Node.js](https://nodejs.org) 24 or newer, and [Rust](https://rustup.rs) for the desktop window.
 Open a terminal in this folder and run:
@@ -24,6 +32,10 @@ npx -y pnpm@12.16.1 tauri dev
 The first start takes a minute or two; later starts are quick.
 To build an installer instead, run `npx -y pnpm@12.16.1 tauri build` in `apps/desktop`;
 the installer appears in `apps/desktop/src-tauri/target/release/bundle/`.
+
+**To publish a release:** set the new `version` in `apps/desktop/src-tauri/tauri.conf.json`, commit it, then push a
+tag with that version (`git tag v0.1.0`, `git push origin v0.1.0`). GitHub builds the installers and makes a
+draft release with them; check it on the Releases page and press **Publish**.
 
 ## Create a new project
 

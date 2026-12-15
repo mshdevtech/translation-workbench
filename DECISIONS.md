@@ -5,6 +5,19 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 
 ---
 
+## 2026-12-15 · Installer and releases
+
+- **At the owner's request, so non-technical users need no command line:** the app is shipped as a Windows installer.
+- **Local build** (`tauri build`, about a minute after the first build) makes two installers:
+  - `Translation Workbench_0.1.0_x64-setup.exe` (NSIS, 3.2 MB), the one to give users;
+  - `…_en-US.msi` (4.5 MB).
+
+  The app runs in its own window through WebView2, which is part of Windows; no browser opens.
+- **Release workflow** (`.github/workflows/release.yml`). On a version tag `v*`, or run by hand, it builds on `windows-latest` with tauri-action and attaches the installers to a **draft** release. The owner checks the draft and publishes it. The tag must match `version` in `tauri.conf.json`.
+- **The installer is not signed.** Windows SmartScreen shows "Windows protected your PC" on the first run (More info → Run anyway). The release notes and the README say so. Signing needs a code-signing certificate, which is an owner decision with a yearly cost; open.
+
+---
+
 ## 2026-12-15 · New project from the start screen (§8 setup)
 
 - **At the owner's request:** creating a project no longer needs hand-made folders. The owner chose that the app copies the game text in, and that language codes are typed, with no guessing.
