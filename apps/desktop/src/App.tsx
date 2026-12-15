@@ -100,12 +100,14 @@ function Report({ project, loadMs }: { project: Project; loadMs: number | undefi
         {r.refs.map((x) => (
           <li key={x.id}>
             <Rich text={t('report.ref', { id: x.id, rows: x.rows, mapped: x.mapped, unmapped: x.unmapped, ambiguous: x.ambiguous })} />
+            {x.realigned + x.notPaired > 0 && <Rich text={t('report.shifted', { realigned: x.realigned, notPaired: x.notPaired })} />}
             {x.combinedFiles > 0 && <> {t('report.refCombined')}</>}
           </li>
         ))}
         {r.bases.map((b) => (
           <li key={b.name}>
             <Rich text={t('report.base', { name: b.name, rows: b.rows, matched: b.matched, keys: b.keysWithoutSource })} />
+            {b.realigned + b.notPaired > 0 && <Rich text={t('report.shifted', { realigned: b.realigned, notPaired: b.notPaired })} />}
             {b.filesWithoutSource.length > 0 && <> {t('report.baseFiles', { count: b.filesWithoutSource.length })}</>}
           </li>
         ))}

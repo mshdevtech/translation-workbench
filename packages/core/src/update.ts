@@ -10,6 +10,7 @@
 //  - a removed key and a new key in the same file with the same `_`-separated parts, unique in
 //    both directions → the row moves to the new key, needs-review, flag key-renamed:<old key>;
 //  - other removed keys with work → work/_obsolete/; new keys → untranslated.
+import { positionalScope, scopeCounts } from './align.ts';
 import { sourceDir, type ProjectConfig } from './config.ts';
 import { joinPath, type ProjectFs, type ReadFs } from './fs.ts';
 import { CoreError } from './messages.ts';
@@ -63,16 +64,6 @@ export interface ImportReport extends UpdateCounts {
   misaligned: number;
 }
 
-/** The scope of a key made of a scope and an order, e.g. "Check" for "Check#4". */
-const positionalScope = (key: string) => /^(.+)#\d+$/.exec(key)?.[1];
-function scopeCounts(keys: Iterable<string>): Map<string, number> {
-  const out = new Map<string, number>();
-  for (const k of keys) {
-    const s = positionalScope(k);
-    if (s !== undefined) out.set(s, (out.get(s) ?? 0) + 1);
-  }
-  return out;
-}
 
 const zero = (): UpdateCounts => ({
   unchanged: 0, changed: 0, whitespaceOnly: 0, renamed: 0, added: 0, removed: 0, removedEmpty: 0, changedUntranslated: 0, obsoleteRows: 0,

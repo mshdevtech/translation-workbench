@@ -5,6 +5,60 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 
 ---
 
+## 2026-12-15 · M7 item 0: Russian Lua text unrelated to the English
+
+**Finding: (a) and (b) together, not (c).**
+
+- **(b) is true:** the mod's Russian Lua in `refs/ru` was made from the **older** English, not from the current `sources/en`. In the files where they differ, the Russian scopes line up with `versions/2025-08`, not with the current source. The Ukrainian base was made from the same older version (`made_from: 2025-08`).
+- **(a) is true because of (b):**
+  - strings in Lua code are keyed by their function and order (`Add_Pope_Favour_Listeners#6`; decided in M6);
+  - references and the base column were joined to the source **by plain key**, with no check that the order still means the same line;
+  - when the new English added lines to a function, every later `#n` pointed at another line.
+
+  First import already had a guard (`misaligned`), so the Ukrainian **target** stayed right. The **reference column** (and the base column) did not.
+- **(c) is false:** where the order lines up, the Russian is a translation of the same English line.
+
+**Measured on the real data:**
+
+| What | Count |
+| --- | --- |
+| Lua files in `sources/en` | 156 |
+| Russian Lua files in `refs/ru` | 63: 53 with an English file, 10 Russian-only (story_baghdad, story_conclave and others; never shown) |
+| Russian rows sharing a key with the English | 12,683, of which 12,471 keyed by table path (stable) and 217 by order |
+| Shifted rows | 16, in 3 files |
+
+The shifted files:
+- `mechanics_pope_favour.lua`: the scope `Add_Pope_Favour_Listeners` holds 9 strings in English now, 7 in 2025-08, and 7 in Russian and Ukrainian;
+- `mechanics_pope_ui.lua`;
+- `frontend_scripted.lua`.
+
+Example before the fix, key `Add_Pope_Favour_Listeners#6`:
+- the English row was "(X) - There is a Pope (the Apostolic See is vacant).";
+- the Russian column showed "Результат: Получение …", which is the Russian for the **8th** line, "Effects: Recieve …".
+
+**Fix** (`packages/core/src/align.ts`, used by `loadProject` for references and the base column):
+
+1. Where a scope holds the same number of order keys in both files, the rows are joined by key, as before.
+2. Where it does not, the app looks for an older version of the same file (`versions:` in `project.yaml`) whose scope holds as many lines as the other file. Row #i of the other file then goes to the current English line whose text equals line #i of that older English, each line used once, in order.
+3. A row that can't be placed that way is left **empty and counted**, never shifted. The load report shows: "Lua lines in code whose order had shifted: paired by the older English: n, left empty: n".
+- Order-keyed helpers moved from `update.ts` to `align.ts` and are shared, so first import and the columns use one rule.
+
+**Result on the real data:**
+- 9 Russian and 9 Ukrainian rows re-paired, and 8 of each left empty;
+- in the example, #8 "Effects" now shows "Результат…", and the new lines #6 and #7 show no reference;
+- the owner's translations (work files) are untouched, because the fix only changes what is loaded into the reference and base columns.
+
+**Tests:** `test/align.test.ts` has 5 regression tests:
+- shifted order paired by the older English;
+- no older English → left out, never shifted;
+- equal counts → by key;
+- a repeated line is paired once per occurrence;
+- an English line changed since the older version → left out.
+
+**Found on the way, not fixed:** in `frontend_scripted.lua`, `ChangeCampaignMenu` has English rows "docker", "maps", "frame" and "hbar". These are UI component names passed as arguments, which the Lua text rules take for text. They export unchanged when untranslated. A later fix of the Lua text rules is open.
+
+---
+
 ## 2026-12-15 · The DeepL key in Settings
 
 - **At the owner's request, so users edit no files:** the DeepL key is entered in **Settings → DeepL key**. The section is there on the start screen too, so a key can be added before any project is open.

@@ -80,8 +80,8 @@ describe('loadProject', () => {
     expect(sharedA!.refs).toEqual({ ruc: 'Общий' });
     expect(p.files[1]!.units[1]!.refs).toEqual({ ruc: 'Общий' });
     expect(p.report.refs).toEqual([
-      { id: 'ru', files: 1, combinedFiles: 0, rows: 3, mapped: 1, ambiguous: 0, unmapped: 1 },
-      { id: 'ruc', files: 1, combinedFiles: 1, rows: 3, mapped: 2, ambiguous: 1, unmapped: 1 },
+      { id: 'ru', files: 1, combinedFiles: 0, rows: 3, mapped: 1, ambiguous: 0, unmapped: 1, realigned: 0, notPaired: 0 },
+      { id: 'ruc', files: 1, combinedFiles: 1, rows: 3, mapped: 2, ambiguous: 1, unmapped: 1, realigned: 0, notPaired: 0 },
     ]);
   });
 
@@ -92,7 +92,7 @@ describe('loadProject', () => {
     expect(a1!.target).toBe('');
     expect(a2!.bases).toEqual({});
     expect(p.report.bases).toEqual([
-      { name: 'uk', files: 2, rows: 4, matched: 1, filesWithoutSource: ['text/db/gone.loc.tsv'], keysWithoutSource: 2 },
+      { name: 'uk', files: 2, rows: 4, matched: 1, filesWithoutSource: ['text/db/gone.loc.tsv'], keysWithoutSource: 2, realigned: 0, notPaired: 0 },
     ]);
   });
 

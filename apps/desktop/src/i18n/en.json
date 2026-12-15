@@ -99,6 +99,7 @@
   },
   "report.ref": "Reference <b>{id}</b>: rows: {rows}, attached: {mapped}, not in the source: {unmapped}, in more than one file: {ambiguous}.",
   "report.refCombined": "(combined file)",
+  "report.shifted": " Lua lines in code whose order had shifted (made from an older original): paired by the older English: {realigned}, left empty: {notPaired}.",
   "report.base": "Base <b>{name}</b>: rows: {rows}, attached by key: {matched}, keys not in the source: {keys}.",
   "report.baseFiles": { "one": "{count} base file is not in the source.", "other": "{count} base files are not in the source." },
   "report.review": {

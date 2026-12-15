@@ -26,3 +26,4 @@ export * from './packs/uk.ts';
 export * from './deepl.ts';
 export * from './adapters/lua.ts';
 export * from './newproject.ts';
+export * from './align.ts';
