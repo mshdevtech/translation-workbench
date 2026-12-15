@@ -5,6 +5,44 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 
 ---
 
+## 2026-12-15 · M6 part 1: the `lua` adapter
+
+### Owner decisions (asked before the adapter was written; §5 changed with the owner's OK)
+
+- **Which strings are rows: text-like strings anywhere.** That means:
+  - table values and list items;
+  - values assigned to a table field (`a.b = "…"`);
+  - in code: a variable's value, a `..` piece, a return value, and a function argument containing spaces.
+
+  It never covers table keys, indexes, comparisons, or code names (`mk_fact_x`, `FactionTurnStart`, paths).
+  - **Why:** the owner's translator also translated about 130 strings in plain code, such as decision conditions and UI labels. Table assignments alone, as the spec first said, would have left them in English.
+  - **Measured on the 47 Lua files where the English and Ukrainian strings line up:** 99.8% of what the translator changed is picked up, and 0.4% of the picked strings are not text (pack names, for example). Untranslated, those export unchanged.
+- **Keys of strings in code:** the enclosing named function and the order there (`Byzantium_Reconquest_Check#4`; `main` for top-level code). Anonymous functions count in the function around them.
+  - If the English text changes, the row goes to review with the old and new text.
+  - Table values are keyed by their path (`REGIONS_NAMES_LOCALISATION.att_reg_x`, `achievement.name`, `LIST[3]`). A repeated path gets `#2`.
+- **One lowercase word is text only as a table value or list item** ("noble", "peasant", "war"), never in code. It also must be a real word: letters only, at least 3.
+  - **Found on the real files:** without the last condition, `lua_scripts/change_capital_binaries.lua` and `slots_binaries.lua` gave 24,000 rows of hex bytes (`"4d"`, `"ff"`). With it, the English source has **13,699 Lua rows**.
+
+### Implementation and results
+
+- **Parser:** luaparse 0.3.1 (MIT), run in its **Lua 5.2 mode**. Its Lua 5.1 mode rejects `break;`, which Lua 5.1 accepts and 22 of the mod's files use.
+  - The file is read one character per byte, so parser positions are byte offsets.
+  - Escapes that Lua 5.2 refuses are blanked for the parser only, same length. This lets a file like the Ukrainian `frontend_mp_campaign.lua` load: it has `\п`, a Cyrillic letter typed for `\n`, and QA reports it.
+- **Row text** is the string's content as written, escapes included. So `\n` and `[[rgba:…]]` read exactly as in `.loc` files, and QA works the same way.
+- **Writing back** replaces only the bytes inside a changed string. A quote that would end the string is escaped. A line break, a tab, or the closing bracket of a long string is refused.
+  - Strings that already contain a real line break or tab are not rows, because a work file cannot store them.
+- **Round trip:** all **425 Lua files** under `data/` (sources, references, base, version) are written back byte for byte (`lua-roundtrip.corpus.test.ts`). 12 unit tests cover the rules above.
+- **First import for files added later.** `firstImport` now fills only files with nothing yet: no translated row, no note or flag, no obsolete row. On a new project that is every file, as before. Once a project has translations, it is the files added since, such as the Lua folders; files already worked on stay byte for byte, which is tested. The **First import…** button shows whenever such files exist.
+- **Guard against wrong pairing.** In a few files the translator worked on different code than `versions/2025-08` (for example `mechanics_pope_favour.lua`: 421 strings in English, 238 in Ukrainian). An order-based key (`Check#4`) is imported only when its function holds the same number of such keys in the base as in the version. Otherwise those rows stay untranslated and are counted ("not paired").
+- **On a copy of the real project, with the Lua folders added:**
+  - **Import:** the first import brought in **12,660 Lua translations**. 3 are in review because their English changed since 2025-08, 9 were not paired, and 1,594 Lua strings have no translation yet. The `.loc` work files were byte-identical afterwards.
+  - **Export:** all 156 Lua files export as valid Lua, with the same keys read back.
+  - **QA found real mistakes in the Lua translation:** "Александr" twice, Russian "ы" in `kingdom_poland.lua`, the `\п` line breaks, and lines whose colour markup differs from the English.
+  - **Known false alarm:** `"Left%-click"`, where `%-` is a Lua pattern escape, is read as a `%-c` placeholder.
+- **To use it in a project:** add `{ path: campaigns, adapter: lua }` and `{ path: lua_scripts, adapter: lua }` under `folders:` in `project.yaml`, then run **First import…**.
+
+---
+
 ## 2026-12-14 · README and the in-app guide for new users
 
 - **At the owner's request, so that non-technical users can start:**

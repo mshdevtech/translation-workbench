@@ -175,7 +175,7 @@ async function importBase(dir: string, base: string, reviewed: boolean): Promise
   const t0 = performance.now();
   const { report: r } = await firstImport(pfs, await loadProject(pfs), base, { status: reviewed ? 'reviewed' : 'inherited' });
   console.log(`first import of base ${r.base} against ${r.fromVersion ? `version ${r.fromVersion}` : 'the current source'} in ${Math.round(performance.now() - t0)} ms`);
-  console.log(`  imported ${r.imported} rows as ${r.status}; empty base rows ${r.baseEmpty}; base keys with no source key ${r.baseKeysWithoutSource}`);
+  console.log(`  imported ${r.imported} rows as ${r.status}; empty base rows ${r.baseEmpty}; base keys with no source key ${r.baseKeysWithoutSource}; not paired (other code in the base) ${r.misaligned}`);
   printCounts(r);
   return 0;
 }

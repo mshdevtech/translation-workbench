@@ -107,7 +107,7 @@ export const workDir = (c: ProjectConfig) => `work/${c.languages.target}`;
 export const EXPORT_DIR = 'export';
 
 /** Adapters this build knows; config validation refuses others. */
-export const KNOWN_ADAPTERS = ['tw-loc-tsv'] as const;
+export const KNOWN_ADAPTERS = ['tw-loc-tsv', 'lua'] as const;
 
 const TOP_LEVEL = [
   'game', 'languages', 'folders', 'versions', 'bases', 'empty_policy', 'empty_reference', 'credits', 'tm', 'deepl',
