@@ -25,7 +25,7 @@ const LETTER = /\p{L}/u;
 const USER_ATTRS = new Set(['title', 'placeholder', 'aria-label', 'alt', 'label', 'help', 'text']);
 const USER_PROPS = new Set(['headerName', 'headerTooltip', 'label', 'title', 'placeholder', 'tooltip', 'help', 'text']);
 const CONTROLS = new Set(['button', 'select', 'input', 'textarea']);
-const CALLS_WITH_TEXT_OK = new Set(['includes', 'startsWith', 'endsWith', 'indexOf', 'split', 'replace', 'log', 'warn', 'error', 'debug']);
+const CALLS_WITH_TEXT_OK = new Set(['t', 'includes', 'startsWith', 'endsWith', 'indexOf', 'split', 'replace', 'log', 'warn', 'error', 'debug']);
 
 type Node = { type: string; loc?: { start: { line: number } }; [k: string]: unknown };
 interface Finding {

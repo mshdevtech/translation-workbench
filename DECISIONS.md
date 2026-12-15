@@ -5,6 +5,26 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 
 ---
 
+## 2026-12-14 · README and the in-app guide for new users
+
+- **At the owner's request, so that non-technical users can start:**
+  - a short README, covering how to start the app, open a project, translate step by step, the DeepL key, and a short section for developers;
+  - a "Getting started" guide in the app, in English and Ukrainian.
+- **The guide** opens from a **Help** button on the start screen and in the project header. It opens by itself once, the first time a project is opened on a machine (`localStorage` `tw.guideSeen`).
+  - It covers 8 plain steps: open, pick a file, translate, reuse for free, DeepL drafts, check, review, export.
+  - It also shows what each status label means, reusing the status help texts, and a few handy keys.
+  - Esc or Close closes it. All its text is in the catalogs, and the catalog tests cover its keys.
+- **The DeepL key in the project folder must stay out of Git.** The desktop app reads it from `.env` in the project folder, so `examples/mk1212/.gitignore` now also excludes `.env`.
+- **The owner put a new mod version into `data/sources` and `data/refs` by hand** (2026-12-14, about 21:43). The update flow did not run, but loading handles it:
+  - 913 new rows (82,326 → 83,239) are untranslated;
+  - 11 translated rows whose source changed went to review (`source-changed`, without the previous text);
+  - 26 work rows whose keys left the source are kept as obsolete.
+
+  The M2b acceptance counts (116 changed, 5 whitespace-only, …) belong to the previous source. Those two checks now run only when `sources/` has the 82,326 rows they were measured on, and are skipped with a note otherwise; the rest of the M2b file runs on any version.
+- **The literal-text check now skips `t(...)` calls.** A translation key built with a template, such as `` t(`guide.step.${s}.title`) ``, is not interface text.
+
+---
+
 ## 2026-12-14 · M5 DeepL: results and decisions
 
 ### Owner decisions for M5 (asked before building)
