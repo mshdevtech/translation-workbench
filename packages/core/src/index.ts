@@ -27,3 +27,4 @@ export * from './deepl.ts';
 export * from './adapters/lua.ts';
 export * from './newproject.ts';
 export * from './align.ts';
+export * from './qafix.ts';
