@@ -5,6 +5,31 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 
 ---
 
+## 2026-12-15 · New project from the start screen (§8 setup)
+
+- **At the owner's request:** creating a project no longer needs hand-made folders. The owner chose that the app copies the game text in, and that language codes are typed, with no guessing.
+- **"New project…"** on the start screen opens a form. Only the first four fields are required:
+  - the project folder;
+  - the project name, filled in from the folder name;
+  - the original language code and the original game text folder;
+  - the translation language code.
+
+  Optional: any number of references (name, language, folder), an existing translation, the older original it was made from with a version label, and the empty policy.
+- **The order of the work:**
+  1. Everything that can be checked is checked before the folder is made: the form's fields as codes (`newProject.*`), and the original folder (it must be readable and hold `.loc` or Lua files).
+  2. The project folder must be **new or empty**. Rust's `create_project` and the dev server refuse a folder that holds files, so nothing is overwritten.
+  3. Only files an adapter reads (`.loc.tsv`, `.lua`) are copied, keeping their paths, into `sources/<lang>`, `refs/<id>`, `bases/<target>` and `versions/<label>/sources/<lang>`. A mod extract's models and textures stay out.
+  4. **Folders are detected:** each top folder gets the adapter of its files, and a folder that mixes formats is split one level deeper.
+  5. The app writes `project.yaml` (with short comments, the version and base when given, and the default DeepL caps), `.gitignore` (`.cache/`, `.env`), `.gitattributes` (from the example) and `glossary.tsv` (header only). Then the project opens.
+- **Checked in the app**, on the real data, read only:
+  - the new project held 352 source files, 64 reference files, 241 base files and 341 version files: 66 MB of the 236 MB;
+  - `project.yaml` read back as written, with the folders `campaigns` and `lua_scripts` (lua) and `text` (tw-loc-tsv);
+  - First import then gave **93,463 of 96,938 lines translated** (`.loc` and Lua), with 130 changed and 529 renamed lines in review.
+- **In the browser preview** there is no folder dialog, so paths are typed. In the desktop app, each folder field also has **Choose…**.
+- **The literal-text check judges a template piece by piece,** so a path such as `` `versions/${id}/sources` `` is not taken for a phrase.
+
+---
+
 ## 2026-12-15 · M6 part 1: the `lua` adapter
 
 ### Owner decisions (asked before the adapter was written; §5 changed with the owner's OK)

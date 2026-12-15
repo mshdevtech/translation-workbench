@@ -98,8 +98,10 @@ export function scan(file: string, code = fs.readFileSync(file, 'utf8')) {
         // native dialog title. String tests and logging are allowed.
         if (!CALLS_WITH_TEXT_OK.has(name)) {
           for (const a of n.arguments as Node[]) {
-            const s = literalText(a);
-            if (s !== undefined && LETTER.test(s) && / /.test(s.trim())) literals.push({ file: rel, line: line(n), what: `${name}("${s.slice(0, 40)}")` });
+            // A template is judged piece by piece: `versions/${id}/sources` is a path, not a phrase.
+            const pieces = isNode(a) && a.type === 'TemplateLiteral' ? (a.quasis as Node[]).map((q) => (q.value as { cooked: string }).cooked) : [literalText(a)];
+            const s = pieces.find((p) => p !== undefined && LETTER.test(p) && / /.test(p.trim()));
+            if (s !== undefined) literals.push({ file: rel, line: line(n), what: `${name}("${s.slice(0, 40)}")` });
           }
         }
         break;

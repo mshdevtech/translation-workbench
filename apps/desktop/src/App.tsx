@@ -8,6 +8,7 @@ import { FileList, Progress, shortName } from './components/FileList.tsx';
 import { Grid } from './components/Grid.tsx';
 import { DeeplPanel } from './components/DeeplPanel.tsx';
 import { HelpButton } from './components/HelpGuide.tsx';
+import { NewProject } from './components/NewProject.tsx';
 import { QueuePanel } from './components/QueuePanel.tsx';
 import { ReplacePanel } from './components/ReplacePanel.tsx';
 import { Settings } from './components/Settings.tsx';
@@ -41,9 +42,10 @@ function Start() {
   const { t, m } = useI18n();
   const { phase, errors, pickAndOpen, open } = useStore();
   const recent = recentProject();
+  const [creating, setCreating] = useState(false);
   return (
-    <main className="flex h-full items-center justify-center bg-slate-50 p-4">
-      <div className="w-full max-w-lg rounded-xl bg-white p-6 shadow-sm ring-1 ring-slate-200">
+    <main className="flex h-full justify-center overflow-y-auto bg-slate-50 p-4">
+      <div className={`my-auto h-fit w-full ${creating ? 'max-w-2xl' : 'max-w-lg'} rounded-xl bg-white p-6 shadow-sm ring-1 ring-slate-200`}>
         <div className="flex items-start justify-between gap-3">
           <h1 className="text-lg font-semibold text-slate-900">{t('app.name')}</h1>
           <span className="flex items-center gap-2">
@@ -63,7 +65,11 @@ function Start() {
               {t('start.reopen', { name: recent.split(/[\\/]/).pop() ?? recent })}
             </Button>
           )}
+          <Button disabled={phase === 'loading'} onClick={() => setCreating((v) => !v)} aria-expanded={creating} help={t('help.start.new')}>
+            {t('start.new')}
+          </Button>
         </div>
+        {creating && <NewProject onCancel={() => setCreating(false)} />}
         {phase === 'loading' && <p className="mt-4 text-sm text-slate-600">{t('start.loading')}</p>}
         {errors.length > 0 && (
           <div role="alert" className="mt-4 rounded-md bg-rose-50 p-3 text-sm text-rose-800 ring-1 ring-rose-200">

@@ -25,6 +25,20 @@ The first start takes a minute or two; later starts are quick.
 To build an installer instead, run `npx -y pnpm@12.16.1 tauri build` in `apps/desktop`;
 the installer appears in `apps/desktop/src-tauri/target/release/bundle/`.
 
+## Create a new project
+
+Click **New project…** on the start screen and fill in:
+
+1. **Project folder:** a new or empty folder. The app creates it.
+2. **Original language** (such as `en`) and the **original game text folder**, for example a mod extracted with RPFM.
+3. **Translation language** (such as `uk`).
+4. Optionally: other translations to look at (such as the Russian one), an existing translation to start from,
+   and the older original it was made from.
+
+Press **Create project**. The app copies in only the files it can translate (`.loc` tables and Lua scripts),
+writes `project.yaml`, `.gitignore` and an empty glossary, and opens the project.
+If you gave an existing translation, press **First import…** to bring it in.
+
 ## Open your project
 
 Click **Open project folder…** and choose the folder that contains `project.yaml`.

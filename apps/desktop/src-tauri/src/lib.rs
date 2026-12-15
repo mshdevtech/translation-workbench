@@ -51,6 +51,25 @@ fn display(p: &Path) -> String {
     s.strip_prefix(r"\\?\").map(str::to_string).unwrap_or(s)
 }
 
+/// A folder for a new project: created if missing, and refused unless it is empty, so that
+/// "New project" never writes into a folder that already holds files.
+fn prepare_new_project(path: &str) -> Result<PathBuf, String> {
+    fs::create_dir_all(path).map_err(|e| format!("{path}: {e}"))?;
+    let dir = fs::canonicalize(path).map_err(|e| format!("{path}: {e}"))?;
+    let mut entries = fs::read_dir(&dir).map_err(|e| format!("{}: {e}", display(&dir)))?;
+    if entries.next().is_some() {
+        return Err(format!("{}: the folder is not empty", display(&dir)));
+    }
+    Ok(dir)
+}
+
+#[tauri::command]
+fn create_project(path: String, state: State<'_, ProjectRoot>) -> Result<String, String> {
+    let dir = prepare_new_project(&path)?;
+    *state.0.lock().map_err(|_| "project state is poisoned")? = Some(dir.clone());
+    Ok(display(&dir))
+}
+
 #[tauri::command]
 fn open_project(path: String, state: State<'_, ProjectRoot>) -> Result<String, String> {
     let dir = fs::canonicalize(&path).map_err(|e| format!("{path}: {e}"))?;
@@ -341,6 +360,16 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
     #[test]
+    fn new_project_folder_must_be_new_or_empty() {
+        let base = std::env::temp_dir().join(format!("tw-new-{}", std::process::id()));
+        let fresh = base.join("a/b");
+        assert!(prepare_new_project(fresh.to_str().unwrap()).is_ok());
+        fs::write(fresh.join("x.txt"), "x").unwrap();
+        assert!(prepare_new_project(fresh.to_str().unwrap()).unwrap_err().contains("not empty"));
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
     fn deepl_allows_only_the_m5_paths() {
         assert!(deepl_path_allowed("POST", "/v2/translate"));
         assert!(deepl_path_allowed("GET", "/v2/usage"));
@@ -376,6 +405,7 @@ pub fn run() {
         .manage(ExternalRoot::default())
         .invoke_handler(tauri::generate_handler![
             open_project,
+            create_project,
             deepl_request,
             list_files,
             read_file,

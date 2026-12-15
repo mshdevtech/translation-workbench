@@ -15,6 +15,10 @@ export interface Backend {
   pickNewSource(): Promise<string | null>;
   /** Opens that folder read-only. */
   openNewSource(path: string): Promise<{ root: string; fs: ReadFs }>;
+  /** New project: makes a new or empty folder the project root. Refused when it holds files. */
+  createProject(path: string): Promise<{ root: string; fs: ProjectFs }>;
+  /** Asks the user for any folder (the New project form). Null when cancelled or not available. */
+  pickAnyFolder(title: string): Promise<string | null>;
   /** DeepL (§7), through the Rust side or the dev server; the key never reaches the page. */
   deepl: DeeplTransport;
 }
@@ -77,6 +81,15 @@ const tauriBackend: Backend = {
     const root = await invoke<string>('open_external', { path });
     return { root, fs: tauriExternal };
   },
+  async createProject(path) {
+    try {
+      return { root: await invoke<string>('create_project', { path }), fs: tauriFs };
+    } catch (e) {
+      if (String(e).includes('not empty')) throw new CoreError('newProject.notEmpty', { path }, String(e));
+      throw new CoreError('ui.backendError', { detail: String(e) }, String(e));
+    }
+  },
+  pickAnyFolder: (title) => pickFolder(title),
   deepl: deeplHttpTransport(tauriDeepl),
 };
 
@@ -120,8 +133,22 @@ const devBackend: Backend = {
     return root;
   },
   async openNewSource(path) {
+    const res = await fetch(`/__tw/ext-open?${q('path', path)}`, { method: 'POST' });
+    if (!res.ok) throw new CoreError('ui.backendError', { detail: await res.text() }, 'dev backend error');
     return { root: path, fs: devExternal };
   },
+  async createProject(path) {
+    const res = await fetch(`/__tw/create?${q('path', path)}`, { method: 'POST' });
+    if (!res.ok) {
+      const detail = await res.text();
+      if (detail.includes('not empty')) throw new CoreError('newProject.notEmpty', { path }, detail);
+      throw new CoreError('ui.backendError', { detail }, 'dev backend error');
+    }
+    const { root } = (await res.json()) as { root: string };
+    return { root, fs: devFs };
+  },
+  // The browser preview cannot show a folder dialog: paths are typed into the form.
+  pickAnyFolder: async () => null,
   deepl: deeplHttpTransport(devDeepl),
 };
 
