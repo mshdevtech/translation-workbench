@@ -89,13 +89,11 @@ Useful helpers: **Global queue** (lines from all files at once, with search),
 
 ## DeepL key
 
-DeepL is optional. To use it, put your key in a file named `.env` inside the project folder:
+DeepL is optional. To use it, open **Settings**, paste your DeepL API key into **DeepL key** and press **Save key**.
+The app checks the key with DeepL right away (free) and shows how many characters are left this month.
+The key is kept in the computer's password store (Windows Credential Manager), not in the project, so it cannot end up in Git.
 
-```text
-DEEPL_API_KEY=your-key-here
-```
-
-Do not commit this file; the example `.gitignore` excludes it. The key stays inside the app and is never shown.
+A `DEEPL_API_KEY` environment variable, or `DEEPL_API_KEY=...` in a `.env` file in the project folder, also works.
 Spending limits per run, per day and per project are in `project.yaml` under `deepl:`.
 
 ## For developers

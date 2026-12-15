@@ -953,5 +953,23 @@
 
   "core.import.noBase": "У project.yaml немає базового перекладу з назвою {base}.",
   "core.import.notEmpty": {"one": "Усі файли вже мають переклади ({count} рядок); перший імпорт заповнює лише файли без перекладу.", "few": "Усі файли вже мають переклади ({count} рядки); перший імпорт заповнює лише файли без перекладу.", "many": "Усі файли вже мають переклади ({count} рядків); перший імпорт заповнює лише файли без перекладу.", "other": "Усі файли вже мають переклади ({count} рядка); перший імпорт заповнює лише файли без перекладу."},
-  "core.import.noVersionSource": "Версія {version} не має папки оригіналу {lang}, тож базовий переклад не можна до неї приєднати."
+  "core.import.noVersionSource": "Версія {version} не має папки оригіналу {lang}, тож базовий переклад не можна до неї приєднати.",
+
+  "settings.deepl": "Ключ DeepL",
+  "settings.deepl.none": "Ключа ще немає. Вставте свій ключ DeepL API нижче.",
+  "settings.deepl.source.keychain": "Збережено на цьому комп’ютері (закінчується на …{hint}).",
+  "settings.deepl.source.env": "Береться зі змінної середовища DEEPL_API_KEY (закінчується на …{hint}).",
+  "settings.deepl.source.project": "Береться з файлу .env у теці проєкту (закінчується на …{hint}).",
+  "settings.deepl.input": "Новий ключ DeepL",
+  "settings.deepl.placeholder": "Вставте ключ сюди",
+  "settings.deepl.save": "Зберегти ключ",
+  "settings.deepl.check": "Перевірити ключ",
+  "settings.deepl.remove": "Видалити ключ",
+  "settings.deepl.ok": "Ключ працює. Лишилося символів цього місяця: {left}.",
+  "settings.deepl.fail": "DeepL не прийняв ключ: {detail}",
+  "help.settings.deepl.input": "Ваш ключ DeepL API зі сторінки облікового запису на deepl.com (API keys). Він зберігається у сховищі паролів комп’ютера, а не в проєкті, тож не потрапить у Git.",
+  "help.settings.deepl.save": "Зберегти ключ на цьому комп’ютері й одразу перевірити його в DeepL. Перевірка безкоштовна.",
+  "help.settings.deepl.check": "Запитати DeepL, чи працює ключ і скільки символів лишилося цього місяця. Безкоштовно.",
+  "help.settings.deepl.remove": "Видалити збережений ключ із цього комп’ютера.",
+  "core.ui.deeplKeySave": "Ключ не збережено: {detail}"
 }
