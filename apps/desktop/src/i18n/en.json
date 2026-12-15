@@ -673,6 +673,12 @@
   "guide.key.ctrlZ": "<b>Ctrl+Z</b> undoes the last edit in the table.",
   "guide.key.hover": "Not sure what something does? <b>Hover over it</b>, or click a small <b>?</b>.",
 
+  "import.introNew": {"one": "Fills the {count} file that has no translation yet, from the base; files you have worked on are not touched.", "other": "Fills the {count} files that have no translation yet, from the base; files you have worked on are not touched."},
+  "run.misaligned": "Lua strings not paired (the base had other code)",
+  "core.format.luaSyntax": "Lua syntax error: {detail}",
+  "core.format.luaLineBreak": "“{key}”: a Lua string cannot hold a line break or tab here; write \\n instead.",
+  "core.format.luaLongClose": "“{key}”: the text would close its long string early (it contains ]]).",
+
   "ag.applyFilter": "Apply",
   "ag.clearFilter": "Clear",
   "ag.resetFilter": "Reset",
@@ -781,9 +787,6 @@
   "core.replace.alreadyUndone": "The replace run {id} was already undone.",
 
   "core.import.noBase": "No base named {base} in project.yaml.",
-  "core.import.notEmpty": {
-    "one": "The first import needs an untranslated project, but {count} row is translated.",
-    "other": "The first import needs an untranslated project, but {count} rows are translated."
-  },
+  "core.import.notEmpty": {"one": "Every file already has translations ({count} row); the first import fills only files that have none.", "other": "Every file already has translations ({count} rows); the first import fills only files that have none."},
   "core.import.noVersionSource": "Version {version} has no {lang} source folder, so the base cannot be joined to it."
 }

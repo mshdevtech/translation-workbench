@@ -1,5 +1,5 @@
 import { isTauri } from '@tauri-apps/api/core';
-import { fileProgress, isUnchangedRename, type Project } from '@tw/core';
+import { fileProgress, filesForFirstImport, isUnchangedRename, type Project } from '@tw/core';
 import { useEffect, useMemo, useState } from 'react';
 import { backend } from './backend.ts';
 import { AutopreparePanel } from './components/AutopreparePanel.tsx';
@@ -176,6 +176,11 @@ function RunReport() {
             {t(key)}: <b className="tabular-nums">{n(v)}</b>
           </li>
         ))}
+        {lastRun!.kind === 'import' && lastRun!.report.misaligned > 0 && (
+          <li>
+            {t('run.misaligned')}: {n(lastRun!.report.misaligned)}
+          </li>
+        )}
         {r.removedEmpty > 0 && (
           <li>
             {t('run.removedEmpty')}: {n(r.removedEmpty)}
@@ -191,7 +196,7 @@ function RunReport() {
   );
 }
 
-function ImportPanel({ project, onClose }: { project: Project; onClose: () => void }) {
+function ImportPanel({ project, newFiles, onClose }: { project: Project; newFiles: number; onClose: () => void }) {
   const t = useI18n((st) => st.t);
   const { runImport, running } = useStore();
   const [base, setBase] = useState(project.config.bases[0]?.name ?? '');
@@ -201,7 +206,8 @@ function ImportPanel({ project, onClose }: { project: Project; onClose: () => vo
     <section aria-label={t('import.title')} className="border-b border-slate-200 bg-white px-4 py-3 text-sm">
       <h2 className="font-medium text-slate-900">{t('import.title')}</h2>
       <p className="mt-1 text-xs text-slate-600">
-        {t('import.intro')} {b?.madeFrom ? t('import.madeFrom', { version: b.madeFrom }) : t('import.noMadeFrom')}
+        {newFiles < project.files.length ? t('import.introNew', { count: newFiles }) : t('import.intro')}{' '}
+        {b?.madeFrom ? t('import.madeFrom', { version: b.madeFrom }) : t('import.noMadeFrom')}
       </p>
       <div className="mt-2 flex flex-wrap items-center gap-4">
         <label className="flex items-center gap-1.5 text-xs">
@@ -250,7 +256,13 @@ function Workspace({ project }: { project: Project }) {
   const select = useStore((s) => s.select);
   const [confirmRenames, setConfirmRenames] = useState(false);
   const [filter, setFilter] = useState('all');
-  const hasTranslations = project.files.some((f) => f.units.some((u) => u.status !== 'untranslated'));
+  // Files with nothing translated yet: the whole project at the start, later files added since
+  // (for example the Lua scripts once the lua adapter reads them, M6).
+  const newFiles = useMemo(
+    () => filesForFirstImport(project).length,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [project, version],
+  );
   // Key-renamed rows whose source text did not change: safe to accept in one go (M2c).
   const unchangedRenames = useMemo(
     () => project.files.flatMap((f) => f.units.filter(isUnchangedRename).map((unit) => ({ file: f.path, unit }))),
@@ -323,7 +335,7 @@ function Workspace({ project }: { project: Project }) {
           <Button onClick={() => setView((v) => (v === 'replace' ? 'grid' : 'replace'))} aria-pressed={view === 'replace'} help={t('help.header.replace')}>
             {t('header.replace')}
           </Button>
-          {project.config.bases.length > 0 && !hasTranslations && (
+          {project.config.bases.length > 0 && newFiles > 0 && (
             <Button onClick={() => setShowImport((v) => !v)} aria-expanded={showImport} disabled={running !== undefined} help={t('help.header.firstImport')}>
               {t('header.firstImport')}
             </Button>
@@ -388,7 +400,7 @@ function Workspace({ project }: { project: Project }) {
           )}
         </div>
       )}
-      {showImport && !hasTranslations && <ImportPanel project={project} onClose={() => setShowImport(false)} />}
+      {showImport && newFiles > 0 && <ImportPanel project={project} newFiles={newFiles} onClose={() => setShowImport(false)} />}
       <RunReport />
       {showReport && <Report project={project} loadMs={loadMs} />}
       <div className="flex min-h-0 flex-1">

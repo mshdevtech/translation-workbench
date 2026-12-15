@@ -7,6 +7,7 @@ import {
   loadProject,
   matchRenames,
   readWorkFile,
+  saveWorkFile,
   setStatus,
   sourceHash,
   updateSource,
@@ -189,10 +190,50 @@ describe('firstImport with made_from', () => {
     expect(k2).toMatchObject({ target: 'Мурашник', prevSource: 'Ant  hill', flags: ['source-whitespace'] });
   });
 
-  it('refuses to run over existing translations', async () => {
+  it('refuses when every file already has translations', async () => {
     const fs = project();
     await firstImport(fs, await loadProject(fs), 'uk');
+    // c.loc.tsv got nothing from the base, so it is still new; give it a translation too.
+    const p = await loadProject(fs);
+    const c = p.files.find((f) => f.path === 'text/db/c.loc.tsv')!;
+    c.units[0] = editTarget(c.units[0]!, 'Нова таблиця');
+    await saveWorkFile(fs, p.config, c);
     await expect(firstImport(fs, await loadProject(fs), 'uk')).rejects.toThrow(/already has translations/);
+  });
+
+  it('does not pair order-keyed rows (Lua strings in code) where the base had other code', async () => {
+    const fs = project();
+    // Scope "Check": 2 strings in the version, 3 in the base (other code): not imported.
+    // Scope "Show": 1 and 1: imported.
+    fs.files.set('versions/v1/sources/en/text/db/e.loc.tsv', new TextEncoder().encode(loc('e', ['Check#1\tFirst\ttrue', 'Check#2\tSecond\ttrue', 'Show#1\tShown\ttrue'])));
+    fs.files.set('sources/en/text/db/e.loc.tsv', new TextEncoder().encode(loc('e', ['Check#1\tFirst\ttrue', 'Check#2\tSecond\ttrue', 'Show#1\tShown\ttrue'])));
+    fs.files.set('bases/uk/text/db/e.loc.tsv', new TextEncoder().encode(loc('e', ['Check#1\tНульовий\ttrue', 'Check#2\tПерший\ttrue', 'Check#3\tДругий\ttrue', 'Show#1\tПоказано\ttrue'])));
+    const { project: p, report } = await firstImport(fs, await loadProject(fs), 'uk');
+    expect(report.misaligned).toBe(3);
+    const e = p.files.find((f) => f.path === 'text/db/e.loc.tsv')!.units;
+    expect(e.map((u) => [u.key, u.target, u.status])).toEqual([
+      ['Check#1', '', 'untranslated'],
+      ['Check#2', '', 'untranslated'],
+      ['Show#1', 'Показано', 'inherited'],
+    ]);
+  });
+
+  it('fills files added later and never touches files already worked on (M6: Lua scripts)', async () => {
+    const fs = project();
+    await firstImport(fs, await loadProject(fs), 'uk');
+    const before = new Map([...fs.files].filter(([k]) => k.startsWith('work/')).map(([k, v]) => [k, new TextDecoder().decode(v)]));
+    // A new table appears in the source, the version and the base (as the lua folders did).
+    fs.files.set('versions/v1/sources/en/text/db/d.loc.tsv', new TextEncoder().encode(loc('d', ['d1\tOld new text\ttrue', 'd2\tSame\ttrue'])));
+    fs.files.set('sources/en/text/db/d.loc.tsv', new TextEncoder().encode(loc('d', ['d1\tNew new text\ttrue', 'd2\tSame\ttrue'])));
+    fs.files.set('bases/uk/text/db/d.loc.tsv', new TextEncoder().encode(loc('d', ['d1\tСтарий текст\ttrue', 'd2\tТой самий\ttrue'])));
+    const { project: after, report } = await firstImport(fs, await loadProject(fs), 'uk');
+    expect(report).toMatchObject({ imported: 2, changed: 1 });
+    const d = after.files.find((f) => f.path === 'text/db/d.loc.tsv')!.units;
+    expect(d.map((u) => [u.key, u.target, u.status, u.prevSource])).toEqual([
+      ['d1', 'Старий текст', 'needs-review', 'Old new text'],
+      ['d2', 'Той самий', 'inherited', ''],
+    ]);
+    for (const [k, text] of before) expect(new TextDecoder().decode(fs.files.get(k)!), k).toBe(text);
   });
 });
 

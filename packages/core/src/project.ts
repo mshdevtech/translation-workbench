@@ -4,6 +4,7 @@
 // M2 scope: bases fill the `bases` column only. Copying a base into `target` is the first
 // import (§10), which is M2b. Work-file rows whose key left the source are kept, not dropped.
 import { type Adapter, FormatError } from './adapter.ts';
+import { luaAdapter } from './adapters/lua.ts';
 import { twLocTsv } from './adapters/tw-loc-tsv.ts';
 import { parseProjectYaml, refDir, sourceDir, workDir, type ProjectConfig } from './config.ts';
 import { joinPath, type ProjectFs, type ReadFs } from './fs.ts';
@@ -120,7 +121,7 @@ async function readGlossaryAndStyle(fs: ReadFs, warnings: CoreMessage[]): Promis
   return { glossary, style };
 }
 
-const ADAPTERS: Record<string, Adapter> = { 'tw-loc-tsv': twLocTsv as Adapter };
+const ADAPTERS: Record<string, Adapter> = { 'tw-loc-tsv': twLocTsv as Adapter, lua: luaAdapter as Adapter };
 
 /** The adapter for a path relative to a language folder, from the `folders` config. */
 function adapterFor(config: ProjectConfig, path: string): Adapter | undefined {
