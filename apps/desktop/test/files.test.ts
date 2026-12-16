@@ -1,6 +1,6 @@
 import { luaAdapter, type ProjectFile, type QaIssue, twLocTsv, type Unit } from '@tw/core';
 import { describe, expect, it } from 'vitest';
-import { defaultKind, fileStats, filterFiles, kindCounts, kindOf, type FileQuery } from '../src/logic/files.ts';
+import { defaultKind, fileStats, filterFiles, kindCounts, kindOf, nextMatch, rowFlagged, type FileQuery } from '../src/logic/files.ts';
 
 const unit = (key: string, over: Partial<Unit> = {}): Unit => ({
   key,
@@ -80,5 +80,31 @@ describe('file list (M7 items 3 and 8)', () => {
     expect(s.untranslated).toBe(0);
     expect(s.needsWork).toBe(false);
     expect(s.total).toBe(2);
+  });
+});
+
+describe('next flagged row (Alt+Down)', () => {
+  const flagged = new Set([2, 5]);
+  const test = (i: number) => flagged.has(i);
+  it('goes forward and wraps round', () => {
+    expect(nextMatch(8, -1, 1, test)).toBe(2);
+    expect(nextMatch(8, 2, 1, test)).toBe(5);
+    expect(nextMatch(8, 5, 1, test)).toBe(2);
+  });
+  it('goes back and wraps round', () => {
+    expect(nextMatch(8, 5, -1, test)).toBe(2);
+    expect(nextMatch(8, 2, -1, test)).toBe(5);
+    expect(nextMatch(8, -1, -1, test)).toBe(5);
+  });
+  it('finds the only flagged row again and reports none', () => {
+    expect(nextMatch(3, 1, 1, (i) => i === 1)).toBe(1);
+    expect(nextMatch(3, 0, 1, () => false)).toBe(-1);
+    expect(nextMatch(0, -1, 1, () => true)).toBe(-1);
+  });
+  it('counts QA findings and flags, but not keep-as-is', () => {
+    const u = (flags: string[]) => ({ flags }) as unknown as Parameters<typeof rowFlagged>[0];
+    expect(rowFlagged(u(['keep-as-is']), [])).toBe(false);
+    expect(rowFlagged(u(['fuzzy']), [])).toBe(true);
+    expect(rowFlagged(u([]), [{} as never])).toBe(true);
   });
 });

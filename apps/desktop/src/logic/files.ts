@@ -27,6 +27,25 @@ export interface FileStats {
 /** Flags that need no attention: keep-as-is is the translator's own decision. */
 const QUIET_FLAGS = new Set(['keep-as-is']);
 
+/** A row that needs a look: a QA finding or a flag other than keep-as-is (Alt+Down stops here). */
+export function rowFlagged(u: Unit, issues: readonly QaIssue[]): boolean {
+  return issues.length > 0 || u.flags.some((x) => !QUIET_FLAGS.has(x));
+}
+
+/**
+ * The index of the next row (step 1) or previous row (step -1) after `from` that passes `test`,
+ * wrapping round the end; -1 when none does. `from` -1 starts before the first row.
+ */
+export function nextMatch(count: number, from: number, step: 1 | -1, test: (i: number) => boolean): number {
+  if (count === 0) return -1;
+  let i = from < 0 ? (step === 1 ? -1 : count) : from;
+  for (let n = 0; n < count; n++) {
+    i = (i + step + count) % count;
+    if (test(i)) return i;
+  }
+  return -1;
+}
+
 export function fileStats(f: ProjectFile, issuesOf: (u: Unit) => readonly QaIssue[]): FileStats {
   let translated = 0;
   let untranslated = 0;
@@ -39,7 +58,7 @@ export function fileStats(f: ProjectFile, issuesOf: (u: Unit) => readonly QaIssu
     } else translated++;
     if (u.status === 'needs-review') review++;
     if (u.status === 'mt') mt++;
-    if (issuesOf(u).length > 0 || u.flags.some((x) => !QUIET_FLAGS.has(x))) flagged++;
+    if (rowFlagged(u, issuesOf(u))) flagged++;
   }
   const total = f.units.length;
   return { total, translated, untranslated, review, mt, flagged, empty: total === 0, needsWork: untranslated + review + mt + flagged > 0 };

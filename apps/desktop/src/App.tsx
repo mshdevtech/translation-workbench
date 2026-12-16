@@ -7,7 +7,7 @@ import { ConfirmDialog } from './components/ConfirmDialog.tsx';
 import { DeeplPanel } from './components/DeeplPanel.tsx';
 import { FileList, Progress, shortName } from './components/FileList.tsx';
 import { filterLabel } from './components/filters.ts';
-import { FIND_EVENT, Grid } from './components/Grid.tsx';
+import { FIND_EVENT, Grid, NEXT_FLAGGED_EVENT } from './components/Grid.tsx';
 import { HelpButton, HelpGuide } from './components/HelpGuide.tsx';
 import { type Command, MenuBar, useShortcuts } from './components/MenuBar.tsx';
 import { NewProject } from './components/NewProject.tsx';
@@ -260,12 +260,12 @@ function ImportPanel({ project, newFiles, onClose }: { project: Project; newFile
 }
 
 /** The left navigation (item 5): the main views, the active one marked. */
-function NavRail({ active, onGo }: { active: View; onGo: (v: View) => void }) {
+function NavRail({ active, onGo }: { active: NavItem; onGo: (v: NavItem) => void }) {
   const { t, n } = useI18n();
   const qa = useStore((s) => s.qa);
   return (
     <nav aria-label={t('nav.label')} className="flex w-40 shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-slate-200 bg-white p-2 text-[13px]">
-      {NAV.map((v, i) => (
+      {RAIL.map((v, i) => (
         <div key={v}>
           {NAV_GAP_BEFORE.has(v) && i > 0 && <div className="my-1.5 border-t border-slate-100" />}
           <Tip text={t(`help.nav.${v}`)} block align="start">
@@ -292,7 +292,10 @@ function NavRail({ active, onGo }: { active: View; onGo: (v: View) => void }) {
 }
 
 const NAV: View[] = ['home', 'translate', 'queue', 'qa', 'glossary', 'prepare', 'deepl', 'replace', 'export', 'settings'];
-const NAV_GAP_BEFORE = new Set<View>(['prepare', 'export']);
+/** The left navigation adds Lua scripts: the Translate view with the Lua file list (item 5). */
+type NavItem = View | 'lua';
+const RAIL: NavItem[] = ['home', 'translate', 'lua', 'queue', 'qa', 'glossary', 'prepare', 'deepl', 'replace', 'export', 'settings'];
+const NAV_GAP_BEFORE = new Set<NavItem>(['prepare', 'export']);
 const VIEW_SHORTCUTS: Partial<Record<View, string>> = {
   home: 'Ctrl+1',
   translate: 'Ctrl+2',
@@ -391,7 +394,23 @@ function WorkspaceReady({ project }: { project: Project }) {
     { id: 'prepare', menu: 'translate', separator: true, label: t('header.autoprepare'), help: t('help.header.autoprepare'), shortcut: 'Ctrl+Shift+A', run: () => ui.go('prepare') },
     { id: 'deepl', menu: 'translate', label: t('header.deepl'), help: t('help.header.deepl'), shortcut: 'Ctrl+Shift+D', run: () => ui.go('deepl') },
     // Check
-    { id: 'qaErrors', menu: 'check', label: t('menu.check.errors', { count: n(qa?.summary.errorRows ?? 0) }), help: t('help.menu.check.errors'), shortcut: 'F8', run: () => ui.go('qa', 'qa-error') },
+    ...([
+      ['nextFlagged', 'Alt+Down', 1],
+      ['prevFlagged', 'Alt+Up', -1],
+    ] as const).map(
+      ([id, shortcut, step]): Command => ({
+        id,
+        menu: 'check',
+        label: t(`menu.check.${id}`),
+        help: t(`help.menu.check.${id}`),
+        shortcut,
+        run: () => {
+          ui.go('translate');
+          requestAnimationFrame(() => window.dispatchEvent(new CustomEvent(NEXT_FLAGGED_EVENT, { detail: step })));
+        },
+      }),
+    ),
+    { id: 'qaErrors', menu: 'check', separator: true, label: t('menu.check.errors', { count: n(qa?.summary.errorRows ?? 0) }), help: t('help.menu.check.errors'), shortcut: 'F8', run: () => ui.go('qa', 'qa-error') },
     { id: 'qaWarnings', menu: 'check', label: t('menu.check.warnings', { count: n(qa?.summary.warningRows ?? 0) }), help: t('help.menu.check.warnings'), run: () => ui.go('qa', 'qa-warning') },
     { id: 'review', menu: 'check', separator: true, label: t('menu.check.review'), help: t('help.menu.check.review'), run: () => ui.go('queue', 'queue') },
     { id: 'glossaryCheck', menu: 'check', label: t('menu.check.glossary'), help: t('help.menu.check.glossary'), run: () => ui.go('queue', 'glossary') },
@@ -442,7 +461,7 @@ function WorkspaceReady({ project }: { project: Project }) {
     else ui.go('export');
   };
 
-  const crumbs = [t(`nav.${view}`)];
+  const crumbs = [view === 'translate' && ui.kind === 'lua' ? t('nav.lua') : t(`nav.${view}`)];
   if (view === 'translate' && file) crumbs.push(shortName(file.path).name);
   if ((view === 'queue' || view === 'qa') && place.filter) {
     crumbs.push(place.filter.startsWith('rule:') ? t(`qa.rule.${place.filter.slice(5)}`) : filterLabel(t, place.filter));
@@ -574,7 +593,13 @@ function WorkspaceReady({ project }: { project: Project }) {
       <FixNotice />
       {ui.reportOpen && <Report project={project} loadMs={loadMs} />}
       <div className="flex min-h-0 flex-1">
-        <NavRail active={view} onGo={(v) => ui.go(v)} />
+        <NavRail
+          active={view === 'translate' && ui.kind === 'lua' ? 'lua' : view}
+          onGo={(v) => {
+            if (v === 'lua' || v === 'translate') ui.setKind(v === 'lua' ? 'lua' : 'text');
+            ui.go(v === 'lua' ? 'translate' : v);
+          }}
+        />
         <main className="flex min-h-0 min-w-0 flex-1" aria-label={t(`nav.${view}`)}>
           {view === 'translate' ? (
             <>

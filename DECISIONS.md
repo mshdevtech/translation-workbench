@@ -18,11 +18,13 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 - **Item 7, safe fixes.** Core `qafix.ts` (pure, tested): a fix is offered only if, after applying it, markup is identical, the rule passes and no other rule newly fails. Fixable rules: space-leading, space-trailing, space-double (only if the source has no double spaces), ellipsis, dash, apostrophe, forbidden (only the exact listed form with a single replacement, case kept) and uk.mixed-script (only when every Latin letter has a Cyrillic twin). Not fixable, so no menu entry: markup, empty, same-as-source, length, glossary, quotes, uk.russian-letters. Fixed rows become `edited`. A row that changed after the preview is skipped. Undo restores target, status, origin and flags of every row of the last fix.
 - **Item 8, ".loc.tsv files missing". Root cause:** the file list is sorted by path, and the 156 Lua files under `campaigns/` and `lua_scripts/` sort before every `text/…` table, many of them 0/0. The text tables were loaded but pushed far down the list. **Fix:** the Text tables | Lua scripts switch with counts, Text tables chosen by default, empty files hidden; covered by `test/files.test.ts`.
 
+- **Alt+Down / Alt+Up** (§8 Keyboard): next or previous row with a QA finding or a flag other than keep-as-is, in the grid's current order, wrapping round (`nextMatch`, `rowFlagged` in `logic/files.ts`, tested). Also in Check → Next/Previous flagged row.
+- **Lua scripts in the left navigation:** an entry of its own that opens Translate with the Lua file list; Translate opens the text tables. Not a separate view with its own code: the file list and grid are the same.
+
 **Not done in M7:**
 
-- Alt+Down (next flagged row, §8 Keyboard) is still not implemented.
-- Lua scripts are a file-list switch, not a separate view.
 - The Glossary view is read only; the glossary is edited in `glossary.tsv`.
+- The `ChangeCampaignMenu` false pairing from item 0 stays open.
 
 ## 2026-12-15 · M7 item 0: Russian Lua text unrelated to the English
 

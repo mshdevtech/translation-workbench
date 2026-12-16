@@ -1098,5 +1098,11 @@
   "qa.rule.uk.russian-letters": "Russian letters",
   "help.qa.rule.uk.russian-letters": "Letters that Ukrainian does not use (ы, э, ъ, ё). Often a Russian word left in; rewrite it by hand.",
   "qa.rule.uk.mixed-script": "Latin letters in a word",
-  "help.qa.rule.uk.mixed-script": "A Cyrillic word with Latin letters that look the same (c, o, a…). Safe to fix when every Latin letter has a Cyrillic twin."
+  "help.qa.rule.uk.mixed-script": "A Cyrillic word with Latin letters that look the same (c, o, a…). Safe to fix when every Latin letter has a Cyrillic twin.",
+  "nav.lua": "Lua scripts",
+  "help.nav.lua": "Translate the text inside the mod's Lua scripts: the Translate view with the Lua file list.",
+  "menu.check.nextFlagged": "Next flagged row",
+  "help.menu.check.nextFlagged": "Jump to the next row in this file with a QA finding or a flag, wrapping round to the top.",
+  "menu.check.prevFlagged": "Previous flagged row",
+  "help.menu.check.prevFlagged": "Jump to the previous row in this file with a QA finding or a flag."
 }

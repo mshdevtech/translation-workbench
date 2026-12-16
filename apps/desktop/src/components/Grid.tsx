@@ -24,6 +24,7 @@ import { Rich, Tip, useI18n } from '../i18n/index.tsx';
 import { useStore } from '../store.ts';
 import { agLocaleText } from './agLocale.ts';
 import { FILTERS, filterHelp, filterLabel } from './filters.ts';
+import { nextMatch, rowFlagged } from '../logic/files.ts';
 import { ColumnsButton, ColumnsMenu, useHiddenColumns, useUnitColumns, withHidden } from './columns.tsx';
 import { useRowMenu } from './RowMenu.tsx';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
@@ -36,6 +37,8 @@ ModuleRegistry.registerModules([AllCommunityModule]);
 
 /** Sent by Edit → Find in this file. */
 export const FIND_EVENT = 'tw:find';
+/** Check → Next/Previous flagged row (Alt+Down, Alt+Up): `detail` is 1 or -1. */
+export const NEXT_FLAGGED_EVENT = 'tw:next-flagged';
 
 export const gridTheme = themeQuartz.withParams({
   fontSize: 13,
@@ -87,6 +90,10 @@ export function Grid({
   const searchRef = useRef<HTMLInputElement>(null);
   const filterRef = useRef(filter);
   filterRef.current = filter;
+  const qaOfRef = useRef(qaOf);
+  qaOfRef.current = qaOf;
+  const fileRef = useRef(file);
+  fileRef.current = file;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -101,11 +108,28 @@ export function Grid({
       searchRef.current?.focus();
       searchRef.current?.select();
     };
+    // §8: Alt+Down jumps to the next row with a QA finding or a flag, Alt+Up to the previous one,
+    // in the order the grid shows them, wrapping round.
+    const onNext = (e: Event) => {
+      const api = apiRef.current;
+      if (!api) return;
+      const step = (e as CustomEvent<1 | -1>).detail === -1 ? -1 : 1;
+      api.stopEditing();
+      const rows: Unit[] = [];
+      api.forEachNodeAfterFilterAndSort((node) => node.data && rows.push(node.data));
+      const from = api.getFocusedCell()?.rowIndex ?? -1;
+      const at = nextMatch(rows.length, from, step, (i) => rowFlagged(rows[i]!, qaOfRef.current(fileRef.current.path, rows[i]!.key)));
+      if (at < 0) return;
+      api.ensureIndexVisible(at, 'middle');
+      api.setFocusedCell(at, 'target');
+    };
     window.addEventListener('keydown', onKey);
     window.addEventListener(FIND_EVENT, onFind);
+    window.addEventListener(NEXT_FLAGGED_EVENT, onNext);
     return () => {
       window.removeEventListener('keydown', onKey);
       window.removeEventListener(FIND_EVENT, onFind);
+      window.removeEventListener(NEXT_FLAGGED_EVENT, onNext);
     };
   }, []);
 
