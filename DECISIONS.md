@@ -5,6 +5,23 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 
 ---
 
+## 2026-12-16 · M8: UI polish, editing, translate helpers, updates
+
+**Status: decided** (within §7, §8 and §10; SPEC §8 gained "Editing, help and upkeep"; §3 to §5 unchanged).
+
+- **One tooltip.** `tooltip.tsx` replaces the CSS popups and AG Grid's tooltips. Placement is pure (`logic/placement.ts`, tested): below, above, right, left, then clamped. `Tip quiet` keeps the help text for screen readers (and for the no-literal-strings test) but shows no popup, so obvious controls lose the popup without losing their description.
+- **Item 9, the Quality badge showed nothing in the app.** In Chromium AG Grid's own tooltip appeared but was placed past the right window edge; the WebView2 window clipped it entirely. The shared tooltip, placed by our code and clamped to the window, replaces it; the content (rule, severity, explanation, fix) is unchanged. Checked in the browser preview; the packaged-app check is left to the owner.
+- **Item 8, ru_origin column missing for mkscript_ancillaries.** There is no auto-hide code: the owner's local storage had `columns.translate = ["ref:ru_origin"]`, a column hidden by hand earlier. `refs/ru_origin` holds only `text/localisation.loc.tsv` with vanilla keys, so mod files have 0 matches there. Fix: the Columns button says how many columns are hidden, and coverage is shown per file and per project with a note for 0.
+- **Item 14, "Мекканський шарифат" in the ru column.** Data, not the app. `refs/ru` has «Мекканский шарифат» (Lua `mk1212_localisation_lists.lua` lines 277, 578 to 580, and `localisation.loc.tsv`); the base uk has «Мекканський шаріфат». The Global queue shows ru and base uk side by side for all 7 rows; the string «Мекканський шарифат» occurs nowhere in the project. The Russian and Ukrainian spellings differ by two letters.
+- **One undo list.** All translation changes go through `changeRows` in the store (kinds edit, status, paste, fix, draft, reset, accept, keep, suggestion, mt). AG Grid's own cell undo is off. Ctrl+Z is ignored while typing in a field. Undo is per session; it is cleared by a reload, import or update.
+- **Editor cancels by default.** Any end of editing other than Save or Enter keeps the old text (click outside, Esc, switching files). The popup re-clamps itself to the window on open and on resize.
+- **DeepL for chosen rows.** `DeeplRunOptions.rows` (core, tested) plans exactly the chosen rows, including rows the TM could fill, because the user asked for those. Confirmation above 200 billable characters or for more than one row.
+- **Cell range without AG Grid Enterprise.** A custom range (drag or Shift+click) painted with a cell class; copy uses the grid's formatted values.
+- **Checklist never-green traps.** Autoprepare with nothing to fill records its run; review is done when nothing waits and nothing is left to fill; sources, base, autoprepare, review and export can be marked done or skipped by hand. Translate and QA stay strictly computed. Old `prepared.at` / `exported.at` local-storage values are moved into `.cache/state.json` on first open.
+- **Reset project** lists only files under `.cache/` and `work/`, never anything matched by the protected list (tested); empty folders stay. The project name is the `game` field shown in the header.
+- **Updates.** Tauri updater with a free minisign key (no certificate, no paid service). The private key lives outside the repo (`%USERPROFILE%\.tauri\translation-workbench-updater.key`, made on 2026-12-16); CI reads it from the `TAURI_SIGNING_PRIVATE_KEY` secret and builds update artifacts only there (`--config createUpdaterArtifacts`), so local builds need no key. Fallback: a Rust command asks the GitHub API for the newest release and the app opens its page. `releases/latest` ignores drafts, so updates appear once a release is published. Window size and position use `tauri-plugin-window-state`.
+- **Not done:** tooltips inside the Find and replace and DeepL panels keep their M3b wording; the translate helper was not run against DeepL (no paid call was made); the update install path cannot be tried until a signed release exists.
+
 ## 2026-12-16 · M7 follow-up: base step, and projects without the older original
 
 **Status: decided** (within §8 and §10).

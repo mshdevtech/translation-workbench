@@ -131,7 +131,10 @@ export function Grid({
     rerender((x) => x + 1);
   };
   // An open editor is cancelled when the grid goes away (file switch): only Save writes (M8 item 5).
-  useEffect(() => () => apiRef.current?.stopEditing(true), []);
+  useEffect(() => () => {
+    const api = apiRef.current;
+    if (api && !api.isDestroyed()) api.stopEditing(true);
+  }, []);
 
   const coverage = useMemo(() => fileCoverage(file, config.languages.reference.map((r) => r.id)), [file, config]);
   const unitGrid = useUnitGrid({
