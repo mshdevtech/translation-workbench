@@ -1,6 +1,6 @@
 [package]
 name = "translation-workbench"
-version = "0.1.0"
+version = "0.2.0"
 description = "Desktop localization editor for game text files"
 license = "MIT"
 edition = "2021"
