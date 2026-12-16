@@ -126,6 +126,15 @@ describe('project state and checklist marks (item 12)', () => {
     expect(st.prepare).toBe('done');
     expect(st.review).toBe('done');
   });
+  it('review is done when nothing waits and nothing is left to fill, even without an autoprepare run', () => {
+    const facts: ChecklistFacts = {
+      files: 3, skippedFiles: 0, bases: 0, filesForFirstImport: 0, prepared: false, toReview: 0, untranslated: 0,
+      qaReady: true, qaErrors: 0, exported: false, changedSinceExport: false,
+    };
+    const st = Object.fromEntries(checklist(facts).map((s) => [s.id, s.state]));
+    expect(st.review).toBe('done');
+    expect(checklist({ ...facts, untranslated: 4 }).find((s) => s.id === 'review')?.state).toBe('todo');
+  });
 });
 
 describe('reset project (item 13)', () => {

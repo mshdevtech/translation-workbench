@@ -6,7 +6,9 @@ import { AgGridReact } from 'ag-grid-react';
 import { useMemo, useState } from 'react';
 import { PanelHelp, Rich, Tip, useI18n } from '../i18n/index.tsx';
 import { checklist, projectFacts, type Step, type StepId } from '../logic/checklist.ts';
-import { isBool, isNumber, loadPref, savePref } from '../logic/prefs.ts';
+import { projectCoverage } from '../logic/coverage.ts';
+import { isBool, loadPref, savePref } from '../logic/prefs.ts';
+import { MARKABLE, withMarks } from '../logic/projectState.ts';
 import { useStore } from '../store.ts';
 import { agLocaleText } from './agLocale.ts';
 import { gridTheme } from './gridTheme.ts';
@@ -29,20 +31,26 @@ export function HomeView({ project, onStep }: { project: Project; onStep: (id: S
   const version = useStore((s) => s.version);
   const editedAt = useStore((s) => s.editedAt);
   const exported = useStore((s) => s.exported);
+  const state = useStore((s) => s.projectState);
+  const markStep = useStore((s) => s.markStep);
+  const coverage = useMemo(() => projectCoverage(project), [project]);
   const [open, setOpen] = useState(() => loadPref(root, 'home.checklistOpen', true, isBool));
   const steps = useMemo(() => {
-    const exportedAt = exported?.at.getTime() ?? loadPref(root, 'exported.at', 0, isNumber);
-    return checklist(
-      projectFacts(project, {
-        qaReady: qa !== undefined,
-        qaErrors: qa?.summary.errorRows ?? 0,
-        preparedBefore: loadPref(root, 'prepared.at', 0, isNumber) > 0,
-        exported: exportedAt > 0,
-        changedSinceExport: exportedAt > 0 && (editedAt ?? 0) > exportedAt,
-      }),
+    const exportedAt = exported?.at.getTime() ?? state.exportedAt ?? 0;
+    return withMarks(
+      checklist(
+        projectFacts(project, {
+          qaReady: qa !== undefined,
+          qaErrors: qa?.summary.errorRows ?? 0,
+          preparedBefore: (state.preparedAt ?? 0) > 0,
+          exported: exportedAt > 0,
+          changedSinceExport: exportedAt > 0 && (editedAt ?? 0) > exportedAt,
+        }),
+      ),
+      state.marks,
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [project, qa, version, editedAt, exported, root]);
+  }, [project, qa, version, editedAt, exported, state]);
   const next = steps.find((s) => s.state === 'attention' || s.state === 'todo');
 
   return (
@@ -82,7 +90,37 @@ export function HomeView({ project, onStep }: { project: Project; onStep: (id: S
                     {i + 1}. {t(`step.${s.id}.title`)}{' '}
                     <span className={`ml-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${STATE_STYLE[s.state]}`}>{t(`step.state.${s.state}`)}</span>
                   </p>
-                  <p className="mt-0.5 text-xs text-slate-600">{t(`step.${s.id}.${s.state}`, { count: n(s.count) })}</p>
+                  <p className="mt-0.5 text-xs text-slate-600">
+                    {s.marked ? t(`step.marked.${s.marked}`) : t(`step.${s.id}.${s.state}`, { count: n(s.count) })}
+                  </p>
+                  {MARKABLE.has(s.id) && (
+                    <p className="mt-1 flex gap-3 text-[11px]">
+                      {s.marked ? (
+                        <Tip text={t('help.step.clearMark')}>
+                          <button type="button" className="text-slate-600 underline" onClick={() => void markStep(s.id, undefined)}>
+                            {t('step.clearMark')}
+                          </button>
+                        </Tip>
+                      ) : (
+                        s.state !== 'done' && (
+                          <>
+                            <Tip text={t('help.step.markDone')}>
+                              <button type="button" className="text-slate-600 underline" onClick={() => void markStep(s.id, 'done')}>
+                                {t('step.markDone')}
+                              </button>
+                            </Tip>
+                            {s.state !== 'skip' && (
+                              <Tip text={t('help.step.markSkip')}>
+                                <button type="button" className="text-slate-600 underline" onClick={() => void markStep(s.id, 'skip')}>
+                                  {t('step.markSkip')}
+                                </button>
+                              </Tip>
+                            )}
+                          </>
+                        )
+                      )}
+                    </p>
+                  )}
                 </div>
                 {s.state !== 'skip' && (
                   <Tip text={t(`help.step.${s.id}`)} align="end">
@@ -102,7 +140,32 @@ export function HomeView({ project, onStep }: { project: Project; onStep: (id: S
           </ol>
         )}
       </section>
+      {coverage.length > 0 && <CoverageSummary coverage={coverage} />}
     </div>
+  );
+}
+
+/** Per reference, how many rows of the project it has text for (M8 item 8). */
+function CoverageSummary({ coverage }: { coverage: { id: string; rows: number; total: number }[] }) {
+  const { t, n } = useI18n();
+  return (
+    <section className="mx-auto mt-4 max-w-3xl rounded-xl bg-white p-5 shadow-sm ring-1 ring-slate-200" aria-label={t('coverage.title')}>
+      <div className="flex items-center gap-2">
+        <h2 className="text-base font-semibold text-slate-900">{t('coverage.title')}</h2>
+        <PanelHelp text={t('help.coverage.panel')} label={t('common.whatIsThis')} />
+      </div>
+      <ul className="mt-2 space-y-1 text-sm">
+        {coverage.map((c) => (
+          <li key={c.id} className="flex items-baseline gap-2">
+            <span className="font-medium text-slate-800">{c.id}</span>
+            <span className={c.rows === 0 ? 'text-amber-700' : 'text-slate-600'}>
+              {t('coverage.rows', { rows: n(c.rows), total: n(c.total), pct: n(c.total ? Math.round((c.rows * 100) / c.total) : 0) })}
+            </span>
+            {c.rows === 0 && <span className="text-xs text-amber-700">{t('coverage.noneProject')}</span>}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

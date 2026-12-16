@@ -7,6 +7,7 @@ import { ConfirmDialog } from './components/ConfirmDialog.tsx';
 import { DeeplPanel } from './components/DeeplPanel.tsx';
 import { FileList, Progress, shortName } from './components/FileList.tsx';
 import { FixAllDialog } from './components/FixAllDialog.tsx';
+import { ResizeHandle } from './components/ResizeHandle.tsx';
 import { filterLabel } from './components/filters.ts';
 import { FIND_EVENT, Grid, NEXT_FLAGGED_EVENT } from './components/Grid.tsx';
 import { HelpButton, HelpGuide } from './components/HelpGuide.tsx';
@@ -271,8 +272,9 @@ function ImportPanel({ project, newFiles, onClose }: { project: Project; newFile
 function NavRail({ active, onGo }: { active: NavItem; onGo: (v: NavItem) => void }) {
   const { t, n } = useI18n();
   const qa = useStore((s) => s.qa);
+  const width = useUi((s) => s.widths.nav);
   return (
-    <nav aria-label={t('nav.label')} className="flex w-40 shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-slate-200 bg-white p-2 text-[13px]">
+    <nav aria-label={t('nav.label')} style={{ width }} className="flex shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-slate-200 bg-white p-2 text-[13px]">
       {RAIL.map((v, i) => (
         <div key={v}>
           {NAV_GAP_BEFORE.has(v) && i > 0 && <div className="my-1.5 border-t border-slate-100" />}
@@ -631,10 +633,12 @@ function WorkspaceReady({ project }: { project: Project }) {
             ui.go(v === 'lua' ? 'translate' : v);
           }}
         />
+        <ResizeHandle panel="nav" label={t('panel.resizeNav')} />
         <main className="flex min-h-0 min-w-0 flex-1" aria-label={t(`nav.${view}`)}>
           {view === 'translate' ? (
             <>
               <FileList files={project.files} />
+              <ResizeHandle panel="files" label={t('panel.resizeFiles')} />
               <section className="min-w-0 flex-1" aria-label={file ? t('workspace.file', { name: shortName(file.path).name }) : t('workspace.noFile')}>
                 {file ? (
                   <Grid key={file.path} file={file} config={project.config} filter={filter} onFilter={setFilter} focus={ui.jump} onFixAll={(rows) => setFixAll({ rows, scope: 'file' })} />
@@ -650,6 +654,8 @@ function WorkspaceReady({ project }: { project: Project }) {
               ) : view === 'prepare' ? (
                 <AutopreparePanel
                   onClose={ui.back}
+                  onStep={onStep}
+                  onDeepl={() => ui.go('deepl')}
                   onOpenFile={(p) => {
                     select(p);
                     ui.go('translate');

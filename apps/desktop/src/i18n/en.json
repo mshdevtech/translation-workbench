@@ -1199,5 +1199,27 @@
   "coverage.none": "{id} has no matching keys for this file: its files hold other keys (often only the base game's), so the column stays empty.",
   "coverage.project": "References: {list}",
   "menu.tools": "Tools",
-  "help.menu.tools": "Reset the project's caches, state or work."
+  "help.menu.tools": "Reset the project's caches, state or work.",
+
+  "panel.resizeNav": "Resize the navigation",
+  "panel.resizeFiles": "Resize the file list",
+  "help.panel.resize": "Drag to resize; double-click to reset. With the keyboard: arrows (Shift for bigger steps), Home to reset. Remembered for this project.",
+  "step.markDone": "Mark as done",
+  "help.step.markDone": "The app cannot tell for sure whether this step is finished. Mark it done yourself; it is stored in the project (.cache/state.json), not in your work.",
+  "step.markSkip": "Skip this step",
+  "help.step.markSkip": "This project does not need this step. Stored in the project; Clear mark brings the step back.",
+  "step.clearMark": "Clear mark",
+  "help.step.clearMark": "Forget your mark; the step shows its computed state again.",
+  "step.marked.done": "Marked done by you.",
+  "step.marked.skip": "Skipped by you.",
+  "prepare.result.title": "Autoprepare finished",
+  "prepare.result.nothing": "Nothing to fill: the base and the translation memory have nothing more for the untranslated rows. The step counts as done.",
+  "prepare.result.review": {"one": "{count} row waits for review (fuzzy or a choice).", "other": "{count} rows wait for review (fuzzy or a choice)."},
+  "prepare.result.untranslated": {"one": "{count} row is still untranslated.", "other": "{count} rows are still untranslated."},
+  "prepare.result.billable": {"one": "{count} character would go to DeepL.", "other": "{count} characters would go to DeepL."},
+  "prepare.result.next": "Next:",
+  "coverage.title": "Reference coverage",
+  "help.coverage.panel": "For each reference language: how many rows of the project it has text for. A reference with 0 rows usually holds other keys (for example only the base game's), so its column stays empty.",
+  "coverage.rows": "{rows} of {total} rows ({pct}%)",
+  "coverage.noneProject": "no matching keys: its files hold other keys"
 }

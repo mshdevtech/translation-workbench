@@ -52,6 +52,7 @@ export function KindSwitch({ files }: { files: readonly ProjectFile[] }) {
 
 export function FileList({ files }: { files: ProjectFile[] }) {
   const { t, n } = useI18n();
+  const width = useUi((s) => s.widths.files);
   const selected = useStore((s) => s.selected);
   const select = useStore((s) => s.select);
   const dirty = useStore((s) => s.dirty);
@@ -78,7 +79,7 @@ export function FileList({ files }: { files: ProjectFile[] }) {
   }, [kind]);
 
   return (
-    <aside className="flex h-full min-h-0 w-72 shrink-0 flex-col border-r border-slate-200 bg-slate-50" aria-label={t('files.title')}>
+    <aside style={{ width }} className="flex h-full min-h-0 shrink-0 flex-col border-r border-slate-200 bg-slate-50" aria-label={t('files.title')}>
       <div className="space-y-2 border-b border-slate-200 p-2">
         <div className="flex items-center gap-1.5">
           <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-600">{t('files.title')}</h2>

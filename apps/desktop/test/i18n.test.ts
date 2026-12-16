@@ -109,6 +109,7 @@ describe('catalogs', () => {
       ...['at', 'kind', 'pairs', 'rows', 'sent', 'cached', 'estimated', 'billed', 'stopped'].flatMap((c) => [`deepl.col.${c}`, `help.deepl.col.${c}`]),
       ...['edit', 'status', 'paste', 'fix', 'draft', 'reset', 'accept', 'keep', 'suggestion', 'mt'].map((k) => `undo.kind.${k}`),
       ...['project', 'list', 'file'].map((s) => `fixAll.title.${s}`),
+      ...['done', 'skip'].map((m) => `step.marked.${m}`),
     ];
     expect(keys.filter((k) => !(k in en))).toEqual([]);
   });

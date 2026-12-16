@@ -51,7 +51,9 @@ import {
   updateSource,
 } from '@tw/core';
 import { create } from 'zustand';
-import { savePref } from './logic/prefs.ts';
+import type { StepId } from './logic/checklist.ts';
+import { isNumber, loadPref, savePref } from './logic/prefs.ts';
+import { EMPTY_STATE, parseState, type ProjectState, serializeState, STATE_PATH, type StepMark } from './logic/projectState.ts';
 import { popStep, pushStep, type UndoStep } from './logic/undo.ts';
 import { backend } from './backend.ts';
 
@@ -112,6 +114,23 @@ function recheckFile(qa: QaState, path: string): QaState {
 const NO_ISSUES: QaIssue[] = [];
 
 /** §7 step 7: DeepL drafts live in `mt.deepl`, rebuilt from the cache after every load. */
+/**
+ * Reads .cache/state.json. A project opened before M8 has no file yet: the times it remembered in
+ * this app's storage move into the project then.
+ */
+async function loadState(fs: ProjectFs, root: string): Promise<ProjectState> {
+  let text: string | undefined;
+  try {
+    text = new TextDecoder().decode(await fs.read(STATE_PATH));
+  } catch {
+    text = undefined;
+  }
+  if (text !== undefined) return parseState(text);
+  const preparedAt = loadPref(root, 'prepared.at', 0, isNumber) || undefined;
+  const exportedAt = loadPref(root, 'exported.at', 0, isNumber) || undefined;
+  return { preparedAt, exportedAt, marks: {} };
+}
+
 async function withDrafts(fs: ProjectFs, project: Project): Promise<Project> {
   try {
     attachDrafts(project, await loadDeeplCache(fs));
@@ -185,6 +204,13 @@ interface State {
   undo(): number;
   /** The last fix step, while it is the last step (for the notice with Undo). */
   lastFix?: { count: number } | undefined;
+  /** Progress the project remembers in .cache/state.json (M8 item 12). */
+  projectState: ProjectState;
+  /** Marks a checklist step done or skipped by hand, or clears the mark. */
+  markStep(step: StepId, mark: StepMark | undefined): Promise<void>;
+  saveState(next: ProjectState): Promise<void>;
+  /** Remembers an autoprepare run that had nothing to fill. */
+  recordPrepared(): Promise<void>;
   /** When a row was last changed in this session (for the checklist's export step). */
   editedAt?: number | undefined;
   /** Saves and closes the project; back to the start screen. */
@@ -232,6 +258,7 @@ export const useStore = create<State>((set, get) => ({
   version: 0,
   exporting: false,
   undoStack: [],
+  projectState: EMPTY_STATE,
 
   qaOf(file, key) {
     return get().qa?.issues.get(qaKey(file, key)) ?? NO_ISSUES;
@@ -250,7 +277,8 @@ export const useStore = create<State>((set, get) => ({
       } catch {
         /* storage unavailable: nothing to remember */
       }
-      set({ phase: 'ready', root, fs, project, qa: computeQa(project), loadMs, undoStack: [], lastFix: undefined, selected: project.files[0]?.path, dirty: new Set(), save: 'saved' });
+      const projectState = await loadState(fs, root);
+      set({ phase: 'ready', root, fs, project, projectState, qa: computeQa(project), loadMs, undoStack: [], lastFix: undefined, selected: project.files[0]?.path, dirty: new Set(), save: 'saved' });
     } catch (e) {
       set({ phase: 'error', errors: messages(e) });
     }
@@ -442,7 +470,8 @@ export const useStore = create<State>((set, get) => ({
     const r = await applyAutoprepare(fs, project, prepared);
     tmCache = undefined;
     set({ version: get().version + 1, qa: computeQa(project) });
-    savePref(get().root ?? '', 'prepared.at', Date.now());
+    // Recorded on every run, also when there was nothing to fill (M8 item 12).
+    await get().saveState({ ...get().projectState, preparedAt: Date.now() });
     return r;
   },
 
@@ -475,6 +504,23 @@ export const useStore = create<State>((set, get) => ({
     return get().changeRows('fix', fixes.filter((f) => f.unit.target === f.before).map((f) => ({ file: f.file, unit: f.unit, next: editTarget(f.unit, f.after) })));
   },
 
+  async markStep(step, mark) {
+    const marks = { ...get().projectState.marks };
+    if (mark) marks[step] = mark;
+    else delete marks[step];
+    await get().saveState({ ...get().projectState, marks });
+  },
+
+  async recordPrepared() {
+    await get().saveState({ ...get().projectState, preparedAt: Date.now() });
+  },
+
+  async saveState(next) {
+    set({ projectState: next });
+    const fs = get().fs;
+    if (fs) await fs.write(STATE_PATH, new TextEncoder().encode(serializeState(next)));
+  },
+
   async close() {
     await get().flush();
     set({
@@ -491,7 +537,7 @@ export const useStore = create<State>((set, get) => ({
       await get().flush();
       const summary = await exportProject(fs, project);
       set({ exported: { ...summary, at: new Date() } });
-      savePref(get().root ?? '', 'exported.at', Date.now());
+      await get().saveState({ ...get().projectState, exportedAt: Date.now() });
     } catch (e) {
       set({ exportError: messages(e)[0] });
     } finally {
