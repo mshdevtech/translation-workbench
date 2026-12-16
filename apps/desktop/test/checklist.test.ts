@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type ChecklistFacts, checklist, STEPS } from '../src/logic/checklist.ts';
+import { type ChecklistFacts, checklist, filesBaseCanFill, STEPS } from '../src/logic/checklist.ts';
 
 const fresh: ChecklistFacts = {
   files: 352,
@@ -50,5 +50,19 @@ describe('project checklist (M7 item 4)', () => {
 
   it('QA waits until it has run', () => {
     expect(states({ ...fresh, qaReady: false }).qa).toBe('todo');
+  });
+});
+
+describe('files the first import can still fill', () => {
+  const unit = (status: string, bases: Record<string, string> = {}) => ({ status, flags: [], note: '', bases });
+  const file = (path: string, units: object[]) => ({ path, units, obsoleteWork: [] });
+  it('leaves out empty files and files the base has no text for', () => {
+    const files = [
+      file('done.loc.tsv', [unit('inherited', { uk: 'Так' })]),
+      file('new.lua', [unit('untranslated', { uk: 'Привіт' }), unit('untranslated')]),
+      file('empty.lua', []),
+      file('nobase.lua', [unit('untranslated'), unit('untranslated', { uk: '' })]),
+    ];
+    expect(filesBaseCanFill({ files } as never)).toEqual(['new.lua']);
   });
 });

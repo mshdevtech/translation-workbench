@@ -117,6 +117,24 @@ describe('lua: which strings are rows, and their keys', () => {
     ]);
   });
 
+  it('never takes interface element names from a table passed to a function; text in it stays', () => {
+    const code = [
+      'function ChangeCampaignMenu()',
+      '  local a = find_uicomponent_by_table(m_root, {"sp_grand_campaign", "docker", "details_panel", "maps", "frame"});',
+      '  local b = Find_Path(root, {"layout", "hud_center_docker"});',
+      '  show({"Victory", "A message with spaces", "Перемога"});',
+      'end',
+      'NAMES = {"noble", "burgher"};',
+    ].join('\n');
+    expect(rowsOf(code)).toEqual([
+      ['ChangeCampaignMenu#1', 'Victory'],
+      ['ChangeCampaignMenu#2', 'A message with spaces'],
+      ['ChangeCampaignMenu#3', 'Перемога'],
+      ['NAMES[1]', 'noble'],
+      ['NAMES[2]', 'burgher'],
+    ]);
+  });
+
   it('gives a repeated path a numbered key', () => {
     expect(rowsOf('a.name = "One";\nif x then a.name = "Two"; end\n')).toEqual([
       ['a.name', 'One'],

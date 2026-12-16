@@ -710,10 +710,10 @@
   "newProject.existing": "An existing translation to start from",
   "newProject.baseDir": "Existing translation folder",
   "help.newProject.baseDir": "A translation someone already made, laid out like the original. After creating the project, First import copies it in.",
-  "newProject.versionDir": "Original it was made from",
-  "help.newProject.versionDir": "If the existing translation was made for an older version of the game text, its folder: then changed lines go to the review queue on import.",
+  "newProject.versionDir": "Older original it was made from",
+  "help.newProject.versionDir": "The folder of the game text the existing translation and the references were made from, if it is older than the original above. Lua script lines are matched by their order, so where the English gained or lost lines, only the older original can pair them; without it they are left empty. Changed lines also go to the review queue on import.",
   "newProject.versionId": "Label of that version",
-  "help.newProject.versionId": "Any short label for the older version, such as 2025-08.",
+  "help.newProject.versionId": "A short label for the older version, such as 2025-08. Leave it empty to use \"older\".",
   "newProject.versionPlaceholder": "e.g. 2025-08",
   "newProject.emptyPolicy": "Untranslated lines in the export",
   "help.newProject.emptyPolicy": "What the exported game files hold where a line is not translated. It can be changed later in project.yaml.",
@@ -1104,5 +1104,7 @@
   "menu.check.nextFlagged": "Next flagged row",
   "help.menu.check.nextFlagged": "Jump to the next row in this file with a QA finding or a flag, wrapping round to the top.",
   "menu.check.prevFlagged": "Previous flagged row",
-  "help.menu.check.prevFlagged": "Jump to the previous row in this file with a QA finding or a flag."
+  "help.menu.check.prevFlagged": "Jump to the previous row in this file with a QA finding or a flag.",
+  "newProject.versionHint": "If this translation was made for an older version of the mod, add that older original too. Without it, Lua lines whose order changed cannot be paired and stay empty.",
+  "report.noOlder": "<b>{count} Lua lines</b> of the references or the base could not be paired: their order changed, and this project has no older original. Add the older original to project.yaml (<b>versions</b>, and <b>made_from</b> for the base) and reopen the project."
 }

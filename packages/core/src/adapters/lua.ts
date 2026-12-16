@@ -159,10 +159,14 @@ export const luaAdapter: Adapter<LuaEnvelope> = {
       }
     };
 
-    /** A table value or an assigned value: tables and strings keep their path. */
+    /**
+     * A table value or an assigned value: tables and strings keep their path. A string in a table
+     * with no name (one passed to a function, such as `find_uicomponent_by_table(root, {"docker",
+     * "maps"})`) is judged like code: a single lowercase word there is a name, not text.
+     */
     const value = (n: LuaNode, scope: string, path: string | undefined) => {
       if (n.type === 'TableConstructorExpression') table(n, scope, path);
-      else if (n.type === 'StringLiteral') literal(n, 'value', scope, path);
+      else if (n.type === 'StringLiteral') literal(n, path === undefined ? 'code' : 'value', scope, path);
       else visit(n, 'code', scope);
     };
 

@@ -1,5 +1,5 @@
 import { isTauri } from '@tauri-apps/api/core';
-import { fileProgress, filesForFirstImport, isUnchangedRename, type Project } from '@tw/core';
+import { fileProgress, isUnchangedRename, type Project } from '@tw/core';
 import { useEffect, useMemo, useState } from 'react';
 import { backend } from './backend.ts';
 import { AutopreparePanel } from './components/AutopreparePanel.tsx';
@@ -18,7 +18,7 @@ import { FixNotice } from './components/RowMenu.tsx';
 import { Settings } from './components/Settings.tsx';
 import { ExportView, GlossaryView, HomeView, SettingsView } from './components/Views.tsx';
 import { Rich, Tip, useI18n } from './i18n/index.tsx';
-import type { StepId } from './logic/checklist.ts';
+import { filesBaseCanFill, type StepId } from './logic/checklist.ts';
 import { canBack, canForward } from './logic/history.ts';
 import { recentProject, useStore } from './store.ts';
 import { usePlace, useUi, type View } from './ui.ts';
@@ -101,6 +101,8 @@ function Start() {
 function Report({ project, loadMs }: { project: Project; loadMs: number | undefined }) {
   const { t, m } = useI18n();
   const r = project.report;
+  // Rows left out because their order shifted: without the older original they cannot be paired.
+  const notPaired = [...r.refs, ...r.bases].reduce((sum, x) => sum + x.notPaired, 0);
   return (
     <div className="border-b border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-700">
       <p>
@@ -139,6 +141,11 @@ function Report({ project, loadMs }: { project: Project; loadMs: number | undefi
             {m(w)}
           </li>
         ))}
+        {project.config.versions.length === 0 && notPaired > 0 && (
+          <li className="text-amber-700">
+            <Rich text={t('report.noOlder', { count: notPaired })} />
+          </li>
+        )}
       </ul>
     </div>
   );
@@ -333,7 +340,7 @@ function WorkspaceReady({ project }: { project: Project }) {
   const [filter, setFilter] = useState('all');
 
   const newFiles = useMemo(
-    () => filesForFirstImport(project).length,
+    () => filesBaseCanFill(project).length,
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [project, version],
   );
