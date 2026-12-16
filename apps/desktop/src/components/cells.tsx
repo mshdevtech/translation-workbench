@@ -1,7 +1,7 @@
 import { type Glossary, type GlossaryHit, type QaIssue, qaKey, type Status, type Unit } from '@tw/core';
 import type { CustomCellRendererProps } from 'ag-grid-react';
 import { Fragment } from 'react';
-import { useI18n } from '../i18n/index.tsx';
+import { Tip, useI18n } from '../i18n/index.tsx';
 import { useStore } from '../store.ts';
 
 /** Game text writes line breaks as the two characters `\n`; show them as a dim ↵ glyph. */
@@ -13,7 +13,7 @@ export function GameText({ text, className = '' }: { text: string; className?: s
       {parts.map((p, i) => (
         <Fragment key={i}>
           {i > 0 && (
-            <span className="px-0.5 text-slate-400" title={t('grid.lineBreak')}>
+            <span className="px-0.5 text-slate-400" aria-label={t('grid.lineBreak')}>
               ↵
             </span>
           )}
@@ -43,7 +43,7 @@ export function GlossaryText({ text, hits, side, className = '' }: { text: strin
       <mark
         key={`m${i}`}
         className={`rounded-sm px-px ${side === 'source' ? 'bg-sky-100 text-inherit underline decoration-sky-400 decoration-dotted' : 'bg-emerald-100 text-inherit'}`}
-        title={t('glossary.hit', { source: h.entry.source, target: h.entry.target, note: h.entry.note || '—' })}
+        aria-label={t('glossary.hit', { source: h.entry.source, target: h.entry.target, note: h.entry.note || '—' })}
       >
         <GameText text={text.slice(h.start, h.end)} />
       </mark>,
@@ -70,11 +70,44 @@ export function SourceCell(props: CustomCellRendererProps<Unit, string>) {
   return <GlossaryText text={props.value} hits={glossaryHits(glossary, props.data).source} side="source" />;
 }
 
-/** Empty target shows the source as grey ghost text: that is what will ship (§8). */
-export function TargetCell(props: CustomCellRendererProps<Unit, string>) {
+/** What a grid passes to its cells. */
+export interface CellContext {
+  /** Opens "Translate from…" and the paste items for an empty translation (M8 item 7). */
+  openTranslate?: (node: CustomCellRendererProps<Unit>['node'], at: { x: number; y: number }) => void;
+}
+
+/**
+ * Empty target shows the source as grey ghost text: that is what will ship (§8). On hover or focus
+ * an empty target also shows a small Translate… button (M8 item 7).
+ */
+export function TargetCell(props: CustomCellRendererProps<Unit, string, CellContext>) {
+  const t = useI18n((s) => s.t);
   const glossary = useGlossary();
   if (props.value && props.data) return <GlossaryText text={props.value} hits={glossaryHits(glossary, props.data).target} side="target" />;
-  return props.data?.source ? <GameText text={props.data.source} className="italic text-slate-400" /> : null;
+  const open = props.context?.openTranslate;
+  return (
+    <span className="flex min-w-0 items-center gap-1">
+      <span className="min-w-0 flex-1 truncate">{props.data?.source ? <GameText text={props.data.source} className="italic text-slate-400" /> : null}</span>
+      {open && props.data && (
+        <Tip text={t('help.rowMenu.inline')}>
+          <button
+            type="button"
+            tabIndex={-1}
+            onMouseDown={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              const r = e.currentTarget.getBoundingClientRect();
+              open(props.node, { x: r.left, y: r.bottom + 2 });
+            }}
+            className="shrink-0 rounded bg-white px-1.5 text-[11px] leading-5 text-blue-700 opacity-0 ring-1 ring-blue-200 hover:bg-blue-50 in-[.ag-row-hover]:opacity-100 in-[.ag-cell-focus]:opacity-100"
+          >
+            {t('rowMenu.inline')}
+          </button>
+        </Tip>
+      )}
+    </span>
+  );
 }
 
 /** QA issues of a row as two small counts: errors (red) and warnings (amber). */
@@ -110,10 +143,7 @@ const STATUS_STYLE: Record<Status, string> = {
 export function StatusChip({ status }: { status: Status }) {
   const t = useI18n((s) => s.t);
   return (
-    <span
-      className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium leading-4 ring-1 ring-inset ${STATUS_STYLE[status]}`}
-      title={t(`help.status.${status}`)}
-    >
+    <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium leading-4 ring-1 ring-inset ${STATUS_STYLE[status]}`}>
       {t(`status.${status}`)}
     </span>
   );
@@ -121,4 +151,24 @@ export function StatusChip({ status }: { status: Status }) {
 
 export function StatusCell(props: CustomCellRendererProps<Unit, Status>) {
   return props.value ? <StatusChip status={props.value} /> : null;
+}
+
+/** The full text of a cell in its tooltip (M8 item 3): game line breaks as real ones. */
+export function FullText({ text, ghost = false }: { text: string; ghost?: boolean }) {
+  return <span className={ghost ? 'italic text-slate-500' : ''}>{text.replaceAll('\\n', '\n')}</span>;
+}
+
+/** Glossary terms found in a cell, listed under its full text in the tooltip. */
+export function GlossaryList({ hits }: { hits: GlossaryHit[] }) {
+  const t = useI18n((s) => s.t);
+  const seen = new Set<string>();
+  const list = hits.filter((h) => !seen.has(h.entry.source) && seen.add(h.entry.source));
+  if (list.length === 0) return null;
+  return (
+    <ul className="mt-1.5 space-y-0.5 border-t border-slate-100 pt-1.5 text-xs text-slate-600">
+      {list.map((h) => (
+        <li key={h.entry.source}>{t('glossary.hit', { source: h.entry.source, target: h.entry.target, note: h.entry.note || '—' })}</li>
+      ))}
+    </ul>
+  );
 }

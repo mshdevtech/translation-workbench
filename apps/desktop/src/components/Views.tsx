@@ -9,7 +9,7 @@ import { checklist, projectFacts, type Step, type StepId } from '../logic/checkl
 import { isBool, isNumber, loadPref, savePref } from '../logic/prefs.ts';
 import { useStore } from '../store.ts';
 import { agLocaleText } from './agLocale.ts';
-import { gridTheme } from './Grid.tsx';
+import { gridTheme } from './gridTheme.ts';
 import { SettingsBody } from './Settings.tsx';
 
 const STATE_STYLE: Record<Step['state'], string> = {

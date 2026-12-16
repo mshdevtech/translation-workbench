@@ -8,14 +8,16 @@ body,
 
 body {
   margin: 0;
+  /* A popup that reaches past the window edge must not scroll the whole app sideways. */
+  overflow: hidden;
   background: #ffffff;
   color: #0f172a;
   font-family: ui-sans-serif, system-ui, "Segoe UI", Roboto, sans-serif;
 }
 
-/* Help popups (i18n/index.tsx Tip): fade in after 300 ms of hover or focus. */
+/* Tooltips (tooltip.tsx): the delay is in the code; this only fades them in. */
 .tip-in {
-  animation: tip-in 120ms ease-out 300ms both;
+  animation: tip-in 100ms ease-out both;
 }
 @keyframes tip-in {
   from {
@@ -24,4 +26,17 @@ body {
   to {
     opacity: 1;
   }
+}
+
+/* A cell range dragged or Shift+clicked in a grid of rows (M8 item 6). */
+.tw-grid .ag-cell.tw-range {
+  background-color: #dbeafe;
+}
+
+/* Wrapped columns (M8 item 4): normal line spacing inside the cell, rows grow to fit. */
+.tw-grid .ag-cell-wrap-text {
+  line-height: 1.45;
+  padding-top: 5px;
+  padding-bottom: 5px;
+  word-break: break-word;
 }

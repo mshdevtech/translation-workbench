@@ -4,15 +4,15 @@
 import { normalizeForMatch, type Project, qaKey, type Unit } from '@tw/core';
 import type { ColDef, GridApi } from 'ag-grid-community';
 import { AgGridReact } from 'ag-grid-react';
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useDeferredValue, useMemo, useRef, useState } from 'react';
 import { PanelHelp, Tip, useI18n } from '../i18n/index.tsx';
 import { useStore } from '../store.ts';
+import { gridColumns, useGridTips } from '../tooltip.tsx';
 import { agLocaleText } from './agLocale.ts';
-import { GlossaryText, glossaryHits, QaCounts, useGlossary } from './cells.tsx';
-import { ColumnsButton, ColumnsMenu, useHiddenColumns, useUnitColumns, withHidden } from './columns.tsx';
-import { useRowMenu } from './RowMenu.tsx';
+import { FullText, GlossaryText, glossaryHits, QaCounts, useGlossary } from './cells.tsx';
 import { FILTERS, filterHelp, filterLabel } from './filters.ts';
-import { gridTheme } from './Grid.tsx';
+import { gridTheme } from './gridTheme.ts';
+import { useUnitGrid } from './UnitGrid.tsx';
 
 interface Group {
   id: string;
@@ -51,7 +51,6 @@ export function QueuePanel({
   const qa = useStore((s) => s.qa);
   const qaOf = useStore((s) => s.qaOf);
   const version = useStore((s) => s.version);
-  const changed = useStore((s) => s.changed);
   const [search, setSearch] = useState('');
   const query = useDeferredValue(search.trim().toLocaleLowerCase());
   const [groupId, setGroupId] = useState<string | undefined>();
@@ -97,34 +96,48 @@ export function QueuePanel({
   const rows = groups.reduce((s, g) => s + g.units.length, 0);
 
   const groupColumns = useMemo(
-    (): ColDef<Group>[] => [
-      { colId: 'source', headerName: t('queue.col.source'), headerTooltip: t('help.queue.col.source'), field: 'source', cellRenderer: GroupSourceCell, flex: 2, minWidth: 220, tooltipField: 'source' },
+    (): ColDef<Group>[] =>
+      gridColumns<Group>([
+      {
+        colId: 'source',
+        headerName: t('queue.col.source'),
+        headerTooltip: t('help.queue.col.source'),
+        field: 'source',
+        cellRenderer: GroupSourceCell,
+        flex: 2,
+        minWidth: 220,
+        tips: { cell: (g, cut) => (cut ? { content: <FullText text={g.source} /> } : undefined) },
+      },
       { colId: 'rows', headerName: t('queue.col.rows'), headerTooltip: t('help.queue.col.rows'), valueGetter: (p) => p.data?.units.length ?? 0, valueFormatter: (p) => n(p.value as number), width: 90, type: 'numericColumn' },
       { colId: 'targets', headerName: t('queue.col.targets'), headerTooltip: t('help.queue.col.targets'), field: 'targets', valueFormatter: (p) => n(p.value as number), width: 110, type: 'numericColumn' },
-      { colId: 'target', headerName: t('queue.col.target'), headerTooltip: t('help.queue.col.target'), field: 'target', flex: 2, minWidth: 200, tooltipField: 'target' },
+      {
+        colId: 'target',
+        headerName: t('queue.col.target'),
+        headerTooltip: t('help.queue.col.target'),
+        field: 'target',
+        flex: 2,
+        minWidth: 200,
+        tips: { cell: (g, cut) => (cut && g.target ? { content: <FullText text={g.target} /> } : undefined) },
+      },
       { colId: 'qa', headerName: t('grid.col.qa'), headerTooltip: t('help.queue.col.qa'), cellRenderer: GroupQaCell, width: 80, sortable: false, filter: false },
-    ],
+    ]),
     [t, n],
   );
 
-  // The row list uses the same columns as the file grid (M7 item 2), so references show here too.
-  const root = useStore((s) => s.root) ?? '';
-  const allColumns = useUnitColumns({ config: project.config, withFile: true, hasDrafts: false, onEdit: changed });
-  const { hidden, toggle } = useHiddenColumns(root, 'queue');
-  const memberColumns = useMemo(() => withHidden(allColumns, hidden), [allColumns, hidden]);
-  const [columnsAt, setColumnsAt] = useState<{ x: number; y: number } | undefined>();
-  const closeColumns = useCallback(() => setColumnsAt(undefined), []);
+  // The row list is the same grid as the Translate view (M7 item 2, M8).
   const membersApi = useRef<GridApi<Unit> | null>(null);
-  const rowMenu = useRowMenu({
+  const groupsApi = useRef<GridApi<Group> | null>(null);
+  const groupTips = useGridTips(groupsApi);
+  const members = useUnitGrid({
+    view: 'queue',
+    rows: group?.units ?? [],
+    config: project.config,
+    withFile: true,
+    apiRef: membersApi,
     scopeName: 'list',
     scopeRows: () => group?.units ?? [],
-    selectedRows: () => membersApi.current?.getSelectedRows() ?? [],
-    refresh: () => membersApi.current?.refreshCells({ force: true }),
     onOpen,
   });
-  useEffect(() => {
-    membersApi.current?.refreshCells({ force: true });
-  }, [version]);
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-white">
@@ -171,7 +184,7 @@ export function QueuePanel({
           </Tip>
         </span>
       </div>
-      <div className="min-h-0 flex-[3]">
+      <div className="min-h-0 flex-[3]" {...groupTips}>
         <AgGridReact<Group>
           key={`groups-${lang}`}
           theme={gridTheme}
@@ -181,52 +194,23 @@ export function QueuePanel({
           getRowId={(p) => p.data.id}
           defaultColDef={{ resizable: true, sortable: true }}
           rowSelection={{ mode: 'singleRow', checkboxes: false, enableClickSelection: true }}
+          onGridReady={(e) => (groupsApi.current = e.api)}
           onRowClicked={(e) => e.data && setGroupId(e.data.id)}
           onCellFocused={(e) => {
             const row = e.rowIndex === null || e.rowIndex === undefined ? undefined : e.api.getDisplayedRowAtIndex(e.rowIndex);
             if (row?.data) setGroupId(row.data.id);
           }}
-          tooltipShowDelay={600}
         />
       </div>
       <section aria-label={t('queue.membersLabel')} className="flex min-h-0 flex-[2] flex-col border-t border-slate-200">
         <h3 className="flex items-center gap-1.5 bg-slate-50 px-4 py-1 text-[11px] font-medium uppercase tracking-wide text-slate-500">
           {group ? t('queue.members', { count: group.units.length }) : t('queue.noGroup')}
           <PanelHelp text={t('help.queue.members')} label={t('common.whatIsThis')} />
-          <span className="ml-auto normal-case tracking-normal">
-            <ColumnsButton onOpen={setColumnsAt} />
-          </span>
+          <span className="ml-auto normal-case tracking-normal">{members.columnsButton}</span>
         </h3>
-        <div
-          className="min-h-0 flex-1"
-          onContextMenu={(e) => {
-            if (!(e.target as HTMLElement).closest('.ag-header')) return;
-            e.preventDefault();
-            setColumnsAt({ x: e.clientX, y: e.clientY });
-          }}
-        >
-          <AgGridReact<Unit>
-            key={`members-${lang}`}
-            theme={gridTheme}
-            localeText={localeText}
-            rowData={group?.units ?? []}
-            columnDefs={memberColumns}
-            getRowId={(p) => `${p.data.file}\u0000${p.data.key}`}
-            defaultColDef={{ resizable: true, sortable: true }}
-            context={{ onOpen, t }}
-            stopEditingWhenCellsLoseFocus
-            enterNavigatesVerticallyAfterEdit
-            tooltipShowDelay={600}
-            onCellValueChanged={(e) => e.api.refreshCells({ rowNodes: [e.node], force: true })}
-            onGridReady={(e) => (membersApi.current = e.api)}
-            rowSelection={{ mode: 'multiRow', checkboxes: true, headerCheckbox: true, enableClickSelection: false }}
-            preventDefaultOnContextMenu
-            onCellContextMenu={rowMenu.onCellContextMenu}
-          />
-        </div>
+        {members.grid}
       </section>
-      {columnsAt && <ColumnsMenu columns={allColumns} hidden={hidden} onToggle={toggle} at={columnsAt} onClose={closeColumns} />}
-      {rowMenu.element}
+      {members.overlays}
     </div>
   );
 }

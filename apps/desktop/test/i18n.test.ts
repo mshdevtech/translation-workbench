@@ -107,6 +107,8 @@ describe('catalogs', () => {
       ...['open', 'file', 'edit', 'reuse', 'deepl', 'check', 'review', 'export'].flatMap((s) => [`guide.step.${s}.title`, `guide.step.${s}.text`]),
       ...['doubleClick', 'enter', 'ctrlEnter', 'ctrlF', 'ctrlZ', 'hover'].map((k) => `guide.key.${k}`),
       ...['at', 'kind', 'pairs', 'rows', 'sent', 'cached', 'estimated', 'billed', 'stopped'].flatMap((c) => [`deepl.col.${c}`, `help.deepl.col.${c}`]),
+      ...['edit', 'status', 'paste', 'fix', 'draft', 'reset', 'accept', 'keep', 'suggestion', 'mt'].map((k) => `undo.kind.${k}`),
+      ...['project', 'list', 'file'].map((s) => `fixAll.title.${s}`),
     ];
     expect(keys.filter((k) => !(k in en))).toEqual([]);
   });

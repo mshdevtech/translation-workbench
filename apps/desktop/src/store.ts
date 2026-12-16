@@ -52,9 +52,18 @@ import {
 } from '@tw/core';
 import { create } from 'zustand';
 import { savePref } from './logic/prefs.ts';
+import { popStep, pushStep, type UndoStep } from './logic/undo.ts';
 import { backend } from './backend.ts';
 
 export type SaveState = 'saved' | 'pending' | 'saving' | 'error';
+
+/** What a step of changes did, for the Edit menu's Undo label. */
+export type ChangeKind = 'edit' | 'status' | 'paste' | 'fix' | 'draft' | 'reset' | 'accept' | 'keep' | 'suggestion' | 'mt';
+export interface RowBefore {
+  file: string;
+  unit: Unit;
+  before: Unit;
+}
 
 export interface NewProjectInput {
   folder: string;
@@ -162,11 +171,20 @@ interface State {
   keepMany(rows: { file: string; unit: Unit }[], keep: boolean): number;
   /**
    * Safe QA fixes (M7 item 7), applied as one step: each row gets the fixed target (status edited,
-   * as any edit). `lastFix` keeps what they were, so one Undo puts the whole step back.
+   * as any edit). One Undo puts the whole step back.
    */
   applyFixes(fixes: PlannedFix[]): number;
-  lastFix?: { count: number; rows: { file: string; unit: Unit; before: Pick<Unit, 'target' | 'status' | 'origin' | 'flags'> }[] } | undefined;
-  undoFix(): number;
+  /**
+   * Every change to rows is one undoable step (M8 item 6): an edit, a paste, a fix, a draft taken,
+   * a reset, a bulk action. `next` is computed by core; rows whose `next` is the same object stay as
+   * they are. Returns how many rows changed.
+   */
+  changeRows(kind: ChangeKind, changes: readonly { file: string; unit: Unit; next: Unit }[]): number;
+  undoStack: UndoStep<RowBefore>[];
+  /** Undoes the last step; returns how many rows went back. */
+  undo(): number;
+  /** The last fix step, while it is the last step (for the notice with Undo). */
+  lastFix?: { count: number } | undefined;
   /** When a row was last changed in this session (for the checklist's export step). */
   editedAt?: number | undefined;
   /** Saves and closes the project; back to the start screen. */
@@ -213,6 +231,7 @@ export const useStore = create<State>((set, get) => ({
   save: 'saved',
   version: 0,
   exporting: false,
+  undoStack: [],
 
   qaOf(file, key) {
     return get().qa?.issues.get(qaKey(file, key)) ?? NO_ISSUES;
@@ -231,7 +250,7 @@ export const useStore = create<State>((set, get) => ({
       } catch {
         /* storage unavailable: nothing to remember */
       }
-      set({ phase: 'ready', root, fs, project, qa: computeQa(project), loadMs, selected: project.files[0]?.path, dirty: new Set(), save: 'saved' });
+      set({ phase: 'ready', root, fs, project, qa: computeQa(project), loadMs, undoStack: [], lastFix: undefined, selected: project.files[0]?.path, dirty: new Set(), save: 'saved' });
     } catch (e) {
       set({ phase: 'error', errors: messages(e) });
     }
@@ -326,7 +345,7 @@ export const useStore = create<State>((set, get) => ({
       await get().flush();
       const r = await firstImport(fs, project, base, { status: reviewed ? 'reviewed' : 'inherited' });
       await withDrafts(fs, r.project);
-      set({ project: r.project, qa: computeQa(r.project), lastRun: { kind: 'import', report: r.report }, version: get().version + 1 });
+      set({ project: r.project, qa: computeQa(r.project), lastRun: { kind: 'import', report: r.report }, version: get().version + 1, undoStack: [], lastFix: undefined });
     } catch (e) {
       set({ runError: messages(e)[0] });
     } finally {
@@ -346,7 +365,7 @@ export const useStore = create<State>((set, get) => ({
       const next = await backend.openNewSource(picked);
       const r = await updateSource(fs, project, next.fs);
       await withDrafts(fs, r.project);
-      set({ project: r.project, qa: computeQa(r.project), lastRun: { kind: 'update', report: r.report, from: next.root }, version: get().version + 1 });
+      set({ project: r.project, qa: computeQa(r.project), lastRun: { kind: 'update', report: r.report, from: next.root }, version: get().version + 1, undoStack: [], lastFix: undefined });
     } catch (e) {
       set({ runError: messages(e)[0] });
     } finally {
@@ -359,18 +378,38 @@ export const useStore = create<State>((set, get) => ({
   },
 
   acceptMany(rows, mode = 'review') {
+    const changes = rows
+      .filter(({ unit }) => mode !== 'unchanged-rename' || isUnchangedRename(unit))
+      .map(({ file, unit }) => ({ file, unit, next: mode === 'unchanged-rename' ? acceptUnchangedRename(unit) : acceptRow(unit) }));
+    return get().changeRows('accept', changes);
+  },
+
+  changeRows(kind, changes) {
     const touched = new Set<string>();
-    let n = 0;
-    for (const { file, unit } of rows) {
-      if (mode === 'unchanged-rename' && !isUnchangedRename(unit)) continue;
-      const next = mode === 'unchanged-rename' ? acceptUnchangedRename(unit) : acceptRow(unit);
+    const rows: RowBefore[] = [];
+    for (const { file, unit, next } of changes) {
       if (next === unit) continue;
+      rows.push({ file, unit, before: { ...unit, flags: [...unit.flags] } });
       Object.assign(unit, next);
       touched.add(file);
-      n++;
     }
+    if (rows.length === 0) return 0;
+    set({ undoStack: pushStep(get().undoStack, { label: kind, rows }), lastFix: kind === 'fix' ? { count: rows.length } : undefined });
     for (const f of touched) get().changed(f);
-    return n;
+    return rows.length;
+  },
+
+  undo() {
+    const { step, rest } = popStep(get().undoStack);
+    if (!step) return 0;
+    const touched = new Set<string>();
+    for (const r of [...step.rows].reverse()) {
+      Object.assign(r.unit, r.before);
+      touched.add(r.file);
+    }
+    set({ undoStack: rest, lastFix: undefined });
+    for (const p of touched) get().changed(p);
+    return step.rows.length;
   },
 
   async reload() {
@@ -379,7 +418,7 @@ export const useStore = create<State>((set, get) => ({
     await get().flush();
     const project = await withDrafts(fs, await loadProject(fs));
     tmCache = undefined;
-    set({ project, qa: computeQa(project), version: get().version + 1, prepared: undefined });
+    set({ project, qa: computeQa(project), version: get().version + 1, prepared: undefined, undoStack: [], lastFix: undefined });
   },
 
   getTm() {
@@ -424,68 +463,23 @@ export const useStore = create<State>((set, get) => ({
   },
 
   acceptDrafts(rows) {
-    const touched = new Set<string>();
-    let n = 0;
-    for (const { file, unit } of rows) {
-      const next = acceptDraft(unit);
-      if (next === unit) continue;
-      Object.assign(unit, next);
-      touched.add(file);
-      n++;
-    }
-    for (const f of touched) get().changed(f);
-    return n;
+    return get().changeRows('draft', rows.map(({ file, unit }) => ({ file, unit, next: acceptDraft(unit) })));
   },
 
   keepMany(rows, keep) {
-    const touched = new Set<string>();
-    let n = 0;
-    for (const { file, unit } of rows) {
-      const next = setKeepAsIs(unit, keep);
-      if (next === unit) continue;
-      Object.assign(unit, next);
-      touched.add(file);
-      n++;
-    }
-    for (const f of touched) get().changed(f);
-    return n;
+    return get().changeRows('keep', rows.map(({ file, unit }) => ({ file, unit, next: setKeepAsIs(unit, keep) })));
   },
 
   applyFixes(fixes) {
-    const touched = new Set<string>();
-    const rows: NonNullable<State['lastFix']>['rows'] = [];
-    for (const f of fixes) {
-      if (f.unit.target !== f.before) continue; // edited since the preview: left alone
-      const before = { target: f.unit.target, status: f.unit.status, origin: f.unit.origin, flags: [...f.unit.flags] };
-      const next = editTarget(f.unit, f.after);
-      if (next === f.unit) continue;
-      Object.assign(f.unit, next);
-      rows.push({ file: f.file, unit: f.unit, before });
-      touched.add(f.file);
-    }
-    if (rows.length > 0) set({ lastFix: { count: rows.length, rows } });
-    for (const p of touched) get().changed(p);
-    return rows.length;
-  },
-
-  undoFix() {
-    const last = get().lastFix;
-    if (!last) return 0;
-    const touched = new Set<string>();
-    for (const r of last.rows) {
-      Object.assign(r.unit, r.before);
-      touched.add(r.file);
-    }
-    set({ lastFix: undefined });
-    for (const p of touched) get().changed(p);
-    return last.rows.length;
+    // A row edited since the preview is left alone.
+    return get().changeRows('fix', fixes.filter((f) => f.unit.target === f.before).map((f) => ({ file: f.file, unit: f.unit, next: editTarget(f.unit, f.after) })));
   },
 
   async close() {
     await get().flush();
     set({
       phase: 'start', project: undefined, qa: undefined, fs: undefined, root: undefined, selected: undefined, dirty: new Set(), save: 'saved',
-      exported: undefined, exportError: undefined, lastRun: undefined, lastFix: undefined, runError: undefined, errors: [], prepared: undefined,
+      exported: undefined, exportError: undefined, lastRun: undefined, lastFix: undefined, undoStack: [], runError: undefined, errors: [], prepared: undefined,
     });
   },
 

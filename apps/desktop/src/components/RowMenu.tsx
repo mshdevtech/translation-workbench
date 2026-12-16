@@ -1,58 +1,60 @@
-// Right-click on a row (M7 item 7): safe QA fixes for the row, or for every row with the same kind
-// of problem in the selection or in the file (or list). A bulk fix first shows each change and the
-// count; one Undo reverts the whole step. Rules without a safe fix offer nothing.
-import { FIXABLE_RULES, fixRow, planFixes, type PlannedFix, type Unit } from '@tw/core';
-import type { CellContextMenuEvent } from 'ag-grid-community';
-import { useEffect, useRef, useState } from 'react';
+// Right-click on a row or cell (M7 item 7, M8 item 6): copy, paste the original or a reference
+// into the translation, a machine draft from DeepL, safe QA fixes (for the row, or every row with
+// the same kind of problem in the selection, file or list), Mark reviewed and Reset row. With
+// several rows selected and the clicked row among them, the row actions apply to all of them.
+// Every change is one undoable step. A bulk fix first shows each change and the count.
+import { acceptRow, editTarget, FIXABLE_RULES, fixRow, planFixes, type PlannedFix, type ProjectConfig, type Unit } from '@tw/core';
+import type { CellContextMenuEvent, GridApi, IRowNode } from 'ag-grid-community';
+import { useCallback, useState } from 'react';
 import { Rich, Tip, useI18n } from '../i18n/index.tsx';
 import { useStore } from '../store.ts';
 import { GameText } from './cells.tsx';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
+import { ContextMenu, type MenuItem } from './ContextMenu.tsx';
+import { cellText, copyText, rowsTsv } from './gridCopy.ts';
+import { useTranslateRows } from './TranslateRows.tsx';
 
 export interface RowScope {
   /** Rows of the current file (Translate view) or of the current list (QA view, Global queue). */
   scopeRows: () => Unit[];
   scopeName: 'file' | 'list';
-  selectedRows: () => Unit[];
-  /** Grid refresh after a fix. */
+  api: React.RefObject<GridApi<Unit> | null>;
+  config: ProjectConfig;
+  /** Grid refresh after a change. */
   refresh: () => void;
   /** Extra item: open the row in its file (views over many files). */
   onOpen?: ((file: string, key: string) => void) | undefined;
+  /** Fix all… for these rows (the dialog with every proposed change). */
+  onFixAll?: ((rows: Unit[]) => void) | undefined;
 }
 
 interface MenuState {
   at: { x: number; y: number };
-  unit: Unit;
+  node: IRowNode<Unit>;
+  col?: string | undefined;
+  /** Only the translate and paste items (the button in an empty translation cell). */
+  translateOnly?: boolean | undefined;
 }
 
 const PREVIEW_LIMIT = 300;
+const hasText = (s: string | undefined): s is string => s !== undefined && s.trim() !== '';
 
 export function useRowMenu(scope: RowScope) {
   const { t, n } = useI18n();
   const qa = useStore((s) => s.qa);
   const applyFixes = useStore((s) => s.applyFixes);
+  const changeRows = useStore((s) => s.changeRows);
   const [menu, setMenu] = useState<MenuState | undefined>();
   const [preview, setPreview] = useState<{ title: string; fixes: PlannedFix[] } | undefined>();
-  const box = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!menu) return;
-    const onDown = (e: MouseEvent) => box.current && !box.current.contains(e.target as Node) && setMenu(undefined);
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setMenu(undefined);
-    window.addEventListener('mousedown', onDown);
-    window.addEventListener('keydown', onKey);
-    box.current?.querySelector('button')?.focus();
-    return () => {
-      window.removeEventListener('mousedown', onDown);
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [menu]);
+  const translate = useTranslateRows(scope.refresh);
 
   const onCellContextMenu = (e: CellContextMenuEvent<Unit>) => {
     const ev = e.event as MouseEvent | null | undefined;
     if (!e.data || !ev) return;
-    setMenu({ at: { x: ev.clientX, y: ev.clientY }, unit: e.data });
+    setMenu({ at: { x: ev.clientX, y: ev.clientY }, node: e.node, col: e.column.getColId() });
   };
+  /** The button in an empty translation cell opens the translate part of the menu. */
+  const openTranslate = useCallback((node: IRowNode<Unit>, at: { x: number; y: number }) => setMenu({ at, node, translateOnly: true }), []);
 
   const issuesOf = (u: Unit) => qa?.issues.get(`${u.file}\u0000${u.key}`) ?? [];
   const plan = (rows: Unit[], rule?: string) => (qa ? planFixes(rows.map((u) => ({ file: u.file, unit: u, issues: issuesOf(u) })), qa.ctx, rule) : []);
@@ -60,84 +62,133 @@ export function useRowMenu(scope: RowScope) {
     applyFixes(fixes);
     scope.refresh();
   };
+  const change = (kind: Parameters<typeof changeRows>[0], rows: Unit[], next: (u: Unit) => Unit) => {
+    changeRows(
+      kind,
+      rows.map((u) => ({ file: u.file, unit: u, next: next(u) })),
+    );
+    scope.refresh();
+  };
 
   let element: React.ReactNode = null;
-  if (menu && qa) {
-    const u = menu.unit;
-    const own = fixRow(u, issuesOf(u), qa.ctx);
-    const rules = [...new Set(issuesOf(u).map((i) => i.rule))].filter((r) => FIXABLE_RULES.has(r));
-    const selected = scope.selectedRows();
-    const items: { label: string; help: string; run: () => void }[] = [];
-    if (own) {
+  if (menu?.node.data) {
+    const u = menu.node.data;
+    const api = scope.api.current;
+    const selected = api?.getSelectedRows() ?? [];
+    // The clicked row with the other selected rows, when it is one of them.
+    const rows = selected.length > 1 && selected.includes(u) ? selected : [u];
+    const many = rows.length > 1;
+    const count = rows.length;
+    const refs = scope.config.languages.reference;
+    const empty = rows.filter((r) => r.target === '');
+    const items: MenuItem[] = [];
+
+    if (!menu.translateOnly) {
+      if (api && menu.col && !menu.col.startsWith('ag-Grid-')) {
+        items.push({ label: t('rowMenu.copyCell'), shortcut: 'Ctrl+C', run: () => void copyText(cellText(api, menu.node, menu.col!)) });
+      }
       items.push({
-        label: t('fix.row'),
-        help: t('help.fix.row', { text: own.target }),
-        run: () => apply([{ file: u.file, unit: u, before: u.target, after: own.target, rules: own.rules }]),
+        label: many ? t('rowMenu.copyRows', { count }) : t('rowMenu.copyRow'),
+        help: t('help.rowMenu.copyRow'),
+        run: () => {
+          if (!api) return;
+          const nodes = rows.map((r) => api.getRowNode(`${r.file}\u0000${r.key}`)).filter((x): x is IRowNode<Unit> => !!x);
+          void copyText(rowsTsv(api, nodes.length > 0 ? nodes : [menu.node]));
+        },
+      });
+      items.push({ label: t('rowMenu.copyKey'), run: () => void copyText(rows.map((r) => r.key).join('\n')) });
+      items.push({ label: t('rowMenu.copyOriginal'), run: () => void copyText(rows.map((r) => r.source).join('\n')) });
+      items.push({
+        label: t('rowMenu.copyRef'),
+        disabled: !refs.some((r) => hasText(u.refs[r.id])),
+        submenu: refs.map((r) => ({ label: r.id, disabled: !rows.some((x) => hasText(x.refs[r.id])), run: () => void copyText(rows.map((x) => x.refs[r.id] ?? '').join('\n')) })),
       });
     }
-    for (const rule of rules) {
-      const name = t(`qa.rule.${rule}`);
-      if (selected.length > 1) {
-        const fixes = plan(selected, rule);
-        if (fixes.length > 0)
+    // Free: the original or a reference as the translation, no service involved.
+    items.push({
+      separator: true,
+      label: many ? t('rowMenu.pasteOriginalMany', { count }) : t('rowMenu.pasteOriginal'),
+      help: t('help.rowMenu.pasteOriginal'),
+      run: () => change('paste', rows, (r) => editTarget(r, r.source)),
+    });
+    items.push({
+      label: t('rowMenu.pasteRef'),
+      help: t('help.rowMenu.pasteRef'),
+      disabled: !refs.some((r) => rows.some((x) => hasText(x.refs[r.id]))),
+      submenu: refs.map((r) => ({
+        label: r.id,
+        disabled: !rows.some((x) => hasText(x.refs[r.id])),
+        run: () => change('paste', rows.filter((x) => hasText(x.refs[r.id])), (x) => editTarget(x, x.refs[r.id]!)),
+      })),
+    });
+    // DeepL: only for rows without a translation, from an input the rows have text in.
+    const inputs = [
+      { id: 'source', label: t('rowMenu.fromOriginal', { lang: scope.config.languages.source }), has: (x: Unit) => hasText(x.source) },
+      ...refs.map((r) => ({ id: r.id, label: t('rowMenu.fromRef', { id: r.id, lang: r.lang }), has: (x: Unit) => hasText(x.refs[r.id]) })),
+    ];
+    items.push({
+      label: many ? t('rowMenu.translateMany', { count: empty.length }) : t('rowMenu.translate'),
+      help: t('help.rowMenu.translate'),
+      disabled: empty.length === 0 || translate.busy,
+      submenu: inputs.map((i) => ({
+        label: i.label,
+        disabled: !empty.some(i.has),
+        run: () => void translate.start(empty.filter(i.has).map((x) => ({ file: x.file, unit: x })), i.id),
+      })),
+    });
+
+    if (!menu.translateOnly) {
+      // Safe QA fixes.
+      if (qa) {
+        const own = fixRow(u, issuesOf(u), qa.ctx);
+        const rules = [...new Set(issuesOf(u).map((i) => i.rule))].filter((r) => FIXABLE_RULES.has(r));
+        let first = true;
+        const sep = () => {
+          const s = first;
+          first = false;
+          return s;
+        };
+        if (own) {
           items.push({
-            label: t('fix.ruleSelection', { rule: name, count: n(fixes.length) }),
-            help: t('help.fix.bulk'),
-            run: () => setPreview({ title: t('fix.previewTitle', { rule: name }), fixes }),
+            separator: sep(),
+            label: t('fix.row'),
+            help: t('help.fix.row', { text: own.target }),
+            run: () => apply([{ file: u.file, unit: u, before: u.target, after: own.target, rules: own.rules }]),
           });
+        }
+        for (const rule of rules) {
+          const name = t(`qa.rule.${rule}`);
+          if (many) {
+            const fixes = plan(rows, rule);
+            if (fixes.length > 0) items.push({ separator: sep(), label: t('fix.ruleSelection', { rule: name, count: fixes.length }), help: t('help.fix.bulk'), run: () => setPreview({ title: t('fix.previewTitle', { rule: name }), fixes }) });
+          }
+          const fixes = plan(scope.scopeRows(), rule);
+          if (fixes.length > 0)
+            items.push({
+              separator: sep(),
+              label: t(scope.scopeName === 'file' ? 'fix.ruleFile' : 'fix.ruleList', { rule: name, count: fixes.length }),
+              help: t('help.fix.bulk'),
+              run: () => setPreview({ title: t('fix.previewTitle', { rule: name }), fixes }),
+            });
+        }
+        if (scope.onFixAll) items.push({ separator: sep(), label: t(scope.scopeName === 'file' ? 'fixAll.inFile' : 'fixAll.inList'), help: t('help.fixAll.open'), run: () => scope.onFixAll!(scope.scopeRows()) });
       }
-      const fixes = plan(scope.scopeRows(), rule);
-      if (fixes.length > 0)
-        items.push({
-          label: t(scope.scopeName === 'file' ? 'fix.ruleFile' : 'fix.ruleList', { rule: name, count: n(fixes.length) }),
-          help: t('help.fix.bulk'),
-          run: () => setPreview({ title: t('fix.previewTitle', { rule: name }), fixes }),
-        });
+      items.push({
+        separator: true,
+        label: many ? t('rowMenu.reviewedMany', { count }) : t('rowMenu.reviewed'),
+        help: t('help.rowMenu.reviewed'),
+        disabled: !rows.some((r) => r.target !== ''),
+        run: () => change('status', rows.filter((r) => r.target !== ''), acceptRow),
+      });
+      items.push({
+        label: many ? t('rowMenu.resetMany', { count }) : t('rowMenu.reset'),
+        help: t('help.rowMenu.reset'),
+        disabled: !rows.some((r) => r.target !== ''),
+        run: () => change('reset', rows, (r) => editTarget(r, '')),
+      });
+      if (scope.onOpen) items.push({ separator: true, label: t('fix.openInFile'), help: t('help.fix.openInFile', { file: u.file }), run: () => scope.onOpen!(u.file, u.key) });
     }
-    element = (
-      <div
-        ref={box}
-        role="menu"
-        aria-label={t('fix.menuLabel')}
-        style={{ left: Math.min(menu.at.x, window.innerWidth - 320), top: Math.min(menu.at.y, window.innerHeight - 200) }}
-        className="fixed z-50 w-80 rounded-lg bg-white py-1 text-sm shadow-lg ring-1 ring-slate-200"
-      >
-        {items.map((it, i) => (
-          <Tip key={i} text={it.help} block>
-            <button
-              type="button"
-              role="menuitem"
-              className="block w-full px-3 py-1.5 text-left hover:bg-slate-100 focus:bg-slate-100 focus:outline-none"
-              onClick={() => {
-                setMenu(undefined);
-                it.run();
-              }}
-            >
-              {it.label}
-            </button>
-          </Tip>
-        ))}
-        {items.length === 0 && <p className="px-3 py-1.5 text-slate-500">{t('fix.none')}</p>}
-        {scope.onOpen && (
-          <>
-            <div className="my-1 border-t border-slate-100" />
-            <Tip text={t('help.fix.openInFile', { file: u.file })} block>
-              <button
-                type="button"
-                role="menuitem"
-                className="block w-full px-3 py-1.5 text-left hover:bg-slate-100 focus:bg-slate-100 focus:outline-none"
-                onClick={() => {
-                  setMenu(undefined);
-                  scope.onOpen!(u.file, u.key);
-                }}
-              >
-                {t('fix.openInFile')}
-              </button>
-            </Tip>
-          </>
-        )}
-      </div>
-    );
+    element = <ContextMenu at={menu.at} items={items} label={t('fix.menuLabel')} onClose={() => setMenu(undefined)} />;
   }
   if (preview) {
     element = (
@@ -171,17 +222,26 @@ export function useRowMenu(scope: RowScope) {
       </ConfirmDialog>
     );
   }
-  return { onCellContextMenu, element };
+  return {
+    onCellContextMenu,
+    openTranslate,
+    element: (
+      <>
+        {element}
+        {translate.element}
+      </>
+    ),
+  };
 }
 
 /** Game text with the spaces a fix is about made visible: at the ends and where two or more meet. */
-function SpacesShown({ text }: { text: string }) {
+export function SpacesShown({ text }: { text: string }) {
   const t = useI18n((s) => s.t);
   return (
     <>
       {text.split(/(^\s+|\s+$| {2,})/u).map((part, i) =>
         part !== '' && /^\s+$/u.test(part) ? (
-          <span key={i} className="rounded-sm bg-rose-100 text-rose-500 no-underline" title={t('fix.spaces', { count: part.length })}>
+          <span key={i} className="rounded-sm bg-rose-100 text-rose-500 no-underline" aria-label={t('fix.spaces', { count: part.length })}>
             {'·'.repeat(part.length)}
           </span>
         ) : (
@@ -196,7 +256,7 @@ function SpacesShown({ text }: { text: string }) {
 export function FixNotice() {
   const { t } = useI18n();
   const lastFix = useStore((s) => s.lastFix);
-  const undoFix = useStore((s) => s.undoFix);
+  const undoFix = useStore((s) => s.undo);
   const [hidden, setHidden] = useState<unknown>();
   if (!lastFix || hidden === lastFix) return null;
   return (

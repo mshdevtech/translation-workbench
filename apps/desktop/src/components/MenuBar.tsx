@@ -20,6 +20,10 @@ export interface Command {
   checked?: boolean | undefined;
   /** A line above this item. */
   separator?: boolean | undefined;
+  /** Show the help as a tooltip: only for items whose label does not say enough (M8 item 2). */
+  tip?: boolean | undefined;
+  /** The shortcut also works while typing in a text field (default: yes, except plain Ctrl+letter edits). */
+  inText?: boolean | undefined;
 }
 
 /** Runs the command whose shortcut was pressed (not while a dialog over the page has focus). */
@@ -28,9 +32,12 @@ export function useShortcuts(commands: Command[]) {
   ref.current = commands;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement | null)?.closest?.('[role=dialog][aria-modal=true]')) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest?.('[role=dialog][aria-modal=true]')) return;
       const c = ref.current.find((x) => x.shortcut && matches(x.shortcut, e));
       if (!c) return;
+      const typing = !!target?.closest?.('input, textarea, select, [contenteditable=true], .ag-cell-inline-editing, .ag-popup-editor');
+      if (typing && c.inText === false) return;
       e.preventDefault();
       if (!c.disabled) c.run();
     };
@@ -57,7 +64,7 @@ export function MenuBar({ commands }: { commands: Command[] }) {
     <div ref={bar} role="menubar" aria-label={t('menu.label')} className="flex items-center gap-0.5 text-[13px]">
       {MENUS.map((m) => (
         <div key={m} className="relative">
-          <Tip text={t(`help.menu.${m}`)}>
+          <Tip text={t(`help.menu.${m}`)} quiet>
           <button
             type="button"
             role="menuitem"
@@ -108,7 +115,7 @@ function MenuList({ items, onDone, onSide }: { items: Command[]; onDone: () => v
       {items.map((c) => (
         <div key={c.id}>
           {c.separator && <div className="my-1 border-t border-slate-100" />}
-          <Tip text={c.help} block align="end">
+          <Tip text={c.help} block quiet={!c.tip}>
             <button
               type="button"
               role={c.checked === undefined ? 'menuitem' : 'menuitemradio'}

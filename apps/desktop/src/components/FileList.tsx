@@ -131,7 +131,7 @@ export function FileList({ files }: { files: ProjectFile[] }) {
           const active = f.path === selected;
           return (
             <li key={f.path}>
-              <Tip text={t('help.files.item', { path: f.path, translated, total, review: st.review, flagged: st.flagged, untranslated: st.untranslated })} block>
+              <Tip text={t('help.files.item', { path: f.path, translated, total, review: st.review, flagged: st.flagged, untranslated: st.untranslated })} block whenTruncated>
                 <button
                   type="button"
                   onClick={() => select(f.path)}

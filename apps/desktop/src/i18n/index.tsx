@@ -2,6 +2,7 @@
 // rich text, core message translation, and the help popup (Tip) used on every control.
 import type { CoreMessage } from '@tw/core';
 import { Children, cloneElement, isValidElement, type ReactElement, type ReactNode, useId } from 'react';
+import { hoverTip } from '../tooltip.tsx';
 import { create } from 'zustand';
 import en from './en.json';
 import uk from './uk.json';
@@ -80,14 +81,30 @@ export function Rich({ text }: { text: string }) {
 }
 
 /**
- * Help popup for a control (SPEC §8): shown on hover and on keyboard focus, read by screen readers
- * through aria-describedby. Hidden popups take no space (display: none), so a popup near the edge
- * never widens the page; the 300 ms delay is a CSS animation (.tip-in in styles.css). `align` puts it under the left or the right edge of the control.
+ * Help for a control (SPEC §8). The text is always tied to the control through aria-describedby,
+ * so a screen reader reads it. It shows as a tooltip (the shared host, tooltip.tsx) on hover and
+ * on keyboard focus, except when `quiet`: obvious controls whose label already says what they do
+ * (menu items, plain toolbar buttons, navigation) keep the text for screen readers only (M8 item 2).
+ * `align` is kept for old call sites; placement is now automatic.
  */
-export function Tip({ text, children, align = 'start', block = false }: { text: string; children: ReactElement; align?: 'start' | 'end' | undefined; block?: boolean }) {
+export function Tip({
+  text,
+  children,
+  block = false,
+  quiet = false,
+  whenTruncated = false,
+}: {
+  text: string;
+  children: ReactElement;
+  align?: 'start' | 'end' | undefined;
+  block?: boolean;
+  quiet?: boolean;
+  /** Show the tooltip only while a label inside (class `truncate`) is cut off. */
+  whenTruncated?: boolean;
+}) {
   const id = useId();
   const describe = (el: ReactElement) => cloneElement(el as ReactElement<{ 'aria-describedby'?: string }>, { 'aria-describedby': id });
-  // A <label> around a checkbox or radio: the popup belongs to the control inside it, which is
+  // A <label> around a checkbox or radio: the help belongs to the control inside it, which is
   // what gets focus and what a screen reader announces.
   const child =
     children.type === 'label'
@@ -99,18 +116,20 @@ export function Tip({ text, children, align = 'start', block = false }: { text: 
           ),
         )
       : describe(children);
+  const events = quiet ? {} : hoverTip(() => text, 'help', whenTruncated ? labelCut : undefined);
   return (
-    <span className={`group/tip relative ${block ? 'flex' : 'inline-flex'}`}>
+    <span className={block ? 'flex' : 'inline-flex'} {...events}>
       {child}
-      <span
-        role="tooltip"
-        id={id}
-        className={`tip-in pointer-events-none absolute top-full z-40 mt-1 hidden w-max max-w-xs rounded-md bg-slate-800 px-2.5 py-1.5 text-left text-xs font-normal leading-snug text-white shadow-lg group-focus-within/tip:block group-hover/tip:block ${align === 'end' ? 'right-0' : 'left-0'}`}
-      >
+      <span id={id} className="sr-only">
         {text}
       </span>
     </span>
   );
+}
+
+/** True when a `truncate` label inside the element is cut off. */
+function labelCut(el: Element): boolean {
+  return [...el.querySelectorAll<HTMLElement>('.truncate')].some((x) => x.scrollWidth > x.clientWidth + 1);
 }
 
 /** A small "?" that explains a panel or section; same popup as Tip. */

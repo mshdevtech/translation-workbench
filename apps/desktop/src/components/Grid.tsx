@@ -10,23 +10,14 @@ import {
   type Unit,
   useSuggestion,
 } from '@tw/core';
-import {
-  AllCommunityModule,
-  type CellValueChangedEvent,
-  type GridApi,
-  type IRowNode,
-  ModuleRegistry,
-  themeQuartz,
-} from 'ag-grid-community';
-import { AgGridReact } from 'ag-grid-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AllCommunityModule, type GridApi, ModuleRegistry } from 'ag-grid-community';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Rich, Tip, useI18n } from '../i18n/index.tsx';
 import { useStore } from '../store.ts';
-import { agLocaleText } from './agLocale.ts';
 import { FILTERS, filterHelp, filterLabel } from './filters.ts';
 import { nextMatch, rowFlagged } from '../logic/files.ts';
-import { ColumnsButton, ColumnsMenu, useHiddenColumns, useUnitColumns, withHidden } from './columns.tsx';
-import { useRowMenu } from './RowMenu.tsx';
+import { fileCoverage } from '../logic/coverage.ts';
+import { rowId, useUnitGrid } from './UnitGrid.tsx';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
 import { DiffPanel } from './DiffPanel.tsx';
 import { DraftPanel } from './DraftPanel.tsx';
@@ -40,16 +31,7 @@ export const FIND_EVENT = 'tw:find';
 /** Check → Next/Previous flagged row (Alt+Down, Alt+Up): `detail` is 1 or -1. */
 export const NEXT_FLAGGED_EVENT = 'tw:next-flagged';
 
-export const gridTheme = themeQuartz.withParams({
-  fontSize: 13,
-  headerFontSize: 12,
-  spacing: 6,
-  borderColor: '#e2e8f0',
-  headerBackgroundColor: '#f8fafc',
-  rowHoverColor: '#f1f5f9',
-  selectedRowBackgroundColor: '#e0f2fe',
-  accentColor: '#2563eb',
-});
+export { gridTheme } from './gridTheme.ts';
 
 export function Grid({
   file,
@@ -57,6 +39,7 @@ export function Grid({
   filter,
   onFilter,
   focus,
+  onFixAll,
 }: {
   file: ProjectFile;
   config: ProjectConfig;
@@ -64,12 +47,13 @@ export function Grid({
   onFilter: (f: string) => void;
   /** A row to scroll to and focus (opened from the Global queue); a new nonce jumps again. */
   focus?: { key: string; nonce: number } | undefined;
+  onFixAll?: ((rows: Unit[]) => void) | undefined;
 }) {
-  const { t, n, lang } = useI18n();
+  const { t, n } = useI18n();
   const qaOf = useStore((s) => s.qaOf);
   const qa = useStore((s) => s.qa);
-  const localeText = useMemo(() => agLocaleText(t), [t]);
   const changed = useStore((s) => s.changed);
+  const changeRows = useStore((s) => s.changeRows);
   const [search, setSearch] = useState('');
   const [focused, setFocused] = useState<Unit | undefined>();
   const [tick, rerender] = useState(0);
@@ -83,6 +67,7 @@ export function Grid({
   const acceptDrafts = useStore((s) => s.acceptDrafts);
   const [selectedDrafts, setSelectedDrafts] = useState(0);
   const [draftConfirm, setDraftConfirm] = useState<Unit[] | undefined>();
+  const apiRef = useRef<GridApi<Unit> | null>(null);
   const focusedRef = useRef<Unit | undefined>(undefined);
   focusedRef.current = focused;
   // The DeepL column shows only when this file has drafts (§7 step 7, §8 grid columns).
@@ -133,8 +118,6 @@ export function Grid({
     };
   }, []);
 
-  // Commit an open editor before this grid goes away (file switch), while its events still work.
-  const apiRef = useRef<GridApi<Unit> | null>(null);
 
   /** Takes the DeepL drafts of these rows into their targets (status mt, origin deepl). */
   const takeDrafts = (rows: Unit[]) => {
@@ -147,35 +130,31 @@ export function Grid({
     }
     rerender((x) => x + 1);
   };
-  useEffect(() => () => apiRef.current?.stopEditing(false), []);
+  // An open editor is cancelled when the grid goes away (file switch): only Save writes (M8 item 5).
+  useEffect(() => () => apiRef.current?.stopEditing(true), []);
 
-  const project = useStore((s) => s.root) ?? '';
-  const onEdit = useCallback((path: string) => changed(path), [changed]);
-  const allColumns = useUnitColumns({ config, withFile: false, hasDrafts, onEdit });
-  const { hidden, toggle } = useHiddenColumns(project, 'translate');
-  const columns = useMemo(() => withHidden(allColumns, hidden), [allColumns, hidden]);
-  const [columnsAt, setColumnsAt] = useState<{ x: number; y: number } | undefined>();
-  const closeColumns = useCallback(() => setColumnsAt(undefined), []);
-  const rowMenu = useRowMenu({
+  const coverage = useMemo(() => fileCoverage(file, config.languages.reference.map((r) => r.id)), [file, config]);
+  const unitGrid = useUnitGrid({
+    view: 'translate',
+    rows: file.units,
+    config,
+    withFile: false,
+    hasDrafts,
+    coverage,
+    apiRef,
     scopeName: 'file',
     scopeRows: () => file.units,
-    selectedRows: () => apiRef.current?.getSelectedRows() ?? [],
-    refresh: () => {
-      apiRef.current?.refreshCells({ force: true });
-      apiRef.current?.onFilterChanged();
-      rerender((x) => x + 1);
+    onFixAll,
+    quickFilterText: search,
+    filter: { present: () => filterRef.current !== 'all', pass: (u) => FILTERS[filterRef.current]?.(u, qaOfRef.current(u.file, u.key)) ?? true },
+    onReady: () => setGridReady(true),
+    onFocused: setFocused,
+    onSelection: (rows) => {
+      setSelectedCount(rows.length);
+      setSelectedDrafts(rows.filter((u) => u.mt.deepl && u.target !== u.mt.deepl).length);
     },
+    onChanged: () => rerender((x) => x + 1),
   });
-  // Rows changed elsewhere (a fix, its undo, a bulk action) show at once.
-  useEffect(() => {
-    apiRef.current?.refreshCells({ force: true });
-  }, [version]);
-
-  // Display only: the status chip and change column of the edited row follow the new target.
-  const onChanged = (e: CellValueChangedEvent<Unit>) => {
-    e.api.refreshCells({ rowNodes: [e.node], force: true });
-    rerender((n) => n + 1);
-  };
 
   useEffect(() => {
     apiRef.current?.onFilterChanged();
@@ -184,9 +163,8 @@ export function Grid({
   const accept = () => {
     const api = apiRef.current;
     if (!focused || !api) return;
-    Object.assign(focused, acceptRow(focused));
-    queueMicrotask(() => changed(file.path));
-    const node = api.getRowNode(focused.key);
+    changeRows('accept', [{ file: file.path, unit: focused, next: acceptRow(focused) }]);
+    const node = api.getRowNode(rowId(focused));
     if (node) api.refreshCells({ rowNodes: [node], force: true });
     api.onFilterChanged();
     rerender((n) => n + 1);
@@ -225,11 +203,12 @@ export function Grid({
     const api = apiRef.current;
     const focusKey = focus?.key;
     if (!focusKey || !api) return;
-    const node = api.getRowNode(focusKey);
+    const id = rowId({ file: file.path, key: focusKey });
+    const node = api.getRowNode(id);
     if (!node) return;
     if (node.rowIndex === null) onFilter('all');
     requestAnimationFrame(() => {
-      const n2 = api.getRowNode(focusKey);
+      const n2 = api.getRowNode(id);
       if (n2?.rowIndex === null || n2?.rowIndex === undefined) return;
       api.ensureIndexVisible(n2.rowIndex, 'middle');
       api.setFocusedCell(n2.rowIndex, 'target');
@@ -319,53 +298,11 @@ export function Grid({
             </button>
           </Tip>
         </div>
-        <ColumnsButton onOpen={setColumnsAt} />
+        {unitGrid.columnsButton}
       </div>
-      <div
-        className="min-h-0 flex-1"
-        onContextMenu={(e) => {
-          if (!(e.target as HTMLElement).closest('.ag-header')) return;
-          e.preventDefault();
-          setColumnsAt({ x: e.clientX, y: e.clientY });
-        }}
-      >
-        <AgGridReact<Unit>
-          key={lang}
-          localeText={localeText}
-          theme={gridTheme}
-          rowData={file.units}
-          columnDefs={columns}
-          getRowId={(p) => p.data.key}
-          defaultColDef={{ resizable: true, sortable: true, filter: true }}
-          quickFilterText={search}
-          undoRedoCellEditing
-          undoRedoCellEditingLimit={200}
-          enterNavigatesVerticallyAfterEdit
-          stopEditingWhenCellsLoseFocus
-          tooltipShowDelay={600}
-          onCellValueChanged={onChanged}
-          preventDefaultOnContextMenu
-          onCellContextMenu={rowMenu.onCellContextMenu}
-          onGridReady={(e) => {
-            apiRef.current = e.api;
-            setGridReady(true);
-          }}
-          isExternalFilterPresent={() => filterRef.current !== 'all'}
-          doesExternalFilterPass={(node: IRowNode<Unit>) => !!node.data && (FILTERS[filterRef.current]?.(node.data, qaOf(node.data.file, node.data.key)) ?? true)}
-          onCellFocused={(e) => {
-            const row = e.rowIndex === null || e.rowIndex === undefined ? undefined : e.api.getDisplayedRowAtIndex(e.rowIndex);
-            setFocused(row?.data);
-          }}
-          rowSelection={{ mode: 'multiRow', checkboxes: true, headerCheckbox: true, selectAll: 'filtered', enableClickSelection: false }}
-          onSelectionChanged={(e) => {
-            const rows = e.api.getSelectedRows();
-            setSelectedCount(rows.length);
-            setSelectedDrafts(rows.filter((u) => u.mt.deepl && u.target !== u.mt.deepl).length);
-          }}
-        />
-      </div>
-      {columnsAt && <ColumnsMenu columns={allColumns} hidden={hidden} onToggle={toggle} at={columnsAt} onClose={closeColumns} />}
-      {rowMenu.element}
+      <CoverageLine coverage={coverage} />
+      {unitGrid.grid}
+      {unitGrid.overlays}
       {focused && <QaPanel unit={focused} />}
       {focused?.mt.deepl && <DraftPanel unit={focused} onTake={() => takeDrafts([focused])} />}
       {focused && inReview(focused) && <DiffPanel unit={focused} onAccept={accept} />}
@@ -375,9 +312,8 @@ export function Grid({
           config={config}
           onUse={(text) => {
             const api = apiRef.current;
-            Object.assign(focused, useSuggestion(focused, text));
-            queueMicrotask(() => changed(file.path));
-            const node = api?.getRowNode(focused.key);
+            changeRows('suggestion', [{ file: file.path, unit: focused, next: useSuggestion(focused, text) }]);
+            const node = api?.getRowNode(rowId(focused));
             if (api && node) api.refreshCells({ rowNodes: [node], force: true });
             rerender((x) => x + 1);
           }}
@@ -416,6 +352,29 @@ export function Grid({
           )}
         </ConfirmDialog>
       )}
+    </div>
+  );
+}
+
+/** References and how many rows of this file each covers (M8 item 8), with a note for an empty one. */
+function CoverageLine({ coverage }: { coverage: { id: string; rows: number; total: number }[] }) {
+  const { t, n } = useI18n();
+  if (coverage.length === 0) return null;
+  const empty = coverage.filter((c) => c.rows === 0 && c.total > 0);
+  return (
+    <div className="border-b border-slate-200 bg-slate-50 px-3 py-1 text-[11px] text-slate-600">
+      <span className="font-medium">{t('coverage.label')}</span>{' '}
+      {coverage.map((c, i) => (
+        <span key={c.id} className={c.rows === 0 ? 'text-amber-700' : ''}>
+          {i > 0 && ' · '}
+          {t('coverage.item', { id: c.id, rows: n(c.rows), total: n(c.total) })}
+        </span>
+      ))}
+      {empty.map((c) => (
+        <p key={c.id} className="text-amber-700">
+          {t('coverage.none', { id: c.id })}
+        </p>
+      ))}
     </div>
   );
 }
