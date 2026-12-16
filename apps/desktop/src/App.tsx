@@ -1,11 +1,16 @@
 import { isTauri } from '@tauri-apps/api/core';
-import { fileProgress, isUnchangedRename, type Project } from '@tw/core';
+import { fileProgress, isUnchangedRename, type Project, type Unit } from '@tw/core';
 import { useEffect, useMemo, useState } from 'react';
 import { backend } from './backend.ts';
 import { AutopreparePanel } from './components/AutopreparePanel.tsx';
 import { ConfirmDialog } from './components/ConfirmDialog.tsx';
 import { DeeplPanel } from './components/DeeplPanel.tsx';
 import { FileList, Progress, shortName } from './components/FileList.tsx';
+import { FixAllDialog } from './components/FixAllDialog.tsx';
+import { ResetDialog } from './components/ResetDialog.tsx';
+import { setWindowTitle } from './backend.ts';
+import { APP_VERSION, useUpdates } from './updates.tsx';
+import { ResizeHandle } from './components/ResizeHandle.tsx';
 import { filterLabel } from './components/filters.ts';
 import { FIND_EVENT, Grid, NEXT_FLAGGED_EVENT } from './components/Grid.tsx';
 import { HelpButton, HelpGuide } from './components/HelpGuide.tsx';
@@ -28,11 +33,11 @@ function Button({
   children,
   primary = false,
   help,
-  align,
+  quiet,
   ...rest
-}: React.ButtonHTMLAttributes<HTMLButtonElement> & { primary?: boolean; help: string; align?: 'start' | 'end' }) {
+}: React.ButtonHTMLAttributes<HTMLButtonElement> & { primary?: boolean; help: string; align?: 'start' | 'end'; quiet?: boolean | undefined }) {
   return (
-    <Tip text={help} align={align}>
+    <Tip text={help} quiet={quiet ?? false}>
       <button
         type="button"
         {...rest}
@@ -255,12 +260,14 @@ function ImportPanel({ project, newFiles, onClose }: { project: Project; newFile
             {t('import.markReviewed')}
           </label>
         </Tip>
-        <Button primary disabled={!base || running !== undefined} onClick={() => void runImport(base, reviewed).then(onClose)} help={t('help.import.run')}>
-          {running === 'import' ? t('import.importing') : t('import.run')}
-        </Button>
-        <Button onClick={onClose} help={t('help.import.cancel')}>
-          {t('common.cancel')}
-        </Button>
+        <span className="ml-auto flex gap-2">
+          <Button onClick={onClose} help={t('help.import.cancel')}>
+            {t('common.cancel')}
+          </Button>
+          <Button primary disabled={!base || running !== undefined} onClick={() => void runImport(base, reviewed).then(onClose)} help={t('help.import.run')}>
+            {running === 'import' ? t('import.importing') : t('import.run')}
+          </Button>
+        </span>
       </div>
     </section>
   );
@@ -270,12 +277,13 @@ function ImportPanel({ project, newFiles, onClose }: { project: Project; newFile
 function NavRail({ active, onGo }: { active: NavItem; onGo: (v: NavItem) => void }) {
   const { t, n } = useI18n();
   const qa = useStore((s) => s.qa);
+  const width = useUi((s) => s.widths.nav);
   return (
-    <nav aria-label={t('nav.label')} className="flex w-40 shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-slate-200 bg-white p-2 text-[13px]">
+    <nav aria-label={t('nav.label')} style={{ width }} className="flex shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-slate-200 bg-white p-2 text-[13px]">
       {RAIL.map((v, i) => (
         <div key={v}>
           {NAV_GAP_BEFORE.has(v) && i > 0 && <div className="my-1.5 border-t border-slate-100" />}
-          <Tip text={t(`help.nav.${v}`)} block align="start">
+          <Tip text={t(`help.nav.${v}`)} block whenTruncated>
             <button
               type="button"
               onClick={() => onGo(v)}
@@ -284,7 +292,7 @@ function NavRail({ active, onGo }: { active: NavItem; onGo: (v: NavItem) => void
                 active === v ? 'bg-blue-50 font-medium text-blue-800' : 'text-slate-700 hover:bg-slate-100'
               }`}
             >
-              {t(`nav.${v}`)}
+              <span className="truncate">{t(`nav.${v}`)}</span>
               {v === 'qa' && qa && qa.summary.errorRows > 0 && (
                 <span className="rounded-full bg-rose-100 px-1.5 text-[11px] text-rose-700" aria-label={t('qa.errorCount', { count: qa.summary.errorRows })}>
                   {n(qa.summary.errorRows)}
@@ -331,8 +339,11 @@ function WorkspaceReady({ project }: { project: Project }) {
   const version = useStore((s) => s.version);
   const qa = useStore((s) => s.qa);
   const select = useStore((s) => s.select);
-  const lastFix = useStore((s) => s.lastFix);
-  const undoFix = useStore((s) => s.undoFix);
+  const undoStack = useStore((s) => s.undoStack);
+  const undo = useStore((s) => s.undo);
+  const lastStep = undoStack.at(-1);
+  const [resetOpen, setResetOpen] = useState(false);
+  const [fixAll, setFixAll] = useState<{ rows: Unit[]; scope: 'project' | 'list' | 'file' } | undefined>();
   const ui = useUi();
   const place = usePlace();
   const view = place.view;
@@ -369,10 +380,19 @@ function WorkspaceReady({ project }: { project: Project }) {
     { id: 'new', menu: 'file', label: t('menu.file.new'), help: t('help.menu.file.new'), run: () => void close().then(() => ui.setStartNew(true)) },
     { id: 'open', menu: 'file', label: t('menu.file.open'), help: t('help.menu.file.open'), shortcut: 'Ctrl+O', run: () => void useStore.getState().flush().then(() => pickAndOpen()) },
     { id: 'close', menu: 'file', label: t('header.close'), help: t('help.header.close'), run: () => void close(), disabled: running !== undefined || exporting },
-    { id: 'export', menu: 'file', separator: true, label: t('menu.file.export'), help: t('help.header.export', { policy: project.config.emptyPolicy }), shortcut: 'Ctrl+E', disabled: exporting, run: () => (ui.go('export'), void runExport()) },
+    { id: 'export', menu: 'file', tip: true, separator: true, label: t('menu.file.export'), help: t('help.header.export', { policy: project.config.emptyPolicy }), shortcut: 'Ctrl+E', disabled: exporting, run: () => (ui.go('export'), void runExport()) },
     { id: 'report', menu: 'file', label: t('header.report'), help: t('help.header.report'), run: () => ui.setReportOpen(!ui.reportOpen), checked: ui.reportOpen },
     // Edit
-    { id: 'undoFix', menu: 'edit', label: lastFix ? t('menu.edit.undoFixCount', { count: lastFix.count }) : t('menu.edit.undoFix'), help: t('help.fix.undo'), shortcut: 'Ctrl+Alt+Z', disabled: !lastFix, run: () => void undoFix() },
+    {
+      id: 'undo',
+      menu: 'edit',
+      label: lastStep ? t('menu.edit.undoStep', { what: t(`undo.kind.${lastStep.label}`), count: lastStep.rows.length }) : t('menu.edit.undo'),
+      help: t('help.menu.edit.undo'),
+      shortcut: 'Ctrl+Z',
+      inText: false,
+      disabled: !lastStep,
+      run: () => void undo(),
+    },
     {
       id: 'find',
       menu: 'edit',
@@ -387,7 +407,7 @@ function WorkspaceReady({ project }: { project: Project }) {
     },
     { id: 'replace', menu: 'edit', label: t('header.replace'), help: t('help.header.replace'), shortcut: 'Ctrl+H', run: () => ui.go('replace') },
     {
-      id: 'renames',
+      id: 'renames', tip: true,
       menu: 'edit',
       separator: true,
       label: t('header.acceptRenames', { count: n(unchangedRenames.length) }),
@@ -396,9 +416,9 @@ function WorkspaceReady({ project }: { project: Project }) {
       run: () => setConfirmRenames(true),
     },
     // Translate
-    { id: 'firstImport', menu: 'translate', label: t('header.firstImport'), help: t('help.header.firstImport'), disabled: !canImport || running !== undefined, run: () => ui.setImportOpen(true) },
-    { id: 'update', menu: 'translate', label: t('header.update'), help: t('help.header.update'), disabled: running !== undefined, run: () => void runUpdate() },
-    { id: 'prepare', menu: 'translate', separator: true, label: t('header.autoprepare'), help: t('help.header.autoprepare'), shortcut: 'Ctrl+Shift+A', run: () => ui.go('prepare') },
+    { id: 'firstImport', tip: true, menu: 'translate', label: t('header.firstImport'), help: t('help.header.firstImport'), disabled: !canImport || running !== undefined, run: () => ui.setImportOpen(true) },
+    { id: 'update', tip: true, menu: 'translate', label: t('header.update'), help: t('help.header.update'), disabled: running !== undefined, run: () => void runUpdate() },
+    { id: 'prepare', tip: true, menu: 'translate', separator: true, label: t('header.autoprepare'), help: t('help.header.autoprepare'), shortcut: 'Ctrl+Shift+A', run: () => ui.go('prepare') },
     { id: 'deepl', menu: 'translate', label: t('header.deepl'), help: t('help.header.deepl'), shortcut: 'Ctrl+Shift+D', run: () => ui.go('deepl') },
     // Check
     ...([
@@ -408,6 +428,7 @@ function WorkspaceReady({ project }: { project: Project }) {
       ([id, shortcut, step]): Command => ({
         id,
         menu: 'check',
+        tip: true,
         label: t(`menu.check.${id}`),
         help: t(`help.menu.check.${id}`),
         shortcut,
@@ -417,6 +438,15 @@ function WorkspaceReady({ project }: { project: Project }) {
         },
       }),
     ),
+    {
+      id: 'fixAll',
+      menu: 'check',
+      tip: true,
+      separator: true,
+      label: t('menu.check.fixAll'),
+      help: t('help.fixAll.open'),
+      run: () => setFixAll({ rows: project.files.flatMap((f) => f.units), scope: 'project' }),
+    },
     { id: 'qaErrors', menu: 'check', separator: true, label: t('menu.check.errors', { count: n(qa?.summary.errorRows ?? 0) }), help: t('help.menu.check.errors'), shortcut: 'F8', run: () => ui.go('qa', 'qa-error') },
     { id: 'qaWarnings', menu: 'check', label: t('menu.check.warnings', { count: n(qa?.summary.warningRows ?? 0) }), help: t('help.menu.check.warnings'), run: () => ui.go('qa', 'qa-warning') },
     { id: 'review', menu: 'check', separator: true, label: t('menu.check.review'), help: t('help.menu.check.review'), run: () => ui.go('queue', 'queue') },
@@ -451,8 +481,11 @@ function WorkspaceReady({ project }: { project: Project }) {
     { id: 'back', menu: 'view', separator: true, label: t('menu.view.back'), help: t('help.menu.view.back'), shortcut: 'Alt+Left', disabled: !canBack(ui.history), run: ui.back },
     { id: 'forward', menu: 'view', label: t('menu.view.forward'), help: t('help.menu.view.forward'), shortcut: 'Alt+Right', disabled: !canForward(ui.history), run: ui.forward },
     // Help
+    { id: 'reset', menu: 'tools', tip: true, label: t('menu.tools.reset'), help: t('help.menu.tools.reset'), run: () => setResetOpen(true) },
     { id: 'guide', menu: 'help', label: t('menu.help.guide'), help: t('help.guide.open'), shortcut: 'F1', run: () => ui.setGuideOpen(true) },
     { id: 'checklist', menu: 'help', label: t('menu.help.checklist'), help: t('help.menu.help.checklist'), run: () => ui.go('home') },
+    { id: 'update', menu: 'help', separator: true, label: t('menu.help.update'), help: t('help.menu.help.update'), run: () => useUpdates.getState().checkNow() },
+    { id: 'version', menu: 'help', label: t('menu.help.version', { version: APP_VERSION }), help: t('help.menu.help.version'), disabled: true, run: () => undefined },
   ];
   useShortcuts(commands);
 
@@ -469,6 +502,10 @@ function WorkspaceReady({ project }: { project: Project }) {
   };
 
   const crumbs = [view === 'translate' && ui.kind === 'lua' ? t('nav.lua') : t(`nav.${view}`)];
+  // The window title names the project and the view (M8 item 15).
+  useEffect(() => {
+    setWindowTitle(t('window.title', { project: project.config.game, view: crumbs[0] ?? '' }));
+  });
   if (view === 'translate' && file) crumbs.push(shortName(file.path).name);
   if ((view === 'queue' || view === 'qa') && place.filter) {
     crumbs.push(place.filter.startsWith('rule:') ? t(`qa.rule.${place.filter.slice(5)}`) : filterLabel(t, place.filter));
@@ -480,7 +517,7 @@ function WorkspaceReady({ project }: { project: Project }) {
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-2 pt-1">
           <MenuBar commands={commands} />
           <div className="min-w-0 border-l border-slate-200 pl-3">
-            <h1 className="truncate text-sm font-semibold text-slate-900" title={root}>
+            <h1 className="truncate text-sm font-semibold text-slate-900">
               {project.config.game}
             </h1>
             <p className="text-[11px] text-slate-500">
@@ -529,6 +566,7 @@ function WorkspaceReady({ project }: { project: Project }) {
           <div className="ml-auto flex flex-wrap items-center gap-2">
             {qa && (
               <Button
+                quiet
                 onClick={() => ui.go('qa', qa.summary.errorRows > 0 ? 'qa-error' : 'qa-warning')}
                 help={t('help.header.qa')}
                 aria-label={t('header.qaLabel', { errors: qa.summary.errorRows, warnings: qa.summary.warningRows })}
@@ -538,10 +576,10 @@ function WorkspaceReady({ project }: { project: Project }) {
                 <span className="text-amber-700">{t('header.qaWarnings', { count: qa.summary.warningRows })}</span>
               </Button>
             )}
-            <Button onClick={() => ui.go('replace')} aria-pressed={view === 'replace'} help={t('help.header.replace')}>
+            <Button quiet onClick={() => ui.go('replace')} aria-pressed={view === 'replace'} help={t('help.header.replace')}>
               {t('header.replace')}
             </Button>
-            <Button onClick={() => ui.go('deepl')} aria-pressed={view === 'deepl'} help={t('help.header.deepl')}>
+            <Button quiet onClick={() => ui.go('deepl')} aria-pressed={view === 'deepl'} help={t('help.header.deepl')}>
               {t('header.deepl')}
             </Button>
             <Button primary disabled={exporting} onClick={() => void runExport()} help={t('help.header.export', { policy: project.config.emptyPolicy })} align="end">
@@ -551,6 +589,8 @@ function WorkspaceReady({ project }: { project: Project }) {
         </div>
       </header>
       {ui.guideOpen && <HelpGuide onClose={() => ui.setGuideOpen(false)} />}
+      {resetOpen && <ResetDialog name={project.config.game} onClose={() => setResetOpen(false)} />}
+      {fixAll && <FixAllDialog rows={fixAll.rows} scope={fixAll.scope} onClose={() => setFixAll(undefined)} />}
       {confirmRenames && (
         <ConfirmDialog
           title={t('renames.title')}
@@ -607,13 +647,15 @@ function WorkspaceReady({ project }: { project: Project }) {
             ui.go(v === 'lua' ? 'translate' : v);
           }}
         />
+        <ResizeHandle panel="nav" label={t('panel.resizeNav')} />
         <main className="flex min-h-0 min-w-0 flex-1" aria-label={t(`nav.${view}`)}>
           {view === 'translate' ? (
             <>
               <FileList files={project.files} />
+              <ResizeHandle panel="files" label={t('panel.resizeFiles')} />
               <section className="min-w-0 flex-1" aria-label={file ? t('workspace.file', { name: shortName(file.path).name }) : t('workspace.noFile')}>
                 {file ? (
-                  <Grid key={file.path} file={file} config={project.config} filter={filter} onFilter={setFilter} focus={ui.jump} />
+                  <Grid key={file.path} file={file} config={project.config} filter={filter} onFilter={setFilter} focus={ui.jump} onFixAll={(rows) => setFixAll({ rows, scope: 'file' })} />
                 ) : (
                   <p className="p-6 text-sm text-slate-500">{t('workspace.noFiles')}</p>
                 )}
@@ -626,6 +668,8 @@ function WorkspaceReady({ project }: { project: Project }) {
               ) : view === 'prepare' ? (
                 <AutopreparePanel
                   onClose={ui.back}
+                  onStep={onStep}
+                  onDeepl={() => ui.go('deepl')}
                   onOpenFile={(p) => {
                     select(p);
                     ui.go('translate');
@@ -636,7 +680,7 @@ function WorkspaceReady({ project }: { project: Project }) {
               ) : view === 'queue' ? (
                 <QueuePanel project={project} filter={place.filter ?? 'queue'} onFilter={ui.setFilter} onClose={ui.back} onOpen={openRow} />
               ) : view === 'qa' ? (
-                <QaView project={project} filter={place.filter ?? 'qa-error'} onFilter={ui.setFilter} onOpen={openRow} />
+                <QaView project={project} filter={place.filter ?? 'qa-error'} onFilter={ui.setFilter} onOpen={openRow} onFixAll={(rows) => setFixAll({ rows, scope: 'list' })} />
               ) : view === 'replace' ? (
                 <ReplacePanel project={project} currentFile={file?.path} onClose={ui.back} />
               ) : view === 'glossary' ? (

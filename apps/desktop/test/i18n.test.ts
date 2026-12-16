@@ -107,6 +107,11 @@ describe('catalogs', () => {
       ...['open', 'file', 'edit', 'reuse', 'deepl', 'check', 'review', 'export'].flatMap((s) => [`guide.step.${s}.title`, `guide.step.${s}.text`]),
       ...['doubleClick', 'enter', 'ctrlEnter', 'ctrlF', 'ctrlZ', 'hover'].map((k) => `guide.key.${k}`),
       ...['at', 'kind', 'pairs', 'rows', 'sent', 'cached', 'estimated', 'billed', 'stopped'].flatMap((c) => [`deepl.col.${c}`, `help.deepl.col.${c}`]),
+      ...['edit', 'status', 'paste', 'fix', 'draft', 'reset', 'accept', 'keep', 'suggestion', 'mt'].map((k) => `undo.kind.${k}`),
+      ...['project', 'list', 'file'].map((s) => `fixAll.title.${s}`),
+      ...['done', 'skip'].map((m) => `step.marked.${m}`),
+      ...['emDash', 'enDash', 'guillemets', 'lowQuotes', 'apostrophe', 'ellipsis', 'nbsp'].flatMap((c) => [`editor.char.${c}`, `help.editor.char.${c}`]),
+      ...['caches', 'deepl', 'state', 'work'].flatMap((p) => [`reset.part.${p}`, `help.reset.part.${p}`]),
     ];
     expect(keys.filter((k) => !(k in en))).toEqual([]);
   });

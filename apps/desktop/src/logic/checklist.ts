@@ -47,7 +47,8 @@ export function checklist(f: ChecklistFacts): Step[] {
           ? step('base', 'attention', f.filesForFirstImport)
           : step('base', 'todo', f.filesForFirstImport),
     f.prepared || f.untranslated === 0 ? step('prepare', 'done') : step('prepare', 'todo', f.untranslated),
-    f.toReview > 0 ? step('review', 'attention', f.toReview) : f.prepared ? step('review', 'done') : step('review', 'todo'),
+    // Nothing to review is done once autoprepare ran or nothing is left to fill (never-green trap).
+    f.toReview > 0 ? step('review', 'attention', f.toReview) : f.prepared || f.untranslated === 0 ? step('review', 'done') : step('review', 'todo'),
     f.untranslated === 0 ? step('translate', 'done') : step('translate', 'todo', f.untranslated),
     !f.qaReady ? step('qa', 'todo') : f.qaErrors > 0 ? step('qa', 'attention', f.qaErrors) : step('qa', 'done'),
     !f.exported ? step('export', 'todo') : f.changedSinceExport ? step('export', 'attention') : step('export', 'done'),

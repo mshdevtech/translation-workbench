@@ -219,15 +219,15 @@ export function NewProject({ onCancel }: { onCancel: () => void }) {
           {t('newProject.copying', { step: t(`newProject.step.${progress.step}`), done: n(progress.done), total: n(progress.total) })}
         </p>
       )}
-      <div className="mt-4 flex gap-2">
-        <Tip text={t('help.newProject.create')}>
-          <button type="button" onClick={() => void create()} disabled={!ready || busy} className="rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white shadow-sm hover:bg-blue-700 disabled:opacity-50">
-            {busy ? t('newProject.creating') : t('newProject.create')}
-          </button>
-        </Tip>
+      <div className="mt-4 flex justify-end gap-2">
         <Tip text={t('help.newProject.cancel')}>
           <button type="button" onClick={onCancel} disabled={busy} className="rounded-md bg-white px-3 py-1.5 text-sm font-medium text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50">
             {t('common.cancel')}
+          </button>
+        </Tip>
+        <Tip text={t('help.newProject.create')}>
+          <button type="button" onClick={() => void create()} disabled={!ready || busy} className="rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white shadow-sm hover:bg-blue-700 disabled:opacity-50">
+            {busy ? t('newProject.creating') : t('newProject.create')}
           </button>
         </Tip>
       </div>

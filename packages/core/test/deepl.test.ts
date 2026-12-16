@@ -145,6 +145,17 @@ describe('dry run (§7 step 3)', () => {
     expect(strict.report).toMatchObject({ rows: 2, noInput: 1 });
   });
 
+  it('plans only the chosen rows when rows are given, including rows the TM could fill (M8 item 7)', async () => {
+    const fs = project();
+    const p = await loadProject(fs);
+    const file = p.files[0]!.path;
+    // b1 needs a request; e1 has an exact TM match but was chosen; c1 is a placeholder and stays out.
+    const keys = ['b1', 'e1', 'c1'].map((k) => `${file}\u0000${k}`);
+    const plan = await planDeepl(fs, p, new FakeDeepl(), { input: 'source', fallbackToSource: false, rows: keys }, { tm: await tmWith(fs) });
+    expect(plan.rows.map((r) => r.unit.key)).toEqual(['b1', 'e1']);
+    expect(plan.report.tmExact).toBe(0);
+  });
+
   it('disables a run whose language pair DeepL does not support', async () => {
     const fs = project();
     const p = await loadProject(fs);

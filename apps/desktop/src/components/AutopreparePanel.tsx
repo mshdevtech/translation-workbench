@@ -4,6 +4,7 @@ import { type CoreMessage, type FileReport, messageOf } from '@tw/core';
 import { useEffect, useMemo, useState } from 'react';
 import { PanelHelp, Rich, Tip, useI18n } from '../i18n/index.tsx';
 import { useStore } from '../store.ts';
+import type { StepId } from '../logic/checklist.ts';
 import { shortName } from './FileList.tsx';
 
 function Stat({ label, value, help }: { label: string; value: string; help: string }) {
@@ -19,9 +20,19 @@ function Stat({ label, value, help }: { label: string; value: string; help: stri
 
 const COLUMNS = ['file', 'rows', 'fromBase', 'fromTm', 'fuzzy', 'suggest', 'untranslated', 'skipped', 'billable'] as const;
 
-export function AutopreparePanel({ onClose, onOpenFile }: { onClose: () => void; onOpenFile: (path: string) => void }) {
+export function AutopreparePanel({
+  onClose,
+  onOpenFile,
+  onStep,
+  onDeepl,
+}: {
+  onClose: () => void;
+  onOpenFile: (path: string) => void;
+  onStep: (id: StepId) => void;
+  onDeepl: () => void;
+}) {
   const { t, n, m } = useI18n();
-  const { prepared, planPrepare, applyPrepare } = useStore();
+  const { prepared, planPrepare, applyPrepare, recordPrepared } = useStore();
   const [busy, setBusy] = useState(false);
   const [applied, setApplied] = useState<{ files: number; rows: number } | undefined>();
   const [error, setError] = useState<CoreMessage | undefined>();
@@ -67,6 +78,12 @@ export function AutopreparePanel({ onClose, onOpenFile }: { onClose: () => void;
     return [...list].sort((a, b) => b.fromBase + b.fromTm + b.fuzzy - (a.fromBase + a.fromTm + a.fuzzy) || (a.file < b.file ? -1 : 1));
   }, [r, onlyChanged]);
   const fills = r ? r.total.fromBase + r.total.fromTm + r.total.fuzzy : 0;
+  // A plan with nothing to fill is a finished run: remember it so the checklist step turns green (M8 item 12).
+  useEffect(() => {
+    if (r && fills === 0 && !busy) void recordPrepared();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [r, fills, busy]);
+  const finished = applied !== undefined || (r !== undefined && fills === 0 && !busy);
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-slate-50">
@@ -96,7 +113,7 @@ export function AutopreparePanel({ onClose, onOpenFile }: { onClose: () => void;
               disabled={busy || !prepared || fills === 0 || applied !== undefined}
               className="rounded-md bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50"
             >
-              {applied ? t('prepare.applied') : t('prepare.apply', { count: fills })}
+              {applied ? t('prepare.applied') : r && fills === 0 ? t('prepare.nothingToFill') : t('prepare.apply', { count: fills })}
             </button>
           </Tip>
           <span className="text-xs text-slate-500">{t('prepare.nothingWritten')}</span>
@@ -106,10 +123,40 @@ export function AutopreparePanel({ onClose, onOpenFile }: { onClose: () => void;
             {m(error)}
           </p>
         )}
-        {applied && (
-          <p role="status" className="mt-3 rounded-md bg-emerald-50 px-3 py-2 text-xs text-emerald-900 ring-1 ring-emerald-200">
-            {t('prepare.filled', { count: applied.rows, files: applied.files })}
-          </p>
+        {finished && r && (
+          <section role="status" aria-label={t('prepare.result.title')} className="mt-3 rounded-lg bg-emerald-50 px-4 py-3 text-sm text-emerald-950 ring-1 ring-emerald-200">
+            <h3 className="font-semibold">{t('prepare.result.title')}</h3>
+            <p className="mt-1">
+              {applied ? t('prepare.filled', { count: applied.rows, files: applied.files }) : t('prepare.result.nothing')}
+            </p>
+            <ul className="mt-1 list-inside list-disc text-xs">
+              <li>{t('prepare.result.review', { count: r.total.fuzzyForReview })}</li>
+              <li>{t('prepare.result.untranslated', { count: r.total.untranslated })}</li>
+              <li>{t('prepare.result.billable', { count: r.total.billable })}</li>
+            </ul>
+            <p className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+              <span className="font-medium">{t('prepare.result.next')}</span>
+              {r.total.fuzzyForReview > 0 && (
+                <Tip text={t('help.step.review')}>
+                  <button type="button" onClick={() => onStep('review')} className="rounded-md bg-white px-2.5 py-1 font-medium text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50">
+                    {t('step.review.button')}
+                  </button>
+                </Tip>
+              )}
+              <Tip text={t('help.step.translate')}>
+                <button type="button" onClick={() => onStep('translate')} className="rounded-md bg-white px-2.5 py-1 font-medium text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50">
+                  {t('step.translate.button')}
+                </button>
+              </Tip>
+              {r.total.billable > 0 && (
+                <Tip text={t('help.header.deepl')}>
+                  <button type="button" onClick={onDeepl} className="rounded-md bg-white px-2.5 py-1 font-medium text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50">
+                    {t('header.deepl')}
+                  </button>
+                </Tip>
+              )}
+            </p>
+          </section>
         )}
         {r && (
           <>

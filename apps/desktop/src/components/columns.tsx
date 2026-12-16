@@ -3,18 +3,23 @@
 // the same languages. Hidden columns are remembered per project and per view, and can be changed
 // from the Columns button or by right-clicking a column header.
 import { editTarget, FIXABLE_RULES, fixRule, type ProjectConfig, qaKey, setStatus, type Status, type Unit } from '@tw/core';
-import type { ColDef, ITooltipParams } from 'ag-grid-community';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import type { ColDef } from 'ag-grid-community';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { type Params, Tip, useI18n } from '../i18n/index.tsx';
+import { placeMenu } from '../logic/placement.ts';
 import { isStringList, loadPref, savePref } from '../logic/prefs.ts';
+import { type GridView, useUi, type WrapPref } from '../ui.ts';
 import { useStore } from '../store.ts';
-import { QaCell, SourceCell, StatusCell, TargetCell, TextCell } from './cells.tsx';
+import { type ColumnTips, gridColumns } from '../tooltip.tsx';
+import { FullText, GlossaryList, glossaryHits, QaCell, SourceCell, StatusCell, TargetCell, TextCell } from './cells.tsx';
 import { renamedFrom } from './DiffPanel.tsx';
+import { TargetEditor } from './TargetEditor.tsx';
 import { isFuzzyFlag } from './filters.ts';
 import { shortName } from './FileList.tsx';
+import type { Coverage } from '../logic/coverage.ts';
 
 type T = (key: string, params?: Params) => string;
-export type ColumnView = 'translate' | 'queue' | 'qa';
+export type ColumnView = GridView;
 
 const MANUAL_STATUSES: Status[] = ['edited', 'reviewed', 'needs-review'];
 
@@ -33,16 +38,15 @@ function changeLabel(t: T, u: Unit): string {
   return '';
 }
 
-/** Hover on the Quality cell (item 6): rule, severity, what is wrong, and the fix when there is a safe one. */
-export function QaTooltip(props: ITooltipParams<Unit>) {
+/** The Quality cell's tooltip (M7 item 6, M8 item 9): rule, severity, what is wrong, and the safe fix if there is one. */
+export function QaTipBody({ unit }: { unit: Unit }) {
   const { t, m } = useI18n();
-  const unit = props.data;
-  const issues = useStore((s) => (unit ? s.qa?.issues.get(qaKey(unit.file, unit.key)) : undefined));
+  const issues = useStore((s) => s.qa?.issues.get(qaKey(unit.file, unit.key)));
   const ctx = useStore((s) => s.qa?.ctx);
-  if (!unit || !issues || issues.length === 0) return null;
+  if (!issues || issues.length === 0) return null;
   let fixes = 0;
   return (
-    <div role="tooltip" className="max-w-md space-y-2 rounded-md bg-white p-3 text-xs text-slate-800 shadow-lg ring-1 ring-slate-200">
+    <div className="space-y-2">
       {issues.map((i, k) => {
         const fixed = ctx && FIXABLE_RULES.has(i.rule) ? fixRule(unit, i.rule, ctx) : undefined;
         if (fixed !== undefined) fixes++;
@@ -81,33 +85,71 @@ export interface ColumnOptions {
   withFile: boolean;
   /** Show the DeepL drafts column. */
   hasDrafts: boolean;
-  /** Called for every committed edit, with the row's file. */
-  onEdit: (file: string) => void;
+  /** Rows with reference text per reference, shown in the reference headers (M8 item 8). */
+  coverage?: Coverage[] | undefined;
 }
 
+export type UnitCol = ColDef<Unit> & { tips?: ColumnTips<Unit> };
+
 /** The columns of a grid of rows; every grid builds them here. */
-export function useUnitColumns(o: ColumnOptions): ColDef<Unit>[] {
-  const { t } = useI18n();
+export function useUnitColumns(o: ColumnOptions): UnitCol[] {
+  const { t, n } = useI18n();
   const qaOf = useStore((s) => s.qaOf);
-  const { config, withFile, hasDrafts, onEdit } = o;
+  const { config, withFile, hasDrafts, coverage } = o;
   return useMemo(() => {
-    const textCol = (id: string, header: string, help: string, get: (u: Unit) => string | undefined, renderer = TextCell): ColDef<Unit> => ({
+    const textCol = (id: string, header: string, help: string, get: (u: Unit) => string | undefined, renderer = TextCell): UnitCol => ({
       colId: id,
       headerName: header,
       headerTooltip: help,
       valueGetter: (p) => (p.data ? (get(p.data) ?? '') : ''),
       cellRenderer: renderer,
-      tooltipValueGetter: (p) => p.value as string,
+      tips: { cell: (u, cut) => (cut && get(u) ? { content: <FullText text={get(u)!} /> } : undefined) },
       flex: 1,
       minWidth: 160,
     });
     return [
       ...(withFile
-        ? [{ colId: 'file', headerName: t('queue.col.file'), headerTooltip: t('help.queue.col.file'), field: 'file', cellRenderer: FileCell, width: 170 } satisfies ColDef<Unit>]
+        ? [
+            {
+              colId: 'file',
+              headerName: t('queue.col.file'),
+              headerTooltip: t('help.queue.col.file'),
+              field: 'file',
+              cellRenderer: FileCell,
+              width: 170,
+              tips: { cell: (u, cut) => (cut ? { content: u.file } : undefined) },
+            } satisfies UnitCol,
+          ]
         : []),
-      { colId: 'key', field: 'key', headerName: t('grid.col.key'), headerTooltip: t('help.grid.col.key'), width: 150, tooltipField: 'key', cellClass: 'font-mono text-[11px] text-slate-500' },
-      textCol('source', t('grid.col.source', { lang: config.languages.source }), t('help.grid.col.source'), (u) => u.source, SourceCell),
-      ...config.languages.reference.map((r) => textCol(`ref:${r.id}`, t('grid.col.ref', { id: r.id, lang: r.lang }), t('help.grid.col.ref', { id: r.id }), (u) => u.refs[r.id])),
+      {
+        colId: 'key',
+        field: 'key',
+        headerName: t('grid.col.key'),
+        headerTooltip: t('help.grid.col.key'),
+        width: 150,
+        cellClass: 'font-mono text-[11px] text-slate-500',
+        tips: { cell: (u, cut) => (cut ? { content: <span className="font-mono text-xs">{u.key}</span> } : undefined) },
+      },
+      {
+        ...textCol('source', t('grid.col.source', { lang: config.languages.source }), t('help.grid.col.source'), (u) => u.source, SourceCell),
+        tips: {
+          cell: (u, cut) => {
+            const hits = glossaryHits(useStore.getState().qa?.ctx.glossary, u).source;
+            if (!cut && hits.length === 0) return undefined;
+            return { content: <>{cut && <FullText text={u.source} />}<GlossaryList hits={hits} /></> };
+          },
+        },
+      },
+      ...config.languages.reference.map((r) => {
+        const cov = coverage?.find((c) => c.id === r.id);
+        const header = t('grid.col.ref', { id: r.id, lang: r.lang });
+        return textCol(
+          `ref:${r.id}`,
+          cov ? t('grid.col.refCoverage', { name: header, rows: n(cov.rows), total: n(cov.total) }) : header,
+          cov && cov.rows === 0 ? `${t('help.grid.col.ref', { id: r.id })} ${t('coverage.none', { id: r.id })}` : t('help.grid.col.ref', { id: r.id }),
+          (u) => u.refs[r.id],
+        );
+      }),
       ...config.bases.map((b) => textCol(`base:${b.name}`, t('grid.col.base', { name: b.name }), t('help.grid.col.base', { name: b.name }), (u) => u.bases[b.name])),
       ...(hasDrafts ? [textCol('mt:deepl', t('grid.col.deepl'), t('help.grid.col.deepl'), (u) => u.mt.deepl)] : []),
       {
@@ -118,20 +160,19 @@ export function useUnitColumns(o: ColumnOptions): ColDef<Unit>[] {
         editable: true,
         cellRenderer: TargetCell,
         cellClass: 'cursor-text',
-        cellEditor: 'agLargeTextCellEditor',
+        cellEditor: TargetEditor,
         cellEditorPopup: true,
-        cellEditorParams: { maxLength: 100_000, rows: 6, cols: 60 },
-        // Marked dirty from the value setter: it runs for every committed value, including a commit
-        // during teardown, when AG Grid no longer sends cellValueChanged (found in the M2 check).
+        cellEditorPopupPosition: 'under',
+        // Enter belongs to the editor (save, or a new line with Shift), not to the grid.
+        suppressKeyboardEvent: (p) => p.editing && p.event.key === 'Enter',
+        // Every change is one undoable step (M8 item 6).
         valueSetter: (p) => {
           const next = editTarget(p.data, String(p.newValue ?? ''));
           if (next === p.data) return false;
-          Object.assign(p.data, next);
-          const file = p.data.file;
-          queueMicrotask(() => onEdit(file));
+          useStore.getState().changeRows('edit', [{ file: p.data.file, unit: p.data, next }]);
           return true;
         },
-        tooltipValueGetter: (p) => (p.value as string) || p.data?.source,
+        tips: { cell: (u, cut) => (cut ? { content: u.target ? <FullText text={u.target} /> : <FullText text={u.source} ghost /> } : undefined) },
         flex: 1.4,
         minWidth: 200,
       },
@@ -142,6 +183,7 @@ export function useUnitColumns(o: ColumnOptions): ColDef<Unit>[] {
         headerTooltip: t('help.grid.col.status'),
         width: 128,
         cellRenderer: StatusCell,
+        tips: { cell: (u) => ({ content: t(`help.status.${u.status}`), variant: 'help' }) },
         editable: (p) => (p.data?.target ?? '') !== '',
         getQuickFilterText: (p) => t(`status.${p.value as Status}`),
         cellEditor: 'agSelectCellEditor',
@@ -149,12 +191,11 @@ export function useUnitColumns(o: ColumnOptions): ColDef<Unit>[] {
           values: [...new Set([p.data?.status, ...MANUAL_STATUSES].filter((s): s is Status => s !== undefined && s !== 'untranslated'))],
           formatValue: (v: Status) => t(`status.${v}`),
         }),
+        valueFormatter: (p) => (p.value ? t(`status.${p.value as Status}`) : ''),
         valueSetter: (p) => {
           const next = setStatus(p.data, p.newValue as Status);
           if (next === p.data) return false;
-          Object.assign(p.data, next);
-          const file = p.data.file;
-          queueMicrotask(() => onEdit(file));
+          useStore.getState().changeRows('status', [{ file: p.data.file, unit: p.data, next }]);
           return true;
         },
       },
@@ -165,8 +206,7 @@ export function useUnitColumns(o: ColumnOptions): ColDef<Unit>[] {
         width: 80,
         valueGetter: (p) => (p.data ? qaOf(p.data.file, p.data.key).length : 0),
         cellRenderer: QaCell,
-        tooltipValueGetter: (p) => (p.data && qaOf(p.data.file, p.data.key).length > 0 ? 'qa' : undefined),
-        tooltipComponent: QaTooltip,
+        tips: { cell: (u) => (qaOf(u.file, u.key).length > 0 ? { content: <QaTipBody unit={u} />, variant: 'rich' } : undefined) },
         filter: false,
       },
       {
@@ -175,11 +215,17 @@ export function useUnitColumns(o: ColumnOptions): ColDef<Unit>[] {
         headerTooltip: t('help.grid.col.change'),
         width: 118,
         valueGetter: (p) => (p.data ? changeLabel(t, p.data) : ''),
-        tooltipValueGetter: (p) => (p.data && renamedFrom(p.data) ? t('grid.wasKey', { key: renamedFrom(p.data)! }) : (p.data?.prevSource ?? '')),
+        tips: {
+          cell: (u) => {
+            const was = renamedFrom(u);
+            if (was !== undefined) return { content: t('grid.wasKey', { key: was }) };
+            return u.prevSource ? { content: <FullText text={u.prevSource} /> } : undefined;
+          },
+        },
         cellClass: 'text-xs text-slate-600',
       },
     ];
-  }, [t, qaOf, config, withFile, hasDrafts, onEdit]);
+  }, [t, n, qaOf, config, withFile, hasDrafts, coverage]);
 }
 
 /** The name of a column in the Columns menu. */
@@ -217,24 +263,47 @@ export function useHiddenColumns(project: string, view: ColumnView) {
   return { hidden, toggle };
 }
 
-export const withHidden = (cols: ColDef<Unit>[], hidden: ReadonlySet<string>) => cols.map((c) => ({ ...c, hide: hidden.has(c.colId!) }));
+/** Columns whose text can wrap (not the status chip or the Quality counts). */
+const NO_WRAP = new Set(['status', 'qa']);
+export const canWrap = (id: string) => !NO_WRAP.has(id);
 
-/** Checkboxes for showing and hiding columns, at a button or where a header was right-clicked. */
+/** The columns for AG Grid: hidden ones marked, wrapped ones with automatic row height (M8 item 4). */
+export function withLayout(cols: UnitCol[], hidden: ReadonlySet<string>, wrap: WrapPref): ColDef<Unit>[] {
+  return gridColumns(
+    cols.map((c) => {
+      const id = c.colId!;
+      const wrapped = canWrap(id) && (wrap.all || wrap.cols.includes(id));
+      // AG Grid measures automatic heights only for the rows it renders, so large files stay fast.
+      return { ...c, hide: hidden.has(id), wrapText: wrapped, autoHeight: wrapped };
+    }),
+  );
+}
+
+/** Checkboxes for showing, hiding and wrapping columns, at a button or where a header was right-clicked. */
 export function ColumnsMenu({
   columns,
   hidden,
   onToggle,
+  view,
   at,
   onClose,
 }: {
   columns: ColDef<Unit>[];
   hidden: ReadonlySet<string>;
   onToggle: (id: string) => void;
+  view: GridView;
   at: { x: number; y: number };
   onClose: () => void;
 }) {
   const { t } = useI18n();
+  const wrap = useUi((s) => s.wrap[view]);
+  const setWrapAll = useUi((s) => s.setWrapAll);
+  const toggleWrap = useUi((s) => s.toggleWrapColumn);
   const box = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ left: number; top: number } | undefined>();
+  useLayoutEffect(() => {
+    if (box.current) setPos(placeMenu(at, { width: box.current.offsetWidth, height: box.current.offsetHeight }, { width: window.innerWidth, height: window.innerHeight }));
+  }, [at]);
   useEffect(() => {
     const onDown = (e: MouseEvent) => box.current && !box.current.contains(e.target as Node) && onClose();
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
@@ -246,25 +315,47 @@ export function ColumnsMenu({
       window.removeEventListener('keydown', onKey);
     };
   }, [onClose]);
-  const left = Math.min(at.x, window.innerWidth - 240);
   return (
     <div
       ref={box}
       role="dialog"
       aria-label={t('columns.title')}
-      style={{ left, top: at.y }}
-      className="fixed z-50 w-56 rounded-lg bg-white p-2 text-sm shadow-lg ring-1 ring-slate-200"
+      style={{ left: pos?.left ?? 0, top: pos?.top ?? 0, visibility: pos ? 'visible' : 'hidden' }}
+      className="fixed z-50 max-h-[calc(100vh-16px)] w-72 overflow-y-auto rounded-lg bg-white p-2 text-sm shadow-lg ring-1 ring-slate-200"
     >
-      <p className="px-1 pb-1 text-[11px] font-medium uppercase tracking-wide text-slate-500">{t('columns.title')}</p>
+      <Tip text={t('help.columns.wrapAll')} block>
+        <label className="mb-1 flex items-center gap-2 rounded border-b border-slate-100 px-1 pb-1.5">
+          <input type="checkbox" checked={wrap.all} onChange={(e) => setWrapAll(view, e.target.checked)} />
+          {t('columns.wrapAll')}
+        </label>
+      </Tip>
+      <div className="flex items-center px-1 pb-1 text-[11px] font-medium uppercase tracking-wide text-slate-500">
+        <span className="flex-1">{t('columns.title')}</span>
+        <span>{t('columns.wrap')}</span>
+      </div>
       {columns.map((c) => {
         const id = c.colId!;
         return (
-          <Tip key={id} text={ALWAYS.has(id) ? t('help.columns.always') : t('help.grid.toggleColumn', { name: columnName(t, id) })} block>
-            <label className={`flex items-center gap-2 rounded px-1 py-0.5 ${ALWAYS.has(id) ? 'text-slate-400' : 'hover:bg-slate-50'}`}>
-              <input type="checkbox" checked={!hidden.has(id)} disabled={ALWAYS.has(id)} onChange={() => onToggle(id)} />
-              {id === 'target' ? t('grid.toggle.target') : columnName(t, id)}
-            </label>
-          </Tip>
+          <div key={id} className="flex items-center gap-2">
+            <Tip text={ALWAYS.has(id) ? t('help.columns.always') : t('help.grid.toggleColumn', { name: columnName(t, id) })} block>
+              <label className={`flex flex-1 items-center gap-2 rounded px-1 py-0.5 ${ALWAYS.has(id) ? 'text-slate-400' : 'hover:bg-slate-50'}`}>
+                <input type="checkbox" checked={!hidden.has(id)} disabled={ALWAYS.has(id)} onChange={() => onToggle(id)} />
+                {id === 'target' ? t('grid.toggle.target') : columnName(t, id)}
+              </label>
+            </Tip>
+            {canWrap(id) && (
+              <Tip text={t('help.columns.wrap', { name: columnName(t, id) })}>
+                <input
+                  type="checkbox"
+                  aria-label={t('columns.wrapColumn', { name: columnName(t, id) })}
+                  checked={wrap.all || wrap.cols.includes(id)}
+                  disabled={wrap.all}
+                  onChange={() => toggleWrap(view, id)}
+                  className="mr-2"
+                />
+              </Tip>
+            )}
+          </div>
         );
       })}
       <p className="px-1 pt-1 text-[11px] text-slate-500">{t('columns.note')}</p>
@@ -272,11 +363,11 @@ export function ColumnsMenu({
   );
 }
 
-/** The Columns button of a grid's toolbar; the same menu opens on a header right-click. */
-export function ColumnsButton({ onOpen }: { onOpen: (at: { x: number; y: number }) => void }) {
+/** The Columns button of a grid's toolbar; the same menu opens on a header right-click. It says how many columns are hidden. */
+export function ColumnsButton({ onOpen, hidden = 0 }: { onOpen: (at: { x: number; y: number }) => void; hidden?: number }) {
   const { t } = useI18n();
   return (
-    <Tip text={t('help.columns.button')}>
+    <Tip text={t('help.columns.button')} quiet={hidden === 0}>
       <button
         type="button"
         onClick={(e) => {
@@ -285,7 +376,7 @@ export function ColumnsButton({ onOpen }: { onOpen: (at: { x: number; y: number 
         }}
         className="rounded-md bg-white px-2 py-1 text-xs font-medium text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50"
       >
-        {t('columns.button')}
+        {hidden > 0 ? t('columns.buttonHidden', { count: hidden }) : t('columns.button')}
       </button>
     </Tip>
   );

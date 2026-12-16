@@ -312,6 +312,11 @@ export interface DeeplRunOptions {
   files?: string[];
   /** Sample mode: only the first N rows that need a request (§7 step 3: 20). */
   sample?: number;
+  /**
+   * Only these rows, as `file\u0000key` (M8 item 7: Translate from… on chosen rows). Chosen rows are
+   * sent even when the TM has an exact match: the user asked for a machine draft of them.
+   */
+  rows?: string[];
 }
 
 interface PlannedText {
@@ -416,10 +421,12 @@ export async function planDeepl(
   let projectRows = 0;
   let sampled = 0;
   const projectTexts = new Map<string, number>();
+  const chosen = options.rows ? new Set(options.rows) : undefined;
   for (const f of project.files) {
     for (const u of f.units) {
       if (u.status !== 'untranslated' || skipReason(u) !== undefined) continue;
-      if (extra.tm?.exact(u.source)) {
+      if (chosen && !chosen.has(`${f.path}\u0000${u.key}`)) continue;
+      if (!chosen && extra.tm?.exact(u.source)) {
         if (!files || files.has(f.path)) tmExact++;
         continue;
       }

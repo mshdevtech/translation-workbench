@@ -188,3 +188,11 @@ const devBackend: Backend = {
 };
 
 export const backend: Backend = isTauri() ? tauriBackend : devBackend;
+
+/** Sets the window title (M8 item 15): the document title in a browser, the native one in the app. */
+export function setWindowTitle(title: string): void {
+  if (document.title !== title) document.title = title;
+  if (isTauri()) {
+    void import('@tauri-apps/api/window').then(({ getCurrentWindow }) => getCurrentWindow().setTitle(title)).catch(() => undefined);
+  }
+}
