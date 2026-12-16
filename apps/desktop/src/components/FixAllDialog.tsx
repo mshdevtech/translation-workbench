@@ -6,6 +6,7 @@ import { FIXABLE_RULES, fixRow, type PlannedFix, qaKey, type Unit } from '@tw/co
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Rich, Tip, useI18n } from '../i18n/index.tsx';
 import { useStore } from '../store.ts';
+import { trapFocus } from './ConfirmDialog.tsx';
 import { shortName } from './FileList.tsx';
 import { SpacesShown } from './RowMenu.tsx';
 
@@ -73,6 +74,7 @@ export function FixAllDialog({ rows, scope, onClose }: { rows: readonly Unit[]; 
         aria-labelledby="fixall-title"
         className="flex max-h-[calc(100vh-32px)] w-full max-w-3xl flex-col rounded-xl bg-white p-5 shadow-xl ring-1 ring-slate-200"
         onMouseDown={(e) => e.stopPropagation()}
+        onKeyDown={trapFocus}
       >
         <h2 id="fixall-title" className="text-base font-semibold text-slate-900">
           {t(`fixAll.title.${scope}`)}

@@ -103,7 +103,7 @@ function MenuList({ items, onDone, onSide }: { items: Command[]; onDone: () => v
     <div
       ref={list}
       role="menu"
-      className="absolute left-0 top-full z-50 mt-1 min-w-72 rounded-lg bg-white py-1 shadow-lg ring-1 ring-slate-200"
+      className="absolute left-0 top-full z-50 mt-1 max-h-[calc(100vh-48px)] min-w-72 overflow-y-auto rounded-lg bg-white py-1 shadow-lg ring-1 ring-slate-200"
       onKeyDown={(e) => {
         if (e.key === 'ArrowDown') (e.preventDefault(), focusNext(1));
         if (e.key === 'ArrowUp') (e.preventDefault(), focusNext(-1));

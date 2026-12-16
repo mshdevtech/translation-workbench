@@ -477,6 +477,8 @@ mod tests {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        // Size, position and maximized state are remembered between runs (M8 item 15).
+        .plugin(tauri_plugin_window_state::Builder::default().build())
         .manage(ProjectRoot::default())
         .manage(ExternalRoot::default())
         .invoke_handler(tauri::generate_handler![

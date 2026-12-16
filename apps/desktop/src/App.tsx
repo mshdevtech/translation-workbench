@@ -7,6 +7,8 @@ import { ConfirmDialog } from './components/ConfirmDialog.tsx';
 import { DeeplPanel } from './components/DeeplPanel.tsx';
 import { FileList, Progress, shortName } from './components/FileList.tsx';
 import { FixAllDialog } from './components/FixAllDialog.tsx';
+import { ResetDialog } from './components/ResetDialog.tsx';
+import { setWindowTitle } from './backend.ts';
 import { ResizeHandle } from './components/ResizeHandle.tsx';
 import { filterLabel } from './components/filters.ts';
 import { FIND_EVENT, Grid, NEXT_FLAGGED_EVENT } from './components/Grid.tsx';
@@ -257,12 +259,14 @@ function ImportPanel({ project, newFiles, onClose }: { project: Project; newFile
             {t('import.markReviewed')}
           </label>
         </Tip>
-        <Button primary disabled={!base || running !== undefined} onClick={() => void runImport(base, reviewed).then(onClose)} help={t('help.import.run')}>
-          {running === 'import' ? t('import.importing') : t('import.run')}
-        </Button>
-        <Button onClick={onClose} help={t('help.import.cancel')}>
-          {t('common.cancel')}
-        </Button>
+        <span className="ml-auto flex gap-2">
+          <Button onClick={onClose} help={t('help.import.cancel')}>
+            {t('common.cancel')}
+          </Button>
+          <Button primary disabled={!base || running !== undefined} onClick={() => void runImport(base, reviewed).then(onClose)} help={t('help.import.run')}>
+            {running === 'import' ? t('import.importing') : t('import.run')}
+          </Button>
+        </span>
       </div>
     </section>
   );
@@ -337,6 +341,7 @@ function WorkspaceReady({ project }: { project: Project }) {
   const undoStack = useStore((s) => s.undoStack);
   const undo = useStore((s) => s.undo);
   const lastStep = undoStack.at(-1);
+  const [resetOpen, setResetOpen] = useState(false);
   const [fixAll, setFixAll] = useState<{ rows: Unit[]; scope: 'project' | 'list' | 'file' } | undefined>();
   const ui = useUi();
   const place = usePlace();
@@ -475,6 +480,7 @@ function WorkspaceReady({ project }: { project: Project }) {
     { id: 'back', menu: 'view', separator: true, label: t('menu.view.back'), help: t('help.menu.view.back'), shortcut: 'Alt+Left', disabled: !canBack(ui.history), run: ui.back },
     { id: 'forward', menu: 'view', label: t('menu.view.forward'), help: t('help.menu.view.forward'), shortcut: 'Alt+Right', disabled: !canForward(ui.history), run: ui.forward },
     // Help
+    { id: 'reset', menu: 'tools', tip: true, label: t('menu.tools.reset'), help: t('help.menu.tools.reset'), run: () => setResetOpen(true) },
     { id: 'guide', menu: 'help', label: t('menu.help.guide'), help: t('help.guide.open'), shortcut: 'F1', run: () => ui.setGuideOpen(true) },
     { id: 'checklist', menu: 'help', label: t('menu.help.checklist'), help: t('help.menu.help.checklist'), run: () => ui.go('home') },
   ];
@@ -493,6 +499,10 @@ function WorkspaceReady({ project }: { project: Project }) {
   };
 
   const crumbs = [view === 'translate' && ui.kind === 'lua' ? t('nav.lua') : t(`nav.${view}`)];
+  // The window title names the project and the view (M8 item 15).
+  useEffect(() => {
+    setWindowTitle(t('window.title', { project: project.config.game, view: crumbs[0] ?? '' }));
+  });
   if (view === 'translate' && file) crumbs.push(shortName(file.path).name);
   if ((view === 'queue' || view === 'qa') && place.filter) {
     crumbs.push(place.filter.startsWith('rule:') ? t(`qa.rule.${place.filter.slice(5)}`) : filterLabel(t, place.filter));
@@ -504,7 +514,7 @@ function WorkspaceReady({ project }: { project: Project }) {
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-2 pt-1">
           <MenuBar commands={commands} />
           <div className="min-w-0 border-l border-slate-200 pl-3">
-            <h1 className="truncate text-sm font-semibold text-slate-900" title={root}>
+            <h1 className="truncate text-sm font-semibold text-slate-900">
               {project.config.game}
             </h1>
             <p className="text-[11px] text-slate-500">
@@ -576,6 +586,7 @@ function WorkspaceReady({ project }: { project: Project }) {
         </div>
       </header>
       {ui.guideOpen && <HelpGuide onClose={() => ui.setGuideOpen(false)} />}
+      {resetOpen && <ResetDialog name={project.config.game} onClose={() => setResetOpen(false)} />}
       {fixAll && <FixAllDialog rows={fixAll.rows} scope={fixAll.scope} onClose={() => setFixAll(undefined)} />}
       {confirmRenames && (
         <ConfirmDialog
