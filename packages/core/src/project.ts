@@ -15,7 +15,7 @@ import { knownRuleIds } from './qa.ts';
 import { EMPTY_STYLE, parseStyleYaml, STYLE_FILE, StyleError, type StyleConfig } from './style.ts';
 import { sourceHash } from './hash.ts';
 import { buildKeyIndex } from './keyindex.ts';
-import { alignToSource, positionalScope, scopeCounts } from './align.ts';
+import { alignToSource, scopeCounts } from './align.ts';
 import type { SourceRow, Status, Unit } from './model.ts';
 import { isStoredFlag, readWorkFile, type WorkRow, writeWorkFile } from './workfile.ts';
 
