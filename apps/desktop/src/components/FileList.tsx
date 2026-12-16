@@ -1,7 +1,12 @@
+// The file list of the Translate view (§8 "Navigation and layout", M7 items 3 and 8): the files of
+// one kind (text tables or Lua scripts), by default only those that need work, with search,
+// a filter, and done/total per file. Files with no text rows (0/0) only show when asked for.
 import { fileProgress, type ProjectFile } from '@tw/core';
-import { useMemo, useState } from 'react';
-import { Tip, useI18n } from '../i18n/index.tsx';
+import { useEffect, useMemo } from 'react';
+import { PanelHelp, Tip, useI18n } from '../i18n/index.tsx';
+import { FILE_FILTERS, FILE_KINDS, type FileFilter, fileStats, filterFiles, kindCounts, kindOf } from '../logic/files.ts';
 import { useStore } from '../store.ts';
+import { useUi } from '../ui.ts';
 
 /** "text/db/names.loc.tsv" → "names", with the folder shown dimmed when it is not text/db. */
 export function shortName(path: string): { name: string; dir: string } {
@@ -19,41 +24,114 @@ export function Progress({ done, total }: { done: number; total: number }) {
   );
 }
 
+/** Text tables | Lua scripts, with the number of files that hold text (item 8). */
+export function KindSwitch({ files }: { files: readonly ProjectFile[] }) {
+  const { t, n } = useI18n();
+  const kind = useUi((s) => s.kind);
+  const setKind = useUi((s) => s.setKind);
+  const counts = useMemo(() => kindCounts(files), [files]);
+  return (
+    <div role="radiogroup" aria-label={t('files.kindLabel')} className="flex rounded-md bg-slate-200/70 p-0.5 text-xs">
+      {FILE_KINDS.map((k) => (
+        <Tip key={k} text={t(`help.files.kind.${k}`)} block>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={kind === k}
+            disabled={counts[k] === 0 && kind !== k}
+            onClick={() => setKind(k)}
+            className={`w-full rounded px-2 py-1 font-medium disabled:opacity-40 ${kind === k ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
+          >
+            {t(`files.kind.${k}`)} <span className="tabular-nums text-slate-500">{n(counts[k])}</span>
+          </button>
+        </Tip>
+      ))}
+    </div>
+  );
+}
+
 export function FileList({ files }: { files: ProjectFile[] }) {
   const { t, n } = useI18n();
   const selected = useStore((s) => s.selected);
   const select = useStore((s) => s.select);
   const dirty = useStore((s) => s.dirty);
-  useStore((s) => s.version); // re-render progress after edits
-  const [filter, setFilter] = useState('');
+  const qaOf = useStore((s) => s.qaOf);
+  const qa = useStore((s) => s.qa);
+  const version = useStore((s) => s.version); // re-count after edits
+  const { kind, fileFilter, showEmpty, fileSearch, setFileFilter, setShowEmpty, setFileSearch } = useUi();
 
-  const shown = useMemo(() => {
-    const f = filter.trim().toLowerCase();
-    return f ? files.filter((x) => x.path.toLowerCase().includes(f)) : files;
-  }, [files, filter]);
+  const stats = useMemo(() => {
+    const cache = new Map(files.map((f) => [f, fileStats(f, (u) => qaOf(f.path, u.key))]));
+    return (f: ProjectFile) => cache.get(f)!;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [files, version, qa, qaOf]);
+  const ofKind = useMemo(() => files.filter((f) => kindOf(f) === kind && f.units.length > 0), [files, kind]);
+  const shown = useMemo(() => filterFiles(files, { kind, filter: fileFilter, showEmpty, search: fileSearch }, stats), [files, kind, fileFilter, showEmpty, fileSearch, stats]);
+
+  // Switching the kind opens a file of that kind (the grid always shows the chosen file).
+  useEffect(() => {
+    const cur = files.find((f) => f.path === selected);
+    if (cur && kindOf(cur) === kind) return;
+    const first = shown[0] ?? ofKind[0];
+    if (first) select(first.path);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [kind]);
 
   return (
-    <aside className="flex h-full min-h-0 w-72 shrink-0 flex-col border-r border-slate-200 bg-slate-50">
-      <div className="border-b border-slate-200 p-2">
+    <aside className="flex h-full min-h-0 w-72 shrink-0 flex-col border-r border-slate-200 bg-slate-50" aria-label={t('files.title')}>
+      <div className="space-y-2 border-b border-slate-200 p-2">
+        <div className="flex items-center gap-1.5">
+          <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-600">{t('files.title')}</h2>
+          <PanelHelp text={t('help.files.panel')} label={t('common.whatIsThis')} />
+        </div>
+        <KindSwitch files={files} />
         <Tip text={t('help.files.filter')} block>
           <input
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            placeholder={t('files.filterPlaceholder', { count: files.length })}
+            value={fileSearch}
+            onChange={(e) => setFileSearch(e.target.value)}
+            placeholder={t('files.filterPlaceholder', { count: ofKind.length })}
             aria-label={t('files.filterLabel')}
             className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
           />
         </Tip>
+        <div className="flex items-center gap-2">
+          <Tip text={t(`help.files.show.${fileFilter}`)} block>
+            <select
+              value={fileFilter}
+              onChange={(e) => setFileFilter(e.target.value as FileFilter)}
+              aria-label={t('files.showLabel')}
+              className="w-full rounded-md border border-slate-300 bg-white px-2 py-1 text-xs outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+            >
+              {FILE_FILTERS.map((f) => (
+                <option key={f} value={f}>
+                  {t(`files.show.${f}`)}
+                </option>
+              ))}
+            </select>
+          </Tip>
+          {fileFilter === 'all' && (
+            <Tip text={t('help.files.showEmpty')} align="end">
+              <label className="flex shrink-0 items-center gap-1 text-[11px] text-slate-600">
+                <input type="checkbox" checked={showEmpty} onChange={(e) => setShowEmpty(e.target.checked)} />
+                {t('files.showEmpty')}
+              </label>
+            </Tip>
+          )}
+        </div>
+        <p className="text-[11px] text-slate-500" role="status">
+          {t('files.showing', { shown: n(shown.length), total: n(ofKind.length) })}
+        </p>
       </div>
+      {shown.length === 0 && <p className="p-3 text-xs text-slate-500">{fileFilter === 'needs-work' ? t('files.noneNeedWork') : t('files.none')}</p>}
       <ul className="min-h-0 flex-1 overflow-y-auto py-1" aria-label={t('files.listLabel')}>
         {shown.map((f) => {
           const { total, translated } = fileProgress(f);
-          const review = f.units.filter((u) => u.status === 'needs-review').length;
+          const st = stats(f);
           const { name, dir } = shortName(f.path);
           const active = f.path === selected;
           return (
             <li key={f.path}>
-              <Tip text={t('help.files.item', { path: f.path, translated, total, review })} block>
+              <Tip text={t('help.files.item', { path: f.path, translated, total, review: st.review, flagged: st.flagged, untranslated: st.untranslated })} block>
                 <button
                   type="button"
                   onClick={() => select(f.path)}
@@ -70,8 +148,17 @@ export function FileList({ files }: { files: ProjectFile[] }) {
                         </span>
                       )}
                     </span>
-                    <span className="flex shrink-0 items-center gap-1.5 font-mono text-[11px] tabular-nums text-slate-500">
-                      {review > 0 && <span className="rounded-full bg-rose-100 px-1.5 text-rose-700">{n(review)}</span>}
+                    <span className="flex shrink-0 items-center gap-1 font-mono text-[11px] tabular-nums text-slate-500">
+                      {st.review > 0 && (
+                        <span className="rounded-full bg-rose-100 px-1.5 text-rose-700" aria-label={t('files.reviewCount', { count: st.review })}>
+                          {n(st.review)}
+                        </span>
+                      )}
+                      {st.flagged > 0 && (
+                        <span className="rounded-full bg-amber-100 px-1.5 text-amber-800" aria-label={t('files.flaggedCount', { count: st.flagged })}>
+                          {n(st.flagged)}
+                        </span>
+                      )}
                       {n(translated)}/{n(total)}
                     </span>
                   </div>

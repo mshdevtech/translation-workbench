@@ -4,56 +4,41 @@
 // focused row's source change.
 import {
   acceptRow,
-  editTarget,
   inReview,
   type ProjectConfig,
   type ProjectFile,
-  setStatus,
-  type Status,
   type Unit,
   useSuggestion,
 } from '@tw/core';
 import {
   AllCommunityModule,
   type CellValueChangedEvent,
-  type ColDef,
   type GridApi,
   type IRowNode,
   ModuleRegistry,
   themeQuartz,
 } from 'ag-grid-community';
 import { AgGridReact } from 'ag-grid-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { type Params, Rich, Tip, useI18n } from '../i18n/index.tsx';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Rich, Tip, useI18n } from '../i18n/index.tsx';
 import { useStore } from '../store.ts';
 import { agLocaleText } from './agLocale.ts';
-import { FILTERS, filterHelp, filterLabel, isFuzzyFlag } from './filters.ts';
-import { QaCell, SourceCell, StatusCell, TargetCell, TextCell } from './cells.tsx';
+import { FILTERS, filterHelp, filterLabel } from './filters.ts';
+import { nextMatch, rowFlagged } from '../logic/files.ts';
+import { ColumnsButton, ColumnsMenu, useHiddenColumns, useUnitColumns, withHidden } from './columns.tsx';
+import { useRowMenu } from './RowMenu.tsx';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
-import { DiffPanel, renamedFrom } from './DiffPanel.tsx';
+import { DiffPanel } from './DiffPanel.tsx';
 import { DraftPanel } from './DraftPanel.tsx';
 import { QaPanel } from './QaPanel.tsx';
 import { TmPanel } from './TmPanel.tsx';
 
-type T = (key: string, params?: Params) => string;
-
-function changeLabel(t: T, u: Unit): string {
-  const fz = u.flags.find(isFuzzyFlag);
-  if (fz) {
-    const label = fz.includes(':') ? t('change.fuzzyPct', { pct: Math.floor(Number(fz.slice(6)) * 100) }) : t('change.fuzzy');
-    return u.flags.includes('numbers-differ') ? `${label} #` : label;
-  }
-  if (u.flags.includes('choose')) return t('change.choose');
-  if (u.flags.includes('keep-as-is')) return t('change.keep');
-  if (renamedFrom(u) !== undefined) return t('change.renamed');
-  if (u.flags.includes('source-whitespace')) return t('change.whitespace');
-  if (u.flags.includes('source-changed')) return t('change.outside');
-  if (u.prevSource !== '') return t('change.changed');
-  return '';
-}
-
-
 ModuleRegistry.registerModules([AllCommunityModule]);
+
+/** Sent by Edit → Find in this file. */
+export const FIND_EVENT = 'tw:find';
+/** Check → Next/Previous flagged row (Alt+Down, Alt+Up): `detail` is 1 or -1. */
+export const NEXT_FLAGGED_EVENT = 'tw:next-flagged';
 
 export const gridTheme = themeQuartz.withParams({
   fontSize: 13,
@@ -65,17 +50,6 @@ export const gridTheme = themeQuartz.withParams({
   selectedRowBackgroundColor: '#e0f2fe',
   accentColor: '#2563eb',
 });
-
-const MANUAL_STATUSES: Status[] = ['edited', 'reviewed', 'needs-review'];
-const HIDDEN_KEY = 'tw.hiddenColumns';
-
-function loadHidden(): Set<string> {
-  try {
-    return new Set(JSON.parse(localStorage.getItem(HIDDEN_KEY) ?? '[]') as string[]);
-  } catch {
-    return new Set();
-  }
-}
 
 export function Grid({
   file,
@@ -91,13 +65,12 @@ export function Grid({
   /** A row to scroll to and focus (opened from the Global queue); a new nonce jumps again. */
   focus?: { key: string; nonce: number } | undefined;
 }) {
-  const { t, n, m, lang } = useI18n();
+  const { t, n, lang } = useI18n();
   const qaOf = useStore((s) => s.qaOf);
   const qa = useStore((s) => s.qa);
   const localeText = useMemo(() => agLocaleText(t), [t]);
   const changed = useStore((s) => s.changed);
   const [search, setSearch] = useState('');
-  const [hidden, setHidden] = useState(loadHidden);
   const [focused, setFocused] = useState<Unit | undefined>();
   const [tick, rerender] = useState(0);
   const [gridReady, setGridReady] = useState(false);
@@ -117,22 +90,47 @@ export function Grid({
   const searchRef = useRef<HTMLInputElement>(null);
   const filterRef = useRef(filter);
   filterRef.current = filter;
+  const qaOfRef = useRef(qaOf);
+  qaOfRef.current = qaOf;
+  const fileRef = useRef(file);
+  fileRef.current = file;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
-        e.preventDefault();
-        searchRef.current?.focus();
-        searchRef.current?.select();
-      }
       // §8: Ctrl+Enter takes the draft of the focused row (not while a cell is being edited).
       if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && focusedRef.current?.mt.deepl && (apiRef.current?.getEditingCells().length ?? 0) === 0) {
         e.preventDefault();
         takeDrafts([focusedRef.current]);
       }
     };
+    // Edit → Find in this file (Ctrl+F) asks the grid to focus its search box.
+    const onFind = () => {
+      searchRef.current?.focus();
+      searchRef.current?.select();
+    };
+    // §8: Alt+Down jumps to the next row with a QA finding or a flag, Alt+Up to the previous one,
+    // in the order the grid shows them, wrapping round.
+    const onNext = (e: Event) => {
+      const api = apiRef.current;
+      if (!api) return;
+      const step = (e as CustomEvent<1 | -1>).detail === -1 ? -1 : 1;
+      api.stopEditing();
+      const rows: Unit[] = [];
+      api.forEachNodeAfterFilterAndSort((node) => node.data && rows.push(node.data));
+      const from = api.getFocusedCell()?.rowIndex ?? -1;
+      const at = nextMatch(rows.length, from, step, (i) => rowFlagged(rows[i]!, qaOfRef.current(fileRef.current.path, rows[i]!.key)));
+      if (at < 0) return;
+      api.ensureIndexVisible(at, 'middle');
+      api.setFocusedCell(at, 'target');
+    };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener(FIND_EVENT, onFind);
+    window.addEventListener(NEXT_FLAGGED_EVENT, onNext);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener(FIND_EVENT, onFind);
+      window.removeEventListener(NEXT_FLAGGED_EVENT, onNext);
+    };
   }, []);
 
   // Commit an open editor before this grid goes away (file switch), while its events still work.
@@ -151,120 +149,27 @@ export function Grid({
   };
   useEffect(() => () => apiRef.current?.stopEditing(false), []);
 
-  const columns = useMemo(() => {
-    // Mark the file dirty from the value setter: it runs for every committed value, including a
-    // commit during teardown, when AG Grid no longer dispatches cellValueChanged. (Found in the
-    // M2 browser check: 3 of 10 edits were exported but never autosaved.)
-    const markDirty = () => queueMicrotask(() => changed(file.path));
-    const textCol = (id: string, header: string, help: string, get: (u: Unit) => string | undefined, renderer = TextCell): ColDef<Unit> => ({
-      colId: id,
-      headerName: header,
-      headerTooltip: help,
-      valueGetter: (p) => (p.data ? (get(p.data) ?? '') : ''),
-      cellRenderer: renderer,
-      tooltipValueGetter: (p) => p.value as string,
-      flex: 1,
-      minWidth: 160,
-    });
-    const all: ColDef<Unit>[] = [
-      {
-        colId: 'key',
-        field: 'key',
-        headerName: t('grid.col.key'),
-        headerTooltip: t('help.grid.col.key'),
-        width: 150,
-        tooltipField: 'key',
-        cellClass: 'font-mono text-[11px] text-slate-500',
-      },
-      textCol('source', t('grid.col.source', { lang: config.languages.source }), t('help.grid.col.source'), (u) => u.source, SourceCell),
-      ...config.languages.reference.map((r) =>
-        textCol(`ref:${r.id}`, t('grid.col.ref', { id: r.id, lang: r.lang }), t('help.grid.col.ref', { id: r.id }), (u) => u.refs[r.id]),
-      ),
-      ...config.bases.map((b) => textCol(`base:${b.name}`, t('grid.col.base', { name: b.name }), t('help.grid.col.base', { name: b.name }), (u) => u.bases[b.name])),
-      ...(hasDrafts ? [textCol('mt:deepl', t('grid.col.deepl'), t('help.grid.col.deepl'), (u) => u.mt.deepl)] : []),
-      {
-        colId: 'target',
-        field: 'target',
-        headerName: t('grid.col.target', { lang: config.languages.target }),
-        headerTooltip: t('help.grid.col.target'),
-        editable: true,
-        cellRenderer: TargetCell,
-        cellClass: 'cursor-text',
-        cellEditor: 'agLargeTextCellEditor',
-        cellEditorPopup: true,
-        cellEditorParams: { maxLength: 100_000, rows: 6, cols: 60 },
-        valueSetter: (p) => {
-          const next = editTarget(p.data, String(p.newValue ?? ''));
-          if (next === p.data) return false;
-          Object.assign(p.data, next);
-          markDirty();
-          return true;
-        },
-        tooltipValueGetter: (p) => (p.value as string) || p.data?.source,
-        flex: 1.4,
-        minWidth: 200,
-      },
-      {
-        colId: 'status',
-        field: 'status',
-        headerName: t('grid.col.status'),
-        headerTooltip: t('help.grid.col.status'),
-        width: 128,
-        cellRenderer: StatusCell,
-        editable: (p) => (p.data?.target ?? '') !== '',
-        getQuickFilterText: (p) => t(`status.${p.value as Status}`),
-        cellEditor: 'agSelectCellEditor',
-        cellEditorParams: (p: { data?: Unit }) => ({
-          values: [...new Set([p.data?.status, ...MANUAL_STATUSES].filter((s): s is Status => s !== undefined && s !== 'untranslated'))],
-          formatValue: (v: Status) => t(`status.${v}`),
-        }),
-        valueSetter: (p) => {
-          const next = setStatus(p.data, p.newValue as Status);
-          if (next === p.data) return false;
-          Object.assign(p.data, next);
-          markDirty();
-          return true;
-        },
-      },
-      {
-        colId: 'qa',
-        headerName: t('grid.col.qa'),
-        headerTooltip: t('help.grid.col.qa'),
-        width: 76,
-        valueGetter: (p) => (p.data ? qaOf(p.data.file, p.data.key).length : 0),
-        cellRenderer: QaCell,
-        tooltipValueGetter: (p) =>
-          p.data
-            ? qaOf(p.data.file, p.data.key)
-                .map((i) => m({ code: `qa.${i.rule}`, params: i.params }))
-                .join('\n') || undefined
-            : undefined,
-        filter: false,
-      },
-      {
-        colId: 'change',
-        headerName: t('grid.col.change'),
-        headerTooltip: t('help.grid.col.change'),
-        width: 118,
-        valueGetter: (p) => (p.data ? changeLabel(t, p.data) : ''),
-        tooltipValueGetter: (p) => (p.data && renamedFrom(p.data) ? t('grid.wasKey', { key: renamedFrom(p.data)! }) : (p.data?.prevSource ?? '')),
-        cellClass: 'text-xs text-slate-600',
-      },
-    ];
-    return all.map((c) => ({ ...c, hide: hidden.has(c.colId!) }));
-  }, [config, hidden, changed, file.path, t, m, qaOf, hasDrafts]);
-
-  const toggle = (id: string) => {
-    const next = new Set(hidden);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    setHidden(next);
-    try {
-      localStorage.setItem(HIDDEN_KEY, JSON.stringify([...next]));
-    } catch {
-      /* not remembered: fine */
-    }
-  };
+  const project = useStore((s) => s.root) ?? '';
+  const onEdit = useCallback((path: string) => changed(path), [changed]);
+  const allColumns = useUnitColumns({ config, withFile: false, hasDrafts, onEdit });
+  const { hidden, toggle } = useHiddenColumns(project, 'translate');
+  const columns = useMemo(() => withHidden(allColumns, hidden), [allColumns, hidden]);
+  const [columnsAt, setColumnsAt] = useState<{ x: number; y: number } | undefined>();
+  const closeColumns = useCallback(() => setColumnsAt(undefined), []);
+  const rowMenu = useRowMenu({
+    scopeName: 'file',
+    scopeRows: () => file.units,
+    selectedRows: () => apiRef.current?.getSelectedRows() ?? [],
+    refresh: () => {
+      apiRef.current?.refreshCells({ force: true });
+      apiRef.current?.onFilterChanged();
+      rerender((x) => x + 1);
+    },
+  });
+  // Rows changed elsewhere (a fix, its undo, a bulk action) show at once.
+  useEffect(() => {
+    apiRef.current?.refreshCells({ force: true });
+  }, [version]);
 
   // Display only: the status chip and change column of the edited row follow the new target.
   const onChanged = (e: CellValueChangedEvent<Unit>) => {
@@ -414,35 +319,16 @@ export function Grid({
             </button>
           </Tip>
         </div>
-        <div className="flex flex-wrap items-center gap-1 text-xs text-slate-600" role="group" aria-label={t('grid.columnsLabel')}>
-          <span className="mr-1 text-slate-400">{t('grid.columns')}</span>
-          {columns
-            .filter((c) => c.colId !== 'target')
-            .map((c) => {
-              const id = c.colId!;
-              const name = id.startsWith('ref:')
-                ? id.slice(4)
-                : id.startsWith('base:')
-                  ? t('grid.toggle.base', { name: id.slice(5) })
-                  : id === 'mt:deepl'
-                    ? t('grid.toggle.deepl')
-                    : t(`grid.toggle.${id}`);
-              return (
-                <Tip key={id} text={t('help.grid.toggleColumn', { name })}>
-                  <button
-                    type="button"
-                    onClick={() => toggle(id)}
-                    aria-pressed={!c.hide}
-                    className={`rounded px-1.5 py-0.5 ring-1 ring-inset ${c.hide ? 'text-slate-400 ring-slate-200' : 'bg-slate-100 text-slate-700 ring-slate-300'}`}
-                  >
-                    {name}
-                  </button>
-                </Tip>
-              );
-            })}
-        </div>
+        <ColumnsButton onOpen={setColumnsAt} />
       </div>
-      <div className="min-h-0 flex-1">
+      <div
+        className="min-h-0 flex-1"
+        onContextMenu={(e) => {
+          if (!(e.target as HTMLElement).closest('.ag-header')) return;
+          e.preventDefault();
+          setColumnsAt({ x: e.clientX, y: e.clientY });
+        }}
+      >
         <AgGridReact<Unit>
           key={lang}
           localeText={localeText}
@@ -458,6 +344,8 @@ export function Grid({
           stopEditingWhenCellsLoseFocus
           tooltipShowDelay={600}
           onCellValueChanged={onChanged}
+          preventDefaultOnContextMenu
+          onCellContextMenu={rowMenu.onCellContextMenu}
           onGridReady={(e) => {
             apiRef.current = e.api;
             setGridReady(true);
@@ -476,6 +364,8 @@ export function Grid({
           }}
         />
       </div>
+      {columnsAt && <ColumnsMenu columns={allColumns} hidden={hidden} onToggle={toggle} at={columnsAt} onClose={closeColumns} />}
+      {rowMenu.element}
       {focused && <QaPanel unit={focused} />}
       {focused?.mt.deepl && <DraftPanel unit={focused} onTake={() => takeDrafts([focused])} />}
       {focused && inReview(focused) && <DiffPanel unit={focused} onAccept={accept} />}

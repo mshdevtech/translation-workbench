@@ -5,6 +5,99 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 
 ---
 
+## 2026-12-16 · M7 items 1 to 8: navigation and layout
+
+**Status: decided** (within §8; SPEC §8 gained the subsection "Navigation and layout"; §3 to §5 unchanged).
+
+- **Item 1, menu bar.** Commands are defined once (`Command` in `MenuBar.tsx`) and drive both the menus and the global shortcuts, so a menu entry and its shortcut cannot drift apart. Shortcuts are ignored while a modal dialog is open. The toolbar keeps QA, Find and replace, DeepL and Export.
+- **Item 2, Global queue lost the reference columns. Root cause:** `QueuePanel` had its own hard-coded column list (file, key, source, target, status), written before references and bases existed, so it never showed them. **Fix:** one column builder (`useUnitColumns` in `columns.tsx`) for the Translate grid, the queue and the QA view. Hidden columns are stored per project and per view in local storage (`tw.p:<project>:columns.<view>`); the old global `tw.hiddenColumns` is read once as the Translate view's default.
+- **Item 3, file list.** The default filter is Needs work: untranslated rows (except skipped and keep-as-is), rows to review, machine drafts, QA findings or flags. Files with no rows are hidden unless All files and Show empty are both on, so the default view never shows 0/0.
+- **Item 4, checklist.** States are computed from the loaded project and QA, plus two stored dates (`prepared.at`, `exported.at`) and the last edit time; nothing new goes into the work files. The base step is "needs attention" when files were added after the first import (the Lua scripts in the test project).
+- **Item 5, navigation.** History holds up to 100 places (view plus filter); changing only the filter of the current view replaces the entry rather than adding one.
+- **Item 6, QA.** A custom AG Grid tooltip on the QA cell shows rule name, severity, message, explanation and the safe fix text. The QA view uses the shared columns, so references are visible.
+- **Item 7, safe fixes.** Core `qafix.ts` (pure, tested): a fix is offered only if, after applying it, markup is identical, the rule passes and no other rule newly fails. Fixable rules: space-leading, space-trailing, space-double (only if the source has no double spaces), ellipsis, dash, apostrophe, forbidden (only the exact listed form with a single replacement, case kept) and uk.mixed-script (only when every Latin letter has a Cyrillic twin). Not fixable, so no menu entry: markup, empty, same-as-source, length, glossary, quotes, uk.russian-letters. Fixed rows become `edited`. A row that changed after the preview is skipped. Undo restores target, status, origin and flags of every row of the last fix.
+- **Item 8, ".loc.tsv files missing". Root cause:** the file list is sorted by path, and the 156 Lua files under `campaigns/` and `lua_scripts/` sort before every `text/…` table, many of them 0/0. The text tables were loaded but pushed far down the list. **Fix:** the Text tables | Lua scripts switch with counts, Text tables chosen by default, empty files hidden; covered by `test/files.test.ts`.
+
+- **Alt+Down / Alt+Up** (§8 Keyboard): next or previous row with a QA finding or a flag other than keep-as-is, in the grid's current order, wrapping round (`nextMatch`, `rowFlagged` in `logic/files.ts`, tested). Also in Check → Next/Previous flagged row.
+- **Lua scripts in the left navigation:** an entry of its own that opens Translate with the Lua file list; Translate opens the text tables. Not a separate view with its own code: the file list and grid are the same.
+
+**Not done in M7:**
+
+- The Glossary view is read only; the glossary is edited in `glossary.tsv`.
+- The `ChangeCampaignMenu` false pairing from item 0 stays open.
+
+## 2026-12-15 · M7 item 0: Russian Lua text unrelated to the English
+
+**Finding: (a) and (b) together, not (c).**
+
+- **(b) is true:** the mod's Russian Lua in `refs/ru` was made from the **older** English, not from the current `sources/en`. In the files where they differ, the Russian scopes line up with `versions/2025-08`, not with the current source. The Ukrainian base was made from the same older version (`made_from: 2025-08`).
+- **(a) is true because of (b):**
+  - strings in Lua code are keyed by their function and order (`Add_Pope_Favour_Listeners#6`; decided in M6);
+  - references and the base column were joined to the source **by plain key**, with no check that the order still means the same line;
+  - when the new English added lines to a function, every later `#n` pointed at another line.
+
+  First import already had a guard (`misaligned`), so the Ukrainian **target** stayed right. The **reference column** (and the base column) did not.
+- **(c) is false:** where the order lines up, the Russian is a translation of the same English line.
+
+**Measured on the real data:**
+
+| What | Count |
+| --- | --- |
+| Lua files in `sources/en` | 156 |
+| Russian Lua files in `refs/ru` | 63: 53 with an English file, 10 Russian-only (story_baghdad, story_conclave and others; never shown) |
+| Russian rows sharing a key with the English | 12,683, of which 12,471 keyed by table path (stable) and 217 by order |
+| Shifted rows | 16, in 3 files |
+
+The shifted files:
+- `mechanics_pope_favour.lua`: the scope `Add_Pope_Favour_Listeners` holds 9 strings in English now, 7 in 2025-08, and 7 in Russian and Ukrainian;
+- `mechanics_pope_ui.lua`;
+- `frontend_scripted.lua`.
+
+Example before the fix, key `Add_Pope_Favour_Listeners#6`:
+- the English row was "(X) - There is a Pope (the Apostolic See is vacant).";
+- the Russian column showed "Результат: Получение …", which is the Russian for the **8th** line, "Effects: Recieve …".
+
+**Fix** (`packages/core/src/align.ts`, used by `loadProject` for references and the base column):
+
+1. Where a scope holds the same number of order keys in both files, the rows are joined by key, as before.
+2. Where it does not, the app looks for an older version of the same file (`versions:` in `project.yaml`) whose scope holds as many lines as the other file. Row #i of the other file then goes to the current English line whose text equals line #i of that older English, each line used once, in order.
+3. A row that can't be placed that way is left **empty and counted**, never shifted. The load report shows: "Lua lines in code whose order had shifted: paired by the older English: n, left empty: n".
+- Order-keyed helpers moved from `update.ts` to `align.ts` and are shared, so first import and the columns use one rule.
+
+**Result on the real data:**
+- 9 Russian and 9 Ukrainian rows re-paired, and 8 of each left empty;
+- in the example, #8 "Effects" now shows "Результат…", and the new lines #6 and #7 show no reference;
+- the owner's translations (work files) are untouched, because the fix only changes what is loaded into the reference and base columns.
+
+**Tests:** `test/align.test.ts` has 5 regression tests:
+- shifted order paired by the older English;
+- no older English → left out, never shifted;
+- equal counts → by key;
+- a repeated line is paired once per occurrence;
+- an English line changed since the older version → left out.
+
+**Found on the way, not fixed:** in `frontend_scripted.lua`, `ChangeCampaignMenu` has English rows "docker", "maps", "frame" and "hbar". These are UI component names passed as arguments, which the Lua text rules take for text. They export unchanged when untranslated. A later fix of the Lua text rules is open.
+
+---
+
+## 2026-12-15 · The DeepL key in Settings
+
+- **At the owner's request, so users edit no files:** the DeepL key is entered in **Settings → DeepL key**. The section is there on the start screen too, so a key can be added before any project is open.
+- **Storage:** the key is kept in the **system keychain** through the `keyring` crate (v3; Windows Credential Manager, macOS Keychain, Secret Service). It is stored under service `io.github.mshdevtech.translationworkbench` and user `deepl-api-key`. It is never kept in a project file, so it cannot be committed.
+- **Where the key comes from,** in order: the `DEEPL_API_KEY` environment variable, then the keychain, then `.env` in the project folder. Settings says which one is used.
+- **The page never receives the key:**
+  - Rust commands `deepl_key_status`, `deepl_key_save` and `deepl_key_clear`; the status gives the source and only the last 4 characters;
+  - **Save key** refuses an empty key or one with spaces;
+  - after saving, the app checks the key with DeepL's free `/v2/usage` and shows the characters left this month, or DeepL's own refusal;
+  - **Check key** repeats that check; **Remove key** deletes the keychain entry.
+- **Dev twin:** `/__tw/deepl-key` keeps a saved key in memory only.
+- **Checked:**
+  - in the preview: a bad key was refused with DeepL's 403 message, and removing it fell back to the `.env` key;
+  - against the real Windows Credential Manager: the ignored test `keychain_round_trip` writes, reads and deletes a throwaway entry, and passes. Run it with `cargo test -- --ignored keychain_round_trip`.
+- **Text:** the README's DeepL section and the comment in a new `project.yaml` now point to Settings. `.env` still works.
+
+---
+
 ## 2026-12-15 · Installer and releases
 
 - **At the owner's request, so non-technical users need no command line:** the app is shipped as a Windows installer.

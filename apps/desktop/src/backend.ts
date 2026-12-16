@@ -21,6 +21,18 @@ export interface Backend {
   pickAnyFolder(title: string): Promise<string | null>;
   /** DeepL (§7), through the Rust side or the dev server; the key never reaches the page. */
   deepl: DeeplTransport;
+  /** The DeepL key: where it comes from (only its last characters are shown), saving it to the system keychain, removing it. */
+  deeplKey: {
+    status(): Promise<DeeplKeyStatus>;
+    save(key: string): Promise<void>;
+    clear(): Promise<void>;
+  };
+}
+
+export interface DeeplKeyStatus {
+  /** env: an environment variable; keychain: saved in Settings; project: .env in the project; none. */
+  source: 'env' | 'keychain' | 'project' | 'none';
+  hint: string | null;
 }
 
 /** A transport failure (no key, no network) as a translatable message. */
@@ -91,6 +103,19 @@ const tauriBackend: Backend = {
   },
   pickAnyFolder: (title) => pickFolder(title),
   deepl: deeplHttpTransport(tauriDeepl),
+  deeplKey: {
+    status: () => invoke<DeeplKeyStatus>('deepl_key_status'),
+    async save(key) {
+      try {
+        await invoke('deepl_key_save', { key });
+      } catch (e) {
+        throw new CoreError('ui.deeplKeySave', { detail: String(e) }, String(e));
+      }
+    },
+    async clear() {
+      await invoke('deepl_key_clear');
+    },
+  },
 };
 
 async function ok(res: Response): Promise<Response> {
@@ -150,6 +175,16 @@ const devBackend: Backend = {
   // The browser preview cannot show a folder dialog: paths are typed into the form.
   pickAnyFolder: async () => null,
   deepl: deeplHttpTransport(devDeepl),
+  deeplKey: {
+    status: async () => (await (await ok(await fetch('/__tw/deepl-key'))).json()) as DeeplKeyStatus,
+    async save(key) {
+      const res = await fetch('/__tw/deepl-key', { method: 'POST', body: key });
+      if (!res.ok) throw new CoreError('ui.deeplKeySave', { detail: await res.text() }, 'dev backend error');
+    },
+    async clear() {
+      await ok(await fetch('/__tw/deepl-key', { method: 'DELETE' }));
+    },
+  },
 };
 
 export const backend: Backend = isTauri() ? tauriBackend : devBackend;

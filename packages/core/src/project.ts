@@ -15,6 +15,7 @@ import { knownRuleIds } from './qa.ts';
 import { EMPTY_STYLE, parseStyleYaml, STYLE_FILE, StyleError, type StyleConfig } from './style.ts';
 import { sourceHash } from './hash.ts';
 import { buildKeyIndex } from './keyindex.ts';
+import { alignToSource, scopeCounts } from './align.ts';
 import type { SourceRow, Status, Unit } from './model.ts';
 import { isStoredFlag, readWorkFile, type WorkRow, writeWorkFile } from './workfile.ts';
 
@@ -40,6 +41,10 @@ export interface RefReport {
   /** Rows of a combined file whose key is in more than one source file. */
   ambiguous: number;
   unmapped: number;
+  /** Order-keyed rows (Lua code) paired through an older English because the order had shifted. */
+  realigned: number;
+  /** Order-keyed rows left out: the order had shifted and no older English lined them up. */
+  notPaired: number;
 }
 
 export interface BaseReport {
@@ -50,6 +55,9 @@ export interface BaseReport {
   matched: number;
   filesWithoutSource: string[];
   keysWithoutSource: number;
+  /** As in RefReport. */
+  realigned: number;
+  notPaired: number;
 }
 
 export interface LoadReport {
@@ -199,20 +207,61 @@ export async function loadProject(fs: ProjectFs): Promise<Project> {
   const handledSources = new Set(files.map((f) => f.path));
   const skippedFiles = src.all.filter((p) => !handledSources.has(p));
 
+  // Order-keyed rows (Lua code) of a reference or base made from an older original are paired
+  // through that original's English (see align.ts); the older files are read only when needed.
+  const olderCache = new Map<string, Promise<Map<string, string>[]>>();
+  const olderSources = (file: ProjectFile) => {
+    let p = olderCache.get(file.path);
+    if (!p) {
+      p = Promise.all(
+        config.versions.flatMap((v) => {
+          const dir = v.sources[config.languages.source];
+          if (dir === undefined) return [];
+          return [
+            readRows(fs, file.adapter, joinPath(dir, file.path)).then(
+              (r) => new Map(r.rows.map((x) => [x.key, x.text])),
+              () => undefined,
+            ),
+          ];
+        }),
+      ).then((list) => list.filter((m) => m !== undefined));
+      olderCache.set(file.path, p);
+    }
+    return p;
+  };
+  const fileOf = new Map(files.map((f) => [f.path, f]));
+  /** The rows of one other-language file, keyed to the current source of the same file. */
+  const pairRows = async (path: string, rows: readonly SourceRow[]) => {
+    const file = fileOf.get(path)!;
+    const srcCounts = scopeCounts(file.units.map((u) => u.key));
+    const otherCounts = scopeCounts(rows.map((r) => r.key));
+    const shifted = [...otherCounts].some(([s, n]) => srcCounts.has(s) && srcCounts.get(s) !== n);
+    if (!shifted) return { rows: new Map(rows.map((r) => [r.key, r.text])), realigned: 0, notPaired: 0 };
+    const source = new Map(file.units.map((u) => [u.key, u.source]));
+    return alignToSource(source, rows, await olderSources(file));
+  };
+
   // References: a file at a source path joins that file; any other file is a combined file,
   // mapped to source files through a key index (§4).
   let index: ReturnType<typeof buildKeyIndex> | undefined;
   const refs: RefReport[] = [];
   for (const ref of config.languages.reference) {
     const { read } = await readFolder(fs, config, refDir(ref.id));
-    const rep: RefReport = { id: ref.id, files: read.length, combinedFiles: 0, rows: 0, mapped: 0, ambiguous: 0, unmapped: 0 };
+    const rep: RefReport = { id: ref.id, files: read.length, combinedFiles: 0, rows: 0, mapped: 0, ambiguous: 0, unmapped: 0, realigned: 0, notPaired: 0 };
     for (const f of read) {
       const perFile = unitIn.get(f.path);
       if (!perFile) {
         rep.combinedFiles++;
         index ??= buildKeyIndex(files.map((x) => ({ file: x.path, keys: x.units.map((u) => u.key) })));
       }
-      for (const row of f.rows) {
+      let rows: readonly SourceRow[] = f.rows;
+      if (perFile) {
+        const paired = await pairRows(f.path, f.rows);
+        rep.realigned += paired.realigned;
+        rep.notPaired += paired.notPaired;
+        rows = [...paired.rows].map(([key, text]) => ({ key, text, extra: {} }) as SourceRow);
+      }
+      for (const row of rows) {
         rep.rows++;
         if (row.text === '') continue; // §3: empty means no translation
         const targets = perFile
@@ -231,11 +280,18 @@ export async function loadProject(fs: ProjectFs): Promise<Project> {
   const bases: BaseReport[] = [];
   for (const base of config.bases) {
     const { read } = await readFolder(fs, config, base.folder);
-    const rep: BaseReport = { name: base.name, files: read.length, rows: 0, matched: 0, filesWithoutSource: [], keysWithoutSource: 0 };
+    const rep: BaseReport = { name: base.name, files: read.length, rows: 0, matched: 0, filesWithoutSource: [], keysWithoutSource: 0, realigned: 0, notPaired: 0 };
     for (const f of read) {
       const perFile = unitIn.get(f.path);
       if (!perFile) rep.filesWithoutSource.push(f.path);
-      for (const row of f.rows) {
+      let rows: readonly SourceRow[] = f.rows;
+      if (perFile) {
+        const paired = await pairRows(f.path, f.rows);
+        rep.realigned += paired.realigned;
+        rep.notPaired += paired.notPaired;
+        rows = [...paired.rows].map(([key, text]) => ({ key, text, extra: {} }) as SourceRow);
+      }
+      for (const row of rows) {
         rep.rows++;
         const u = perFile?.get(row.key);
         if (!u) rep.keysWithoutSource++;

@@ -1,0 +1,113 @@
+// Interface state of an open project (M7): which view is shown, Back/Forward between views, and
+// the file list's choices. The project data lives in store.ts; this is only where the user is.
+import type { ProjectFile } from '@tw/core';
+import { create } from 'zustand';
+import { defaultKind, FILE_FILTERS, FILE_KINDS, type FileFilter, type FileKind } from './logic/files.ts';
+import { back, current, forward, type History, push, replace, startHistory } from './logic/history.ts';
+import { isBool, loadPref, oneOf, savePref } from './logic/prefs.ts';
+
+/** The main views (§8 "Navigation and layout"). */
+export const VIEWS = ['home', 'translate', 'queue', 'qa', 'glossary', 'prepare', 'deepl', 'replace', 'export', 'settings'] as const;
+export type View = (typeof VIEWS)[number];
+
+/** The menus of the menu bar, in order. */
+export const MENUS = ['file', 'edit', 'translate', 'check', 'view', 'help'] as const;
+export type MenuId = (typeof MENUS)[number];
+
+/** Where the user is: a view, and the row filter inside the Global queue or QA view. */
+export interface Place {
+  view: View;
+  filter?: string | undefined;
+}
+const samePlace = (a: Place, b: Place) => a.view === b.view && (a.filter ?? '') === (b.filter ?? '');
+
+interface UiState {
+  project: string;
+  history: History<Place>;
+  kind: FileKind;
+  fileFilter: FileFilter;
+  showEmpty: boolean;
+  fileSearch: string;
+  /** A row to scroll to in the Translate view (opened from another view); a new nonce jumps again. */
+  jump?: { key: string; nonce: number } | undefined;
+  /** Panels over the views. */
+  importOpen: boolean;
+  reportOpen: boolean;
+  /** The getting-started guide (Help menu, F1). */
+  guideOpen: boolean;
+  /** File → New project… closes the project and opens the start screen's form. */
+  startNew: boolean;
+  setGuideOpen(open: boolean): void;
+  setStartNew(on: boolean): void;
+  init(project: string, files: readonly ProjectFile[]): void;
+  go(view: View, filter?: string): void;
+  /** Changes the filter of the current view without a new Back step. */
+  setFilter(filter: string): void;
+  back(): void;
+  forward(): void;
+  setKind(kind: FileKind): void;
+  setFileFilter(filter: FileFilter): void;
+  setShowEmpty(on: boolean): void;
+  setFileSearch(s: string): void;
+  openRow(key: string): void;
+  setImportOpen(open: boolean): void;
+  setReportOpen(open: boolean): void;
+}
+
+export const useUi = create<UiState>((set, get) => ({
+  project: '',
+  history: startHistory<Place>({ view: 'home' }),
+  kind: 'text',
+  fileFilter: 'needs-work',
+  showEmpty: false,
+  fileSearch: '',
+  importOpen: false,
+  reportOpen: false,
+  guideOpen: false,
+  startNew: false,
+  setGuideOpen: (guideOpen) => set({ guideOpen }),
+  setStartNew: (startNew) => set({ startNew }),
+  init(project, files) {
+    set({
+      project,
+      history: startHistory<Place>({ view: 'home' }),
+      kind: loadPref(project, 'files.kind', defaultKind(files), oneOf(FILE_KINDS)),
+      fileFilter: loadPref(project, 'files.filter', 'needs-work', oneOf(FILE_FILTERS)),
+      showEmpty: loadPref(project, 'files.showEmpty', false, isBool),
+      fileSearch: '',
+      jump: undefined,
+      importOpen: false,
+      reportOpen: false,
+    });
+  },
+  go(view, filter) {
+    const at = current(get().history);
+    set({ history: push(get().history, { view, filter: filter ?? (at.view === view ? at.filter : undefined) }, samePlace) });
+  },
+  setFilter(filter) {
+    set({ history: replace(get().history, { ...current(get().history), filter }) });
+  },
+  back: () => set({ history: back(get().history) }),
+  forward: () => set({ history: forward(get().history) }),
+  setKind(kind) {
+    savePref(get().project, 'files.kind', kind);
+    set({ kind });
+  },
+  setFileFilter(fileFilter) {
+    savePref(get().project, 'files.filter', fileFilter);
+    set({ fileFilter });
+  },
+  setShowEmpty(showEmpty) {
+    savePref(get().project, 'files.showEmpty', showEmpty);
+    set({ showEmpty });
+  },
+  setFileSearch: (fileSearch) => set({ fileSearch }),
+  openRow(key) {
+    set({ jump: { key, nonce: Date.now() } });
+    get().go('translate');
+  },
+  setImportOpen: (importOpen) => set({ importOpen }),
+  setReportOpen: (reportOpen) => set({ reportOpen }),
+}));
+
+export const usePlace = () => useUi((s) => current(s.history));

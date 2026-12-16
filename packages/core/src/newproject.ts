@@ -103,7 +103,7 @@ export function newProjectYaml(o: NewProjectOptions): string {
     '# Untranslated lines in the export: fill-source (the original), keep-empty, or fill-reference.',
     `empty_policy: ${o.emptyPolicy}`,
     '',
-    '# DeepL (optional): spending caps in characters. Put your key in .env as DEEPL_API_KEY=...',
+    '# DeepL (optional): spending caps in characters. Add your key in Settings → DeepL key.',
     'deepl:',
     '  caps: { run: 20000, day: 50000, project: 450000 }',
     '',
