@@ -23,6 +23,8 @@ jobs:
           git clone --depth 1 https://github.com/mshdevtech/mk1212ad_ukrainization data/bases/uk
           rm -rf data/bases/uk/.git
 
+      # The release build fails when an npm package and its Rust crate differ in major.minor.
+      - run: node scripts/tauri-versions.mjs check
       - run: pnpm typecheck
       - run: pnpm test
         env:
