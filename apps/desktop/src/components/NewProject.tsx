@@ -79,7 +79,7 @@ export function NewProject({ onCancel }: { onCancel: () => void }) {
     setBusy(true);
     setProblems([]);
     try {
-      const base = baseDir.trim() ? { name: target || 'base', ...(versionDir.trim() ? { madeFrom: versionId.trim() } : {}) } : undefined;
+      const base = baseDir.trim() ? { name: target || 'base', ...(versionDir.trim() ? { madeFrom: versionId.trim() || 'older' } : {}) } : undefined;
       const found = await createNew(
         {
           folder: folder.trim(),
@@ -182,6 +182,11 @@ export function NewProject({ onCancel }: { onCancel: () => void }) {
                   </label>
                 )}
               </div>
+            )}
+            {baseDir.trim() && !versionDir.trim() && (
+              <p role="note" className="rounded-md bg-amber-50 px-2 py-1.5 text-xs text-amber-800 ring-1 ring-amber-200">
+                {t('newProject.versionHint')}
+              </p>
             )}
           </div>
         </fieldset>

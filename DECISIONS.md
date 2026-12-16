@@ -5,6 +5,17 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 
 ---
 
+## 2026-12-16 · M7 follow-up: base step, and projects without the older original
+
+**Status: decided** (within §8 and §10).
+
+- **Base step never done.** The checklist counted every file with no translated row as waiting for the first import. In a real project that is 76 empty Lua files and 29 Lua scripts the base has no file for, so the step stayed "needs attention" forever. It now counts only files with rows where the base has text (`filesBaseCanFill`, tested); the First import button uses the same count.
+- **Shifted Lua rows in a project made with "New project".** The form had the older-original field, but only after choosing the base folder, with no word on why it matters; the owner's project was created without it. Without `versions` and `made_from`, the first import (run with the older app) copied 16 base rows by position into the wrong Lua rows, and the references stayed unpaired.
+  - Owner's project repaired with the owner's OK: `versions/2025-08` copied from `data/`, `made_from: 2025-08` set, the 16 rows set to needs-review with a note. Backup in `mk1212-backup-2026-12-16`.
+  - The form now explains the field (Lua lines are paired by order), shows a note while a base is chosen without the older original, and the version label defaults to `older`.
+  - The load report warns when Lua rows could not be paired and the project has no older original, and says how to add it.
+- **Still open:** Russian Lua files from a different version with the same number of lines per function (`mechanics_population_lists` `main#2`) cannot be detected. UI element names in Lua (`docker`, `maps`, `layout`) are offered for translation; translating them breaks the script.
+
 ## 2026-12-16 · M7 items 1 to 8: navigation and layout
 
 **Status: decided** (within §8; SPEC §8 gained the subsection "Navigation and layout"; §3 to §5 unchanged).

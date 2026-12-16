@@ -101,6 +101,8 @@ function Start() {
 function Report({ project, loadMs }: { project: Project; loadMs: number | undefined }) {
   const { t, m } = useI18n();
   const r = project.report;
+  // Rows left out because their order shifted: without the older original they cannot be paired.
+  const notPaired = [...r.refs, ...r.bases].reduce((sum, x) => sum + x.notPaired, 0);
   return (
     <div className="border-b border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-700">
       <p>
@@ -139,6 +141,11 @@ function Report({ project, loadMs }: { project: Project; loadMs: number | undefi
             {m(w)}
           </li>
         ))}
+        {project.config.versions.length === 0 && notPaired > 0 && (
+          <li className="text-amber-700">
+            <Rich text={t('report.noOlder', { count: notPaired })} />
+          </li>
+        )}
       </ul>
     </div>
   );
