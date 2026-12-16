@@ -57,6 +57,18 @@ export function checklist(f: ChecklistFacts): Step[] {
 const isSuggestion = (flags: readonly string[]) => flags.some((x) => x === 'choose' || x === 'fuzzy' || x.startsWith('fuzzy:'));
 
 /** The facts of a loaded project; `extra` comes from the store and remembered choices. */
+/**
+ * Files the first import can still fill: nothing translated yet, and the base has text for at
+ * least one row. Files the base does not cover (and files with no rows) never count, or the base
+ * step could never be done.
+ */
+export function filesBaseCanFill(project: Pick<Project, 'files'>): string[] {
+  const open = new Set(filesForFirstImport(project));
+  return project.files
+    .filter((f) => open.has(f.path) && f.units.some((u) => Object.values(u.bases).some((t) => t !== undefined && t !== '')))
+    .map((f) => f.path);
+}
+
 export function projectFacts(
   project: Project,
   extra: { qaReady: boolean; qaErrors: number; preparedBefore: boolean; exported: boolean; changedSinceExport: boolean },
@@ -75,7 +87,7 @@ export function projectFacts(
     files: project.files.length,
     skippedFiles: project.report.skippedFiles.length,
     bases: project.config.bases.length,
-    filesForFirstImport: project.config.bases.length > 0 ? filesForFirstImport(project).length : 0,
+    filesForFirstImport: project.config.bases.length > 0 ? filesBaseCanFill(project).length : 0,
     prepared: extra.preparedBefore || touched,
     toReview,
     untranslated,

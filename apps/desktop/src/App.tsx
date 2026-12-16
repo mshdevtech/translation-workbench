@@ -1,5 +1,5 @@
 import { isTauri } from '@tauri-apps/api/core';
-import { fileProgress, filesForFirstImport, isUnchangedRename, type Project } from '@tw/core';
+import { fileProgress, isUnchangedRename, type Project } from '@tw/core';
 import { useEffect, useMemo, useState } from 'react';
 import { backend } from './backend.ts';
 import { AutopreparePanel } from './components/AutopreparePanel.tsx';
@@ -18,7 +18,7 @@ import { FixNotice } from './components/RowMenu.tsx';
 import { Settings } from './components/Settings.tsx';
 import { ExportView, GlossaryView, HomeView, SettingsView } from './components/Views.tsx';
 import { Rich, Tip, useI18n } from './i18n/index.tsx';
-import type { StepId } from './logic/checklist.ts';
+import { filesBaseCanFill, type StepId } from './logic/checklist.ts';
 import { canBack, canForward } from './logic/history.ts';
 import { recentProject, useStore } from './store.ts';
 import { usePlace, useUi, type View } from './ui.ts';
@@ -333,7 +333,7 @@ function WorkspaceReady({ project }: { project: Project }) {
   const [filter, setFilter] = useState('all');
 
   const newFiles = useMemo(
-    () => filesForFirstImport(project).length,
+    () => filesBaseCanFill(project).length,
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [project, version],
   );
