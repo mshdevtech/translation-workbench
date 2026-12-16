@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { backend, type DeeplKeyStatus } from '../backend.ts';
 import { LANGUAGES, type Lang, Tip, useI18n } from '../i18n/index.tsx';
 import { messageOf } from '@tw/core';
+import { APP_VERSION, checkOnStart, setCheckOnStart, useUpdates } from '../updates.tsx';
 
 export function Settings({ align = 'end' }: { align?: 'start' | 'end' }) {
   const { t } = useI18n();
@@ -69,7 +70,38 @@ export function SettingsBody() {
         </Tip>
       </label>
       <DeeplKey />
+      <UpdateSettings />
     </>
+  );
+}
+
+/** The running version and the start-up update check (M8 item 1). */
+function UpdateSettings() {
+  const { t } = useI18n();
+  const [on, setOn] = useState(checkOnStart);
+  const checkNow = useUpdates((s) => s.checkNow);
+  return (
+    <div className="mt-3 border-t border-slate-100 pt-3 text-xs text-slate-700">
+      <p className="font-medium">{t('settings.version', { version: APP_VERSION })}</p>
+      <Tip text={t('help.settings.checkOnStart')} block>
+        <label className="mt-1.5 flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={on}
+            onChange={(e) => {
+              setOn(e.target.checked);
+              setCheckOnStart(e.target.checked);
+            }}
+          />
+          {t('settings.checkOnStart')}
+        </label>
+      </Tip>
+      <Tip text={t('help.menu.help.update')}>
+        <button type="button" onClick={checkNow} className="mt-1.5 text-slate-700 underline">
+          {t('menu.help.update')}
+        </button>
+      </Tip>
+    </div>
   );
 }
 

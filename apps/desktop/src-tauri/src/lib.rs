@@ -473,12 +473,58 @@ mod tests {
 
 }
 
+
+/// The repository whose GitHub Releases carry the app and its update manifest (M8 item 1).
+const RELEASES_API: &str = "https://api.github.com/repos/mshdevtech/translation-workbench/releases/latest";
+const RELEASES_PAGE: &str = "https://github.com/mshdevtech/translation-workbench/releases/";
+
+#[derive(serde::Serialize)]
+struct LatestRelease {
+    version: String,
+    url: String,
+}
+
+/// The newest published release, for the fallback when the signed updater cannot be used:
+/// the app then only says a new version exists and opens its release page.
+#[tauri::command]
+async fn latest_release() -> Result<LatestRelease, String> {
+    let client = HTTP.get_or_init(|| {
+        reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(60))
+            .build()
+            .expect("HTTP client")
+    });
+    let res = client
+        .get(RELEASES_API)
+        .header("User-Agent", "translation-workbench")
+        .header("Accept", "application/vnd.github+json")
+        .timeout(std::time::Duration::from_secs(15))
+        .send()
+        .await
+        .map_err(|e| format!("release check failed: {e}"))?;
+    if !res.status().is_success() {
+        return Err(format!("release check failed: HTTP {}", res.status().as_u16()));
+    }
+    let text = res.text().await.map_err(|e| format!("release check unreadable: {e}"))?;
+    let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("release check unreadable: {e}"))?;
+    let version = v["tag_name"].as_str().unwrap_or_default().to_string();
+    let url = v["html_url"].as_str().unwrap_or_default().to_string();
+    if version.is_empty() || !url.starts_with(RELEASES_PAGE) {
+        return Err("release check: unexpected answer".into());
+    }
+    Ok(LatestRelease { version, url })
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         // Size, position and maximized state are remembered between runs (M8 item 15).
         .plugin(tauri_plugin_window_state::Builder::default().build())
+        // Updates (M8 item 1): signed with a free minisign key; see the README.
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_opener::init())
         .manage(ProjectRoot::default())
         .manage(ExternalRoot::default())
         .invoke_handler(tauri::generate_handler![
@@ -494,7 +540,8 @@ pub fn run() {
             remove_file,
             open_external,
             list_external,
-            read_external
+            read_external,
+            latest_release
         ])
         .run(tauri::generate_context!())
         .expect("error while running the application");

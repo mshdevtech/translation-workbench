@@ -11,7 +11,14 @@
   },
   "app": {
     "windows": [
-      { "label": "main", "title": "Translation Workbench", "width": 1440, "height": 900, "minWidth": 900, "minHeight": 600 }
+      {
+        "label": "main",
+        "title": "Translation Workbench",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 900,
+        "minHeight": 600
+      }
     ],
     "security": {
       "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost"
@@ -20,6 +27,23 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"]
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEIyMUZENTQ3ODIyMzU1RUUKUldUdVZTT0NSOVVmc3NmakRBWEwyaHlmNUF4VUZ2Zjl4U2V3K0hlcUZ4UjZybGxPa2lER2lPRHIK",
+      "endpoints": [
+        "https://github.com/mshdevtech/translation-workbench/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

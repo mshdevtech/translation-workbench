@@ -9,6 +9,7 @@ import { FileList, Progress, shortName } from './components/FileList.tsx';
 import { FixAllDialog } from './components/FixAllDialog.tsx';
 import { ResetDialog } from './components/ResetDialog.tsx';
 import { setWindowTitle } from './backend.ts';
+import { APP_VERSION, useUpdates } from './updates.tsx';
 import { ResizeHandle } from './components/ResizeHandle.tsx';
 import { filterLabel } from './components/filters.ts';
 import { FIND_EVENT, Grid, NEXT_FLAGGED_EVENT } from './components/Grid.tsx';
@@ -483,6 +484,8 @@ function WorkspaceReady({ project }: { project: Project }) {
     { id: 'reset', menu: 'tools', tip: true, label: t('menu.tools.reset'), help: t('help.menu.tools.reset'), run: () => setResetOpen(true) },
     { id: 'guide', menu: 'help', label: t('menu.help.guide'), help: t('help.guide.open'), shortcut: 'F1', run: () => ui.setGuideOpen(true) },
     { id: 'checklist', menu: 'help', label: t('menu.help.checklist'), help: t('help.menu.help.checklist'), run: () => ui.go('home') },
+    { id: 'update', menu: 'help', separator: true, label: t('menu.help.update'), help: t('help.menu.help.update'), run: () => useUpdates.getState().checkNow() },
+    { id: 'version', menu: 'help', label: t('menu.help.version', { version: APP_VERSION }), help: t('help.menu.help.version'), disabled: true, run: () => undefined },
   ];
   useShortcuts(commands);
 

@@ -17,6 +17,8 @@ Hover over any button to see what it does. The **Help** button opens a short gui
 2. Double-click it and follow the setup. The app runs in its own window (no browser), from the Start menu.
 3. Windows may say "Windows protected your PC", because the installer is not signed yet:
    click **More info**, then **Run anyway**.
+4. Later versions: the app checks for updates on start (Settings can switch that off) and
+   **Help → Check for updates…** installs a new version and restarts.
 
 ## Start the app from the source code (for developers)
 
@@ -105,3 +107,28 @@ Spending limits per run, per day and per project are in `project.yaml` under `de
 - Browser preview for development: `npx -y pnpm@12.16.1 dev:web` in `apps/desktop`, then
   http://localhost:1420. It serves the folder named by `TW_DEV_PROJECT` in `apps/desktop/.env.web.local`
   (default `data/`).
+
+### Updates and the signing key
+
+The app updates itself from GitHub Releases with the Tauri updater. Each release carries
+`latest.json` and a `.sig` signature per installer; the app checks the signature with the public key
+in `apps/desktop/src-tauri/tauri.conf.json` (`plugins.updater.pubkey`). The key is a free minisign
+key: no certificate or paid service is involved. (Windows code signing, which would remove the
+"Windows protected your PC" prompt, is a separate, paid certificate and is not needed for updates.)
+
+Make a key pair once, on your own machine:
+
+```powershell
+npx -y pnpm@12.16.1 --dir apps/desktop tauri signer generate -w "$env:USERPROFILE\.tauri\translation-workbench-updater.key"
+```
+
+- Put the contents of the `.key.pub` file into `plugins.updater.pubkey` and commit that.
+- **Never commit the private key** (`.key`). Store it in the repository's secrets
+  (Settings → Secrets and variables → Actions) as `TAURI_SIGNING_PRIVATE_KEY`, and its password, if
+  you set one, as `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Keep a copy somewhere safe: without it no
+  later version can be installed as an update, and users would have to download the installer by hand.
+- The release workflow builds the update files only in CI (`createUpdaterArtifacts`), so a local
+  `tauri build` needs no key.
+- `releases/latest` only points at a published release: press **Publish** on the draft.
+- If the signed update cannot be used (no `latest.json`, a key mismatch, no network to the file),
+  the app falls back to asking GitHub for the newest release and offers to open its page.
