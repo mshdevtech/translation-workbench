@@ -5,6 +5,25 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 
 ---
 
+## 2026-12-16 · M7 items 1 to 8: navigation and layout
+
+**Status: decided** (within §8; SPEC §8 gained the subsection "Navigation and layout"; §3 to §5 unchanged).
+
+- **Item 1, menu bar.** Commands are defined once (`Command` in `MenuBar.tsx`) and drive both the menus and the global shortcuts, so a menu entry and its shortcut cannot drift apart. Shortcuts are ignored while a modal dialog is open. The toolbar keeps QA, Find and replace, DeepL and Export.
+- **Item 2, Global queue lost the reference columns. Root cause:** `QueuePanel` had its own hard-coded column list (file, key, source, target, status), written before references and bases existed, so it never showed them. **Fix:** one column builder (`useUnitColumns` in `columns.tsx`) for the Translate grid, the queue and the QA view. Hidden columns are stored per project and per view in local storage (`tw.p:<project>:columns.<view>`); the old global `tw.hiddenColumns` is read once as the Translate view's default.
+- **Item 3, file list.** The default filter is Needs work: untranslated rows (except skipped and keep-as-is), rows to review, machine drafts, QA findings or flags. Files with no rows are hidden unless All files and Show empty are both on, so the default view never shows 0/0.
+- **Item 4, checklist.** States are computed from the loaded project and QA, plus two stored dates (`prepared.at`, `exported.at`) and the last edit time; nothing new goes into the work files. The base step is "needs attention" when files were added after the first import (the Lua scripts in the test project).
+- **Item 5, navigation.** History holds up to 100 places (view plus filter); changing only the filter of the current view replaces the entry rather than adding one.
+- **Item 6, QA.** A custom AG Grid tooltip on the QA cell shows rule name, severity, message, explanation and the safe fix text. The QA view uses the shared columns, so references are visible.
+- **Item 7, safe fixes.** Core `qafix.ts` (pure, tested): a fix is offered only if, after applying it, markup is identical, the rule passes and no other rule newly fails. Fixable rules: space-leading, space-trailing, space-double (only if the source has no double spaces), ellipsis, dash, apostrophe, forbidden (only the exact listed form with a single replacement, case kept) and uk.mixed-script (only when every Latin letter has a Cyrillic twin). Not fixable, so no menu entry: markup, empty, same-as-source, length, glossary, quotes, uk.russian-letters. Fixed rows become `edited`. A row that changed after the preview is skipped. Undo restores target, status, origin and flags of every row of the last fix.
+- **Item 8, ".loc.tsv files missing". Root cause:** the file list is sorted by path, and the 156 Lua files under `campaigns/` and `lua_scripts/` sort before every `text/…` table, many of them 0/0. The text tables were loaded but pushed far down the list. **Fix:** the Text tables | Lua scripts switch with counts, Text tables chosen by default, empty files hidden; covered by `test/files.test.ts`.
+
+**Not done in M7:**
+
+- Alt+Down (next flagged row, §8 Keyboard) is still not implemented.
+- Lua scripts are a file-list switch, not a separate view.
+- The Glossary view is read only; the glossary is edited in `glossary.tsv`.
+
 ## 2026-12-15 · M7 item 0: Russian Lua text unrelated to the English
 
 **Finding: (a) and (b) together, not (c).**

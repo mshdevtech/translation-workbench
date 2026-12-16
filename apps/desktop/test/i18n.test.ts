@@ -1,3 +1,6 @@
+import { MENUS, VIEWS } from '../src/ui.ts';
+import { FILE_FILTERS, FILE_KINDS } from '../src/logic/files.ts';
+import { STEPS } from '../src/logic/checklist.ts';
 import { describe, expect, it } from 'vitest';
 import { knownRuleIds, STATUSES } from '@tw/core';
 import { FILTERS } from '../src/components/filters.ts';
@@ -12,6 +15,8 @@ const catalogs = {
   en: { 'files.count': { one: '{count} file', other: '{count} files' }, 'hello': 'Hello, {name}', 'only.en': 'English only' },
   uk: { 'files.count': { one: '{count} файл', few: '{count} файли', many: '{count} файлів', other: '{count} файлу' }, 'hello': 'Привіт, {name}' },
 };
+
+const STEP_STATES = ['todo', 'done', 'attention', 'skip'] as const;
 
 describe('translator', () => {
   it('interpolates parameters', () => {
@@ -79,7 +84,7 @@ describe('catalogs', () => {
       ...['error', 'warning'].flatMap((x) => [`qa.severity.${x}`, `help.qa.severity.${x}`]),
       ...knownRuleIds().map((r) => `core.qa.${r}`),
       ...['file', 'rows', 'fromBase', 'fromTm', 'fuzzy', 'suggest', 'untranslated', 'skipped', 'billable'].flatMap((c) => [`prepare.col.${c}`, `help.prepare.col.${c}`]),
-      ...['key', 'source', 'status', 'qa', 'change'].map((c) => `grid.toggle.${c}`),
+      ...['key', 'source', 'status', 'qa', 'change', 'file'].map((c) => `grid.toggle.${c}`),
       ...['saved', 'pending', 'saving', 'error'].map((s) => `save.${s}`),
       ...['unchanged', 'changed', 'whitespace', 'renamed', 'added', 'removed'].map((r) => `run.${r}`),
       ...['forms', 'pairs', 'glossary'].flatMap((m) => [`replace.mode.${m}`, `help.replace.mode.${m}`]),
@@ -91,6 +96,13 @@ describe('catalogs', () => {
       ...['fill-source', 'keep-empty', 'fill-reference'].map((p) => `newProject.policy.${p}`),
       ...['source', 'reference', 'base', 'version'].map((p) => `newProject.step.${p}`),
       ...['keychain', 'env', 'project'].map((s) => `settings.deepl.source.${s}`),
+      ...VIEWS.flatMap((v) => [`nav.${v}`, `help.nav.${v}`]),
+      ...MENUS.flatMap((m) => [`menu.${m}`, `help.menu.${m}`]),
+      ...FILE_KINDS.flatMap((k) => [`files.kind.${k}`, `help.files.kind.${k}`]),
+      ...FILE_FILTERS.flatMap((f) => [`files.show.${f}`, `help.files.show.${f}`]),
+      ...STEPS.flatMap((id) => [`step.${id}.title`, `step.${id}.button`, `help.step.${id}`, ...STEP_STATES.map((st) => `step.${id}.${st}`)]),
+      ...STEP_STATES.map((st) => `step.state.${st}`),
+      ...knownRuleIds().flatMap((r) => [`qa.rule.${r}`, `help.qa.rule.${r}`]),
       ...['open', 'file', 'edit', 'reuse', 'deepl', 'check', 'review', 'export'].flatMap((s) => [`guide.step.${s}.title`, `guide.step.${s}.text`]),
       ...['doubleClick', 'enter', 'ctrlEnter', 'ctrlF', 'ctrlZ', 'hover'].map((k) => `guide.key.${k}`),
       ...['at', 'kind', 'pairs', 'rows', 'sent', 'cached', 'estimated', 'billed', 'stopped'].flatMap((c) => [`deepl.col.${c}`, `help.deepl.col.${c}`]),

@@ -4,16 +4,24 @@ import { useEffect, useMemo, useState } from 'react';
 import { backend } from './backend.ts';
 import { AutopreparePanel } from './components/AutopreparePanel.tsx';
 import { ConfirmDialog } from './components/ConfirmDialog.tsx';
-import { FileList, Progress, shortName } from './components/FileList.tsx';
-import { Grid } from './components/Grid.tsx';
 import { DeeplPanel } from './components/DeeplPanel.tsx';
-import { HelpButton } from './components/HelpGuide.tsx';
+import { FileList, Progress, shortName } from './components/FileList.tsx';
+import { filterLabel } from './components/filters.ts';
+import { FIND_EVENT, Grid } from './components/Grid.tsx';
+import { HelpButton, HelpGuide } from './components/HelpGuide.tsx';
+import { type Command, MenuBar, useShortcuts } from './components/MenuBar.tsx';
 import { NewProject } from './components/NewProject.tsx';
+import { QaView } from './components/QaView.tsx';
 import { QueuePanel } from './components/QueuePanel.tsx';
 import { ReplacePanel } from './components/ReplacePanel.tsx';
+import { FixNotice } from './components/RowMenu.tsx';
 import { Settings } from './components/Settings.tsx';
+import { ExportView, GlossaryView, HomeView, SettingsView } from './components/Views.tsx';
 import { Rich, Tip, useI18n } from './i18n/index.tsx';
+import type { StepId } from './logic/checklist.ts';
+import { canBack, canForward } from './logic/history.ts';
 import { recentProject, useStore } from './store.ts';
+import { usePlace, useUi, type View } from './ui.ts';
 
 /** A toolbar button; `help` is its help popup (SPEC §8: every control has one). */
 function Button({
@@ -42,7 +50,11 @@ function Start() {
   const { t, m } = useI18n();
   const { phase, errors, pickAndOpen, open } = useStore();
   const recent = recentProject();
-  const [creating, setCreating] = useState(false);
+  const startNew = useUi((s) => s.startNew);
+  const [creating, setCreating] = useState(startNew);
+  useEffect(() => {
+    if (startNew) useUi.getState().setStartNew(false);
+  }, [startNew]);
   return (
     <main className="flex h-full justify-center overflow-y-auto bg-slate-50 p-4">
       <div className={`my-auto h-fit w-full ${creating ? 'max-w-2xl' : 'max-w-lg'} rounded-xl bg-white p-6 shadow-sm ring-1 ring-slate-200`}>
@@ -247,31 +259,81 @@ function ImportPanel({ project, newFiles, onClose }: { project: Project; newFile
   );
 }
 
-function Workspace({ project }: { project: Project }) {
-  const { t, n, m, time } = useI18n();
-  const { root, selected, save, saveError, exporting, exported, exportError, runExport, loadMs, running, runUpdate, acceptMany, close } = useStore();
-  const version = useStore((s) => s.version);
-  const [showReport, setShowReport] = useState(false);
-  const [showImport, setShowImport] = useState(false);
-  const [view, setView] = useState<'grid' | 'replace' | 'prepare' | 'queue' | 'deepl'>('grid');
-  const [queueFilter, setQueueFilter] = useState('queue');
-  const [jump, setJump] = useState<{ key: string; nonce: number } | undefined>();
+/** The left navigation (item 5): the main views, the active one marked. */
+function NavRail({ active, onGo }: { active: View; onGo: (v: View) => void }) {
+  const { t, n } = useI18n();
   const qa = useStore((s) => s.qa);
-  const openQueue = (f: string) => {
-    setQueueFilter(f);
-    setView('queue');
-  };
+  return (
+    <nav aria-label={t('nav.label')} className="flex w-40 shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-slate-200 bg-white p-2 text-[13px]">
+      {NAV.map((v, i) => (
+        <div key={v}>
+          {NAV_GAP_BEFORE.has(v) && i > 0 && <div className="my-1.5 border-t border-slate-100" />}
+          <Tip text={t(`help.nav.${v}`)} block align="start">
+            <button
+              type="button"
+              onClick={() => onGo(v)}
+              aria-current={active === v ? 'page' : undefined}
+              className={`flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left ${
+                active === v ? 'bg-blue-50 font-medium text-blue-800' : 'text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              {t(`nav.${v}`)}
+              {v === 'qa' && qa && qa.summary.errorRows > 0 && (
+                <span className="rounded-full bg-rose-100 px-1.5 text-[11px] text-rose-700" aria-label={t('qa.errorCount', { count: qa.summary.errorRows })}>
+                  {n(qa.summary.errorRows)}
+                </span>
+              )}
+            </button>
+          </Tip>
+        </div>
+      ))}
+    </nav>
+  );
+}
+
+const NAV: View[] = ['home', 'translate', 'queue', 'qa', 'glossary', 'prepare', 'deepl', 'replace', 'export', 'settings'];
+const NAV_GAP_BEFORE = new Set<View>(['prepare', 'export']);
+const VIEW_SHORTCUTS: Partial<Record<View, string>> = {
+  home: 'Ctrl+1',
+  translate: 'Ctrl+2',
+  queue: 'Ctrl+3',
+  qa: 'Ctrl+4',
+  glossary: 'Ctrl+5',
+  export: 'Ctrl+6',
+  settings: 'Ctrl+,',
+};
+
+function Workspace({ project }: { project: Project }) {
+  const root = useStore((s) => s.root) ?? '';
+  const [ready, setReady] = useState(false);
+  // The interface state starts fresh for each project, with its remembered choices.
+  useEffect(() => {
+    useUi.getState().init(root, project.files);
+    setReady(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [root]);
+  return ready ? <WorkspaceReady project={project} /> : null;
+}
+
+function WorkspaceReady({ project }: { project: Project }) {
+  const { t, n, m, time } = useI18n();
+  const { root, selected, save, saveError, exporting, exported, exportError, runExport, loadMs, running, runUpdate, acceptMany, close, pickAndOpen } = useStore();
+  const version = useStore((s) => s.version);
+  const qa = useStore((s) => s.qa);
   const select = useStore((s) => s.select);
+  const lastFix = useStore((s) => s.lastFix);
+  const undoFix = useStore((s) => s.undoFix);
+  const ui = useUi();
+  const place = usePlace();
+  const view = place.view;
   const [confirmRenames, setConfirmRenames] = useState(false);
   const [filter, setFilter] = useState('all');
-  // Files with nothing translated yet: the whole project at the start, later files added since
-  // (for example the Lua scripts once the lua adapter reads them, M6).
+
   const newFiles = useMemo(
     () => filesForFirstImport(project).length,
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [project, version],
   );
-  // Key-renamed rows whose source text did not change: safe to accept in one go (M2c).
   const unchangedRenames = useMemo(
     () => project.files.flatMap((f) => f.units.filter(isUnchangedRename).map((unit) => ({ file: f.path, unit }))),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -286,84 +348,183 @@ function Workspace({ project }: { project: Project }) {
     { done: 0, total: 0 },
   );
   const { languages } = project.config;
+  const openRow = (path: string, key: string) => {
+    select(path);
+    ui.openRow(key);
+  };
+  const canImport = project.config.bases.length > 0 && newFiles > 0;
+
+  const commands: Command[] = [
+    // File
+    { id: 'new', menu: 'file', label: t('menu.file.new'), help: t('help.menu.file.new'), run: () => void close().then(() => ui.setStartNew(true)) },
+    { id: 'open', menu: 'file', label: t('menu.file.open'), help: t('help.menu.file.open'), shortcut: 'Ctrl+O', run: () => void useStore.getState().flush().then(() => pickAndOpen()) },
+    { id: 'close', menu: 'file', label: t('header.close'), help: t('help.header.close'), run: () => void close(), disabled: running !== undefined || exporting },
+    { id: 'export', menu: 'file', separator: true, label: t('menu.file.export'), help: t('help.header.export', { policy: project.config.emptyPolicy }), shortcut: 'Ctrl+E', disabled: exporting, run: () => (ui.go('export'), void runExport()) },
+    { id: 'report', menu: 'file', label: t('header.report'), help: t('help.header.report'), run: () => ui.setReportOpen(!ui.reportOpen), checked: ui.reportOpen },
+    // Edit
+    { id: 'undoFix', menu: 'edit', label: lastFix ? t('menu.edit.undoFixCount', { count: lastFix.count }) : t('menu.edit.undoFix'), help: t('help.fix.undo'), shortcut: 'Ctrl+Alt+Z', disabled: !lastFix, run: () => void undoFix() },
+    {
+      id: 'find',
+      menu: 'edit',
+      separator: true,
+      label: t('menu.edit.find'),
+      help: t('help.grid.search'),
+      shortcut: 'Ctrl+F',
+      run: () => {
+        ui.go('translate');
+        requestAnimationFrame(() => window.dispatchEvent(new Event(FIND_EVENT)));
+      },
+    },
+    { id: 'replace', menu: 'edit', label: t('header.replace'), help: t('help.header.replace'), shortcut: 'Ctrl+H', run: () => ui.go('replace') },
+    {
+      id: 'renames',
+      menu: 'edit',
+      separator: true,
+      label: t('header.acceptRenames', { count: n(unchangedRenames.length) }),
+      help: t('help.header.acceptRenames'),
+      disabled: unchangedRenames.length === 0,
+      run: () => setConfirmRenames(true),
+    },
+    // Translate
+    { id: 'firstImport', menu: 'translate', label: t('header.firstImport'), help: t('help.header.firstImport'), disabled: !canImport || running !== undefined, run: () => ui.setImportOpen(true) },
+    { id: 'update', menu: 'translate', label: t('header.update'), help: t('help.header.update'), disabled: running !== undefined, run: () => void runUpdate() },
+    { id: 'prepare', menu: 'translate', separator: true, label: t('header.autoprepare'), help: t('help.header.autoprepare'), shortcut: 'Ctrl+Shift+A', run: () => ui.go('prepare') },
+    { id: 'deepl', menu: 'translate', label: t('header.deepl'), help: t('help.header.deepl'), shortcut: 'Ctrl+Shift+D', run: () => ui.go('deepl') },
+    // Check
+    { id: 'qaErrors', menu: 'check', label: t('menu.check.errors', { count: n(qa?.summary.errorRows ?? 0) }), help: t('help.menu.check.errors'), shortcut: 'F8', run: () => ui.go('qa', 'qa-error') },
+    { id: 'qaWarnings', menu: 'check', label: t('menu.check.warnings', { count: n(qa?.summary.warningRows ?? 0) }), help: t('help.menu.check.warnings'), run: () => ui.go('qa', 'qa-warning') },
+    { id: 'review', menu: 'check', separator: true, label: t('menu.check.review'), help: t('help.menu.check.review'), run: () => ui.go('queue', 'queue') },
+    { id: 'glossaryCheck', menu: 'check', label: t('menu.check.glossary'), help: t('help.menu.check.glossary'), run: () => ui.go('queue', 'glossary') },
+    // View
+    ...NAV.map(
+      (v): Command => ({
+        id: `view.${v}`,
+        menu: 'view',
+        separator: NAV_GAP_BEFORE.has(v),
+        label: t(`nav.${v}`),
+        help: t(`help.nav.${v}`),
+        shortcut: VIEW_SHORTCUTS[v],
+        checked: view === v,
+        run: () => ui.go(v),
+      }),
+    ),
+    ...(['text', 'lua'] as const).map(
+      (k, i): Command => ({
+        id: `kind.${k}`,
+        menu: 'view',
+        separator: i === 0,
+        label: t(`files.kind.${k}`),
+        help: t(`help.files.kind.${k}`),
+        checked: ui.kind === k,
+        run: () => {
+          ui.setKind(k);
+          ui.go('translate');
+        },
+      }),
+    ),
+    { id: 'back', menu: 'view', separator: true, label: t('menu.view.back'), help: t('help.menu.view.back'), shortcut: 'Alt+Left', disabled: !canBack(ui.history), run: ui.back },
+    { id: 'forward', menu: 'view', label: t('menu.view.forward'), help: t('help.menu.view.forward'), shortcut: 'Alt+Right', disabled: !canForward(ui.history), run: ui.forward },
+    // Help
+    { id: 'guide', menu: 'help', label: t('menu.help.guide'), help: t('help.guide.open'), shortcut: 'F1', run: () => ui.setGuideOpen(true) },
+    { id: 'checklist', menu: 'help', label: t('menu.help.checklist'), help: t('help.menu.help.checklist'), run: () => ui.go('home') },
+  ];
+  useShortcuts(commands);
+
+  const onStep = (id: StepId) => {
+    if (id === 'sources') ui.setReportOpen(true);
+    else if (id === 'base') ui.setImportOpen(true);
+    else if (id === 'prepare') ui.go('prepare');
+    else if (id === 'review') ui.go('queue', 'queue');
+    else if (id === 'translate') {
+      ui.setFileFilter('needs-work');
+      ui.go('translate');
+    } else if (id === 'qa') ui.go('qa', (qa?.summary.errorRows ?? 0) > 0 ? 'qa-error' : 'qa-warning');
+    else ui.go('export');
+  };
+
+  const crumbs = [t(`nav.${view}`)];
+  if (view === 'translate' && file) crumbs.push(shortName(file.path).name);
+  if ((view === 'queue' || view === 'qa') && place.filter) {
+    crumbs.push(place.filter.startsWith('rule:') ? t(`qa.rule.${place.filter.slice(5)}`) : filterLabel(t, place.filter));
+  }
 
   return (
     <div className="flex h-full flex-col">
-      <header className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-slate-200 bg-white px-4 py-2">
-        <div className="min-w-0">
-          <h1 className="truncate text-sm font-semibold text-slate-900" title={root}>
-            {project.config.game}
-          </h1>
-          <p className="text-xs text-slate-500">
-            {t('header.languages', { source: languages.source, target: languages.target })}
-            {languages.reference.length > 0 && <> {t('header.refs', { ids: languages.reference.map((r) => r.id).join(', ') })}</>}
-          </p>
-        </div>
-        <div className="w-48">
-          <div className="mb-1 flex justify-between text-[11px] text-slate-500">
-            <span>{t('header.translated')}</span>
-            <span className="tabular-nums">{t('header.progress', { done: totals.done, total: totals.total })}</span>
+      <header className="border-b border-slate-200 bg-white">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-2 pt-1">
+          <MenuBar commands={commands} />
+          <div className="min-w-0 border-l border-slate-200 pl-3">
+            <h1 className="truncate text-sm font-semibold text-slate-900" title={root}>
+              {project.config.game}
+            </h1>
+            <p className="text-[11px] text-slate-500">
+              {t('header.languages', { source: languages.source, target: languages.target })}
+              {languages.reference.length > 0 && <> {t('header.refs', { ids: languages.reference.map((r) => r.id).join(', ') })}</>}
+            </p>
           </div>
-          <Progress done={totals.done} total={totals.total} />
+          <div className="w-44">
+            <div className="mb-1 flex justify-between text-[11px] text-slate-500">
+              <span>{t('header.translated')}</span>
+              <span className="tabular-nums">{t('header.progress', { done: totals.done, total: totals.total })}</span>
+            </div>
+            <Progress done={totals.done} total={totals.total} />
+          </div>
+          <span
+            className={`text-xs ${save === 'error' ? 'text-rose-700' : save === 'saved' ? 'text-slate-500' : 'text-amber-700'}`}
+            role="status"
+            title={saveError ? m(saveError) : undefined}
+          >
+            {t(`save.${save}`)}
+            {saveError && <>: {m(saveError)}</>}
+          </span>
         </div>
-        <span
-          className={`text-xs ${save === 'error' ? 'text-rose-700' : save === 'saved' ? 'text-slate-500' : 'text-amber-700'}`}
-          role="status"
-          title={saveError ? m(saveError) : undefined}
-        >
-          {t(`save.${save}`)}
-          {saveError && <>: {m(saveError)}</>}
-        </span>
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          {unchangedRenames.length > 0 && (
-            <Button onClick={() => setConfirmRenames(true)} help={t('help.header.acceptRenames')}>
-              {t('header.acceptRenames', { count: n(unchangedRenames.length) })}
+        <div className="flex flex-wrap items-center gap-2 px-3 py-1.5">
+          <Tip text={t('help.menu.view.back')}>
+            <button type="button" onClick={ui.back} disabled={!canBack(ui.history)} aria-label={t('menu.view.back')} className="rounded px-1.5 py-0.5 text-slate-600 hover:bg-slate-100 disabled:opacity-30">
+              ←
+            </button>
+          </Tip>
+          <Tip text={t('help.menu.view.forward')}>
+            <button type="button" onClick={ui.forward} disabled={!canForward(ui.history)} aria-label={t('menu.view.forward')} className="rounded px-1.5 py-0.5 text-slate-600 hover:bg-slate-100 disabled:opacity-30">
+              →
+            </button>
+          </Tip>
+          <nav aria-label={t('nav.breadcrumb')} className="min-w-0 truncate text-sm text-slate-500">
+            <span>{project.config.game}</span>
+            {crumbs.map((c, i) => (
+              <span key={i}>
+                <span className="px-1.5 text-slate-300">›</span>
+                <span className={i === crumbs.length - 1 ? 'font-medium text-slate-900' : ''} aria-current={i === crumbs.length - 1 ? 'page' : undefined}>
+                  {c}
+                </span>
+              </span>
+            ))}
+          </nav>
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            {qa && (
+              <Button
+                onClick={() => ui.go('qa', qa.summary.errorRows > 0 ? 'qa-error' : 'qa-warning')}
+                help={t('help.header.qa')}
+                aria-label={t('header.qaLabel', { errors: qa.summary.errorRows, warnings: qa.summary.warningRows })}
+              >
+                <span className={qa.summary.errorRows > 0 ? 'text-rose-700' : 'text-slate-700'}>{t('header.qaErrors', { count: qa.summary.errorRows })}</span>
+                <span className="text-slate-400"> · </span>
+                <span className="text-amber-700">{t('header.qaWarnings', { count: qa.summary.warningRows })}</span>
+              </Button>
+            )}
+            <Button onClick={() => ui.go('replace')} aria-pressed={view === 'replace'} help={t('help.header.replace')}>
+              {t('header.replace')}
             </Button>
-          )}
-          {qa && (
-            <Button
-              onClick={() => openQueue(qa.summary.errorRows > 0 ? 'qa-error' : 'qa-warning')}
-              help={t('help.header.qa')}
-              aria-label={t('header.qaLabel', { errors: qa.summary.errorRows, warnings: qa.summary.warningRows })}
-            >
-              <span className={qa.summary.errorRows > 0 ? 'text-rose-700' : 'text-slate-700'}>{t('header.qaErrors', { count: qa.summary.errorRows })}</span>
-              <span className="text-slate-400"> · </span>
-              <span className="text-amber-700">{t('header.qaWarnings', { count: qa.summary.warningRows })}</span>
+            <Button onClick={() => ui.go('deepl')} aria-pressed={view === 'deepl'} help={t('help.header.deepl')}>
+              {t('header.deepl')}
             </Button>
-          )}
-          <Button onClick={() => setView((v) => (v === 'queue' ? 'grid' : 'queue'))} aria-pressed={view === 'queue'} help={t('help.header.queue')}>
-            {t('header.queue')}
-          </Button>
-          <Button onClick={() => setView((v) => (v === 'prepare' ? 'grid' : 'prepare'))} aria-pressed={view === 'prepare'} help={t('help.header.autoprepare')}>
-            {t('header.autoprepare')}
-          </Button>
-          <Button onClick={() => setView((v) => (v === 'deepl' ? 'grid' : 'deepl'))} aria-pressed={view === 'deepl'} help={t('help.header.deepl')}>
-            {t('header.deepl')}
-          </Button>
-          <Button onClick={() => setView((v) => (v === 'replace' ? 'grid' : 'replace'))} aria-pressed={view === 'replace'} help={t('help.header.replace')}>
-            {t('header.replace')}
-          </Button>
-          {project.config.bases.length > 0 && newFiles > 0 && (
-            <Button onClick={() => setShowImport((v) => !v)} aria-expanded={showImport} disabled={running !== undefined} help={t('help.header.firstImport')}>
-              {t('header.firstImport')}
+            <Button primary disabled={exporting} onClick={() => void runExport()} help={t('help.header.export', { policy: project.config.emptyPolicy })} align="end">
+              {exporting ? t('header.exporting') : t('header.export')}
             </Button>
-          )}
-          <Button onClick={() => void runUpdate()} disabled={running !== undefined} help={t('help.header.update')}>
-            {running === 'update' ? t('header.updating') : t('header.update')}
-          </Button>
-          <Button onClick={() => setShowReport((v) => !v)} aria-expanded={showReport} help={t('help.header.report')} align="end">
-            {t('header.report')}
-          </Button>
-          <Button primary disabled={exporting} onClick={() => void runExport()} help={t('help.header.export', { policy: project.config.emptyPolicy })} align="end">
-            {exporting ? t('header.exporting') : t('header.export')}
-          </Button>
-          <Button onClick={() => void close()} disabled={running !== undefined || exporting} help={t('help.header.close')} align="end">
-            {t('header.close')}
-          </Button>
-          <HelpButton auto />
-          <Settings />
+          </div>
         </div>
       </header>
+      {ui.guideOpen && <HelpGuide onClose={() => ui.setGuideOpen(false)} />}
       {confirmRenames && (
         <ConfirmDialog
           title={t('renames.title')}
@@ -381,7 +542,7 @@ function Workspace({ project }: { project: Project }) {
           <p className="mt-2 text-slate-600">{t('renames.note')}</p>
         </ConfirmDialog>
       )}
-      {(exported || exportError) && (
+      {(exported || exportError) && view !== 'export' && (
         <div
           role="status"
           className={`border-b px-4 py-1.5 text-xs ${exportError ? 'border-rose-200 bg-rose-50 text-rose-800' : 'border-emerald-200 bg-emerald-50 text-emerald-800'}`}
@@ -391,7 +552,7 @@ function Workspace({ project }: { project: Project }) {
               {t('export.failed', { error: m(exportError) })}
               {exportError.code === 'export.qaErrors' && (
                 <Tip text={t('help.export.showErrors')}>
-                  <button type="button" className="ml-2 font-medium underline" onClick={() => openQueue('qa-error')}>
+                  <button type="button" className="ml-2 font-medium underline" onClick={() => ui.go('qa', 'qa-error')}>
                     {t('export.showErrors')}
                   </button>
                 </Tip>
@@ -399,51 +560,63 @@ function Workspace({ project }: { project: Project }) {
             </>
           ) : (
             t('export.done', {
-                count: exported!.files,
-                at: time(exported!.at),
-                translated: exported!.translated,
-                fallback: exported!.fallback,
-                policy: project.config.emptyPolicy,
-              })
+              count: exported!.files,
+              at: time(exported!.at),
+              translated: exported!.translated,
+              fallback: exported!.fallback,
+              policy: project.config.emptyPolicy,
+            })
           )}
         </div>
       )}
-      {showImport && newFiles > 0 && <ImportPanel project={project} newFiles={newFiles} onClose={() => setShowImport(false)} />}
+      {ui.importOpen && newFiles > 0 && <ImportPanel project={project} newFiles={newFiles} onClose={() => ui.setImportOpen(false)} />}
       <RunReport />
-      {showReport && <Report project={project} loadMs={loadMs} />}
+      <FixNotice />
+      {ui.reportOpen && <Report project={project} loadMs={loadMs} />}
       <div className="flex min-h-0 flex-1">
-        <FileList files={project.files} />
-        <section className="min-w-0 flex-1" aria-label={file ? t('workspace.file', { name: shortName(file.path).name }) : t('workspace.noFile')}>
-          {view === 'prepare' ? (
-            <AutopreparePanel
-              onClose={() => setView('grid')}
-              onOpenFile={(p) => {
-                select(p);
-                setView('grid');
-              }}
-            />
-          ) : view === 'deepl' ? (
-            <DeeplPanel project={project} currentFile={file?.path} onClose={() => setView('grid')} />
-          ) : view === 'queue' ? (
-            <QueuePanel
-              project={project}
-              filter={queueFilter}
-              onFilter={setQueueFilter}
-              onClose={() => setView('grid')}
-              onOpen={(path, key) => {
-                select(path);
-                setJump({ key, nonce: Date.now() });
-                setView('grid');
-              }}
-            />
-          ) : view === 'replace' ? (
-            <ReplacePanel project={project} currentFile={file?.path} onClose={() => setView('grid')} />
-          ) : file ? (
-            <Grid key={file.path} file={file} config={project.config} filter={filter} onFilter={setFilter} focus={jump} />
+        <NavRail active={view} onGo={(v) => ui.go(v)} />
+        <main className="flex min-h-0 min-w-0 flex-1" aria-label={t(`nav.${view}`)}>
+          {view === 'translate' ? (
+            <>
+              <FileList files={project.files} />
+              <section className="min-w-0 flex-1" aria-label={file ? t('workspace.file', { name: shortName(file.path).name }) : t('workspace.noFile')}>
+                {file ? (
+                  <Grid key={file.path} file={file} config={project.config} filter={filter} onFilter={setFilter} focus={ui.jump} />
+                ) : (
+                  <p className="p-6 text-sm text-slate-500">{t('workspace.noFiles')}</p>
+                )}
+              </section>
+            </>
           ) : (
-            <p className="p-6 text-sm text-slate-500">{t('workspace.noFiles')}</p>
+            <section className="min-w-0 flex-1">
+              {view === 'home' ? (
+                <HomeView project={project} onStep={onStep} />
+              ) : view === 'prepare' ? (
+                <AutopreparePanel
+                  onClose={ui.back}
+                  onOpenFile={(p) => {
+                    select(p);
+                    ui.go('translate');
+                  }}
+                />
+              ) : view === 'deepl' ? (
+                <DeeplPanel project={project} currentFile={file?.path} onClose={ui.back} />
+              ) : view === 'queue' ? (
+                <QueuePanel project={project} filter={place.filter ?? 'queue'} onFilter={ui.setFilter} onClose={ui.back} onOpen={openRow} />
+              ) : view === 'qa' ? (
+                <QaView project={project} filter={place.filter ?? 'qa-error'} onFilter={ui.setFilter} onOpen={openRow} />
+              ) : view === 'replace' ? (
+                <ReplacePanel project={project} currentFile={file?.path} onClose={ui.back} />
+              ) : view === 'glossary' ? (
+                <GlossaryView project={project} />
+              ) : view === 'export' ? (
+                <ExportView project={project} onShowErrors={() => ui.go('qa', 'qa-error')} />
+              ) : (
+                <SettingsView />
+              )}
+            </section>
           )}
-        </section>
+        </main>
       </div>
     </div>
   );

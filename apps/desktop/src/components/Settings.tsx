@@ -6,7 +6,7 @@ import { LANGUAGES, type Lang, Tip, useI18n } from '../i18n/index.tsx';
 import { messageOf } from '@tw/core';
 
 export function Settings({ align = 'end' }: { align?: 'start' | 'end' }) {
-  const { t, lang, setLang } = useI18n();
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -40,26 +40,36 @@ export function Settings({ align = 'end' }: { align?: 'start' | 'end' }) {
           aria-label={t('settings.title')}
           className={`absolute top-full z-50 mt-2 w-72 rounded-lg bg-white p-3 text-sm shadow-lg ring-1 ring-slate-200 ${align === 'end' ? 'right-0' : 'left-0'}`}
         >
-          <label className="flex flex-col gap-1 text-xs font-medium text-slate-700">
-            {t('settings.language')}
-            <Tip text={t('help.settings.language')} block>
-              <select
-                value={lang}
-                onChange={(e) => setLang(e.target.value as Lang)}
-                className="w-full rounded-md border border-slate-300 bg-white px-2 py-1 text-sm font-normal outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-              >
-                {(Object.keys(LANGUAGES) as Lang[]).map((l) => (
-                  <option key={l} value={l} lang={l}>
-                    {t(`settings.language.${l}`)}
-                  </option>
-                ))}
-              </select>
-            </Tip>
-          </label>
-          <DeeplKey />
+          <SettingsBody />
         </div>
       )}
     </div>
+  );
+}
+
+/** The settings themselves: the popover on the start screen and the Settings view show the same. */
+export function SettingsBody() {
+  const { t, lang, setLang } = useI18n();
+  return (
+    <>
+      <label className="flex flex-col gap-1 text-xs font-medium text-slate-700">
+        {t('settings.language')}
+        <Tip text={t('help.settings.language')} block>
+          <select
+            value={lang}
+            onChange={(e) => setLang(e.target.value as Lang)}
+            className="w-full rounded-md border border-slate-300 bg-white px-2 py-1 text-sm font-normal outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+          >
+            {(Object.keys(LANGUAGES) as Lang[]).map((l) => (
+              <option key={l} value={l} lang={l}>
+                {t(`settings.language.${l}`)}
+              </option>
+            ))}
+          </select>
+        </Tip>
+      </label>
+      <DeeplKey />
+    </>
   );
 }
 
