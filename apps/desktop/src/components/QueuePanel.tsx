@@ -1,15 +1,16 @@
 // Global queue (§8): rows from all files, filtered by status, flag or QA result, grouped by
 // identical source (normalized as for grouping in §6 step 4), with full-text search across the
 // project. Choosing a group lists its rows; a target can be edited here, or opened in its file.
-import { editTarget, normalizeForMatch, type Project, qaKey, type Unit } from '@tw/core';
-import type { ColDef } from 'ag-grid-community';
+import { normalizeForMatch, type Project, qaKey, type Unit } from '@tw/core';
+import type { ColDef, GridApi } from 'ag-grid-community';
 import { AgGridReact } from 'ag-grid-react';
-import { useDeferredValue, useMemo, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { PanelHelp, Tip, useI18n } from '../i18n/index.tsx';
 import { useStore } from '../store.ts';
 import { agLocaleText } from './agLocale.ts';
-import { GlossaryText, glossaryHits, QaCell, QaCounts, StatusCell, TargetCell, useGlossary } from './cells.tsx';
-import { shortName } from './FileList.tsx';
+import { GlossaryText, glossaryHits, QaCounts, useGlossary } from './cells.tsx';
+import { ColumnsButton, ColumnsMenu, useHiddenColumns, useUnitColumns, withHidden } from './columns.tsx';
+import { useRowMenu } from './RowMenu.tsx';
 import { FILTERS, filterHelp, filterLabel } from './filters.ts';
 import { gridTheme } from './Grid.tsx';
 
@@ -31,17 +32,6 @@ function GroupQaCell({ data }: { data?: Group }) {
   const qa = useStore((s) => s.qa);
   const issues = useMemo(() => (data ? data.units.flatMap((u) => qa?.issues.get(qaKey(u.file, u.key)) ?? []) : []), [data, qa]);
   return <QaCounts issues={issues} />;
-}
-
-function OpenCell({ data, context }: { data?: Unit; context: { onOpen: (file: string, key: string) => void; t: (k: string, p?: Record<string, string>) => string } }) {
-  if (!data) return null;
-  return (
-    <Tip text={context.t('help.queue.open', { file: data.file })}>
-      <button type="button" className="text-xs text-blue-700 underline" onClick={() => context.onOpen(data.file, data.key)}>
-        {shortName(data.file).name}
-      </button>
-    </Tip>
-  );
 }
 
 export function QueuePanel({
@@ -117,35 +107,24 @@ export function QueuePanel({
     [t, n],
   );
 
-  const memberColumns = useMemo(
-    (): ColDef<Unit>[] => [
-      { colId: 'file', headerName: t('queue.col.file'), headerTooltip: t('help.queue.col.file'), field: 'file', cellRenderer: OpenCell, width: 190 },
-      { colId: 'key', headerName: t('grid.col.key'), headerTooltip: t('help.grid.col.key'), field: 'key', width: 200, cellClass: 'font-mono text-[11px] text-slate-500', tooltipField: 'key' },
-      {
-        colId: 'target',
-        headerName: t('grid.col.target', { lang: project.config.languages.target }),
-        headerTooltip: t('help.grid.col.target'),
-        field: 'target',
-        editable: true,
-        cellRenderer: TargetCell,
-        cellEditor: 'agLargeTextCellEditor',
-        cellEditorPopup: true,
-        cellEditorParams: { maxLength: 100_000, rows: 6, cols: 60 },
-        valueSetter: (p) => {
-          const next = editTarget(p.data, String(p.newValue ?? ''));
-          if (next === p.data) return false;
-          Object.assign(p.data, next);
-          queueMicrotask(() => changed(p.data.file));
-          return true;
-        },
-        flex: 2,
-        minWidth: 220,
-      },
-      { colId: 'status', headerName: t('grid.col.status'), headerTooltip: t('help.grid.col.status'), field: 'status', cellRenderer: StatusCell, width: 128 },
-      { colId: 'qa', headerName: t('grid.col.qa'), headerTooltip: t('help.grid.col.qa'), cellRenderer: QaCell, width: 76, sortable: false, filter: false },
-    ],
-    [t, project, changed],
-  );
+  // The row list uses the same columns as the file grid (M7 item 2), so references show here too.
+  const root = useStore((s) => s.root) ?? '';
+  const allColumns = useUnitColumns({ config: project.config, withFile: true, hasDrafts: false, onEdit: changed });
+  const { hidden, toggle } = useHiddenColumns(root, 'queue');
+  const memberColumns = useMemo(() => withHidden(allColumns, hidden), [allColumns, hidden]);
+  const [columnsAt, setColumnsAt] = useState<{ x: number; y: number } | undefined>();
+  const closeColumns = useCallback(() => setColumnsAt(undefined), []);
+  const membersApi = useRef<GridApi<Unit> | null>(null);
+  const rowMenu = useRowMenu({
+    scopeName: 'list',
+    scopeRows: () => group?.units ?? [],
+    selectedRows: () => membersApi.current?.getSelectedRows() ?? [],
+    refresh: () => membersApi.current?.refreshCells({ force: true }),
+    onOpen,
+  });
+  useEffect(() => {
+    membersApi.current?.refreshCells({ force: true });
+  }, [version]);
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-white">
@@ -214,8 +193,18 @@ export function QueuePanel({
         <h3 className="flex items-center gap-1.5 bg-slate-50 px-4 py-1 text-[11px] font-medium uppercase tracking-wide text-slate-500">
           {group ? t('queue.members', { count: group.units.length }) : t('queue.noGroup')}
           <PanelHelp text={t('help.queue.members')} label={t('common.whatIsThis')} />
+          <span className="ml-auto normal-case tracking-normal">
+            <ColumnsButton onOpen={setColumnsAt} />
+          </span>
         </h3>
-        <div className="min-h-0 flex-1">
+        <div
+          className="min-h-0 flex-1"
+          onContextMenu={(e) => {
+            if (!(e.target as HTMLElement).closest('.ag-header')) return;
+            e.preventDefault();
+            setColumnsAt({ x: e.clientX, y: e.clientY });
+          }}
+        >
           <AgGridReact<Unit>
             key={`members-${lang}`}
             theme={gridTheme}
@@ -229,9 +218,15 @@ export function QueuePanel({
             enterNavigatesVerticallyAfterEdit
             tooltipShowDelay={600}
             onCellValueChanged={(e) => e.api.refreshCells({ rowNodes: [e.node], force: true })}
+            onGridReady={(e) => (membersApi.current = e.api)}
+            rowSelection={{ mode: 'multiRow', checkboxes: true, headerCheckbox: true, enableClickSelection: false }}
+            preventDefaultOnContextMenu
+            onCellContextMenu={rowMenu.onCellContextMenu}
           />
         </div>
       </section>
+      {columnsAt && <ColumnsMenu columns={allColumns} hidden={hidden} onToggle={toggle} at={columnsAt} onClose={closeColumns} />}
+      {rowMenu.element}
     </div>
   );
 }

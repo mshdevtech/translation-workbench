@@ -30,6 +30,8 @@ import {
   type QaSummary,
   summarize,
   setKeepAsIs,
+  editTarget,
+  type PlannedFix,
   type Tm,
   exportProject,
   type ExportSummary,
@@ -49,6 +51,7 @@ import {
   updateSource,
 } from '@tw/core';
 import { create } from 'zustand';
+import { savePref } from './logic/prefs.ts';
 import { backend } from './backend.ts';
 
 export type SaveState = 'saved' | 'pending' | 'saving' | 'error';
@@ -157,6 +160,15 @@ interface State {
   acceptDrafts(rows: { file: string; unit: Unit }[]): number;
   /** Marks rows keep-as-is (skipped by autoprepare) or clears the mark. */
   keepMany(rows: { file: string; unit: Unit }[], keep: boolean): number;
+  /**
+   * Safe QA fixes (M7 item 7), applied as one step: each row gets the fixed target (status edited,
+   * as any edit). `lastFix` keeps what they were, so one Undo puts the whole step back.
+   */
+  applyFixes(fixes: PlannedFix[]): number;
+  lastFix?: { count: number; rows: { file: string; unit: Unit; before: Pick<Unit, 'target' | 'status' | 'origin' | 'flags'> }[] } | undefined;
+  undoFix(): number;
+  /** When a row was last changed in this session (for the checklist's export step). */
+  editedAt?: number | undefined;
   /** Saves and closes the project; back to the start screen. */
   close(): Promise<void>;
 
@@ -279,7 +291,7 @@ export const useStore = create<State>((set, get) => ({
   changed(path) {
     const dirty = new Set(get().dirty).add(path);
     const qa = get().qa;
-    set({ dirty, save: 'pending', version: get().version + 1, qa: qa ? recheckFile(qa, path) : qa });
+    set({ dirty, save: 'pending', version: get().version + 1, qa: qa ? recheckFile(qa, path) : qa, editedAt: Date.now() });
     clearTimeout(timer);
     timer = setTimeout(() => void get().flush(), AUTOSAVE_MS);
   },
@@ -391,6 +403,7 @@ export const useStore = create<State>((set, get) => ({
     const r = await applyAutoprepare(fs, project, prepared);
     tmCache = undefined;
     set({ version: get().version + 1, qa: computeQa(project) });
+    savePref(get().root ?? '', 'prepared.at', Date.now());
     return r;
   },
 
@@ -438,11 +451,41 @@ export const useStore = create<State>((set, get) => ({
     return n;
   },
 
+  applyFixes(fixes) {
+    const touched = new Set<string>();
+    const rows: NonNullable<State['lastFix']>['rows'] = [];
+    for (const f of fixes) {
+      if (f.unit.target !== f.before) continue; // edited since the preview: left alone
+      const before = { target: f.unit.target, status: f.unit.status, origin: f.unit.origin, flags: [...f.unit.flags] };
+      const next = editTarget(f.unit, f.after);
+      if (next === f.unit) continue;
+      Object.assign(f.unit, next);
+      rows.push({ file: f.file, unit: f.unit, before });
+      touched.add(f.file);
+    }
+    if (rows.length > 0) set({ lastFix: { count: rows.length, rows } });
+    for (const p of touched) get().changed(p);
+    return rows.length;
+  },
+
+  undoFix() {
+    const last = get().lastFix;
+    if (!last) return 0;
+    const touched = new Set<string>();
+    for (const r of last.rows) {
+      Object.assign(r.unit, r.before);
+      touched.add(r.file);
+    }
+    set({ lastFix: undefined });
+    for (const p of touched) get().changed(p);
+    return last.rows.length;
+  },
+
   async close() {
     await get().flush();
     set({
       phase: 'start', project: undefined, qa: undefined, fs: undefined, root: undefined, selected: undefined, dirty: new Set(), save: 'saved',
-      exported: undefined, exportError: undefined, lastRun: undefined, runError: undefined, errors: [], prepared: undefined,
+      exported: undefined, exportError: undefined, lastRun: undefined, lastFix: undefined, runError: undefined, errors: [], prepared: undefined,
     });
   },
 
@@ -454,6 +497,7 @@ export const useStore = create<State>((set, get) => ({
       await get().flush();
       const summary = await exportProject(fs, project);
       set({ exported: { ...summary, at: new Date() } });
+      savePref(get().root ?? '', 'exported.at', Date.now());
     } catch (e) {
       set({ exportError: messages(e)[0] });
     } finally {
