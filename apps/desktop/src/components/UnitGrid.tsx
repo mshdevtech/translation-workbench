@@ -86,6 +86,13 @@ export function useUnitGrid(o: UnitGridOptions) {
     refresh,
     onOpen: o.onOpen,
     onFixAll: o.onFixAll,
+    // Copy on a right-clicked cell inside a dragged range copies the whole range.
+    copyRangeAt: (row, col) => {
+      const api = apiRef.current;
+      if (!api || row === null || !isMultiCell(range.current) || !inRange(range.current, rangeCols.current, row, col)) return false;
+      void copyText(rangeTsv(api, range.current!));
+      return true;
+    },
   });
 
   // ---- cell range: drag over cells, or click one and Shift+click another (M8 item 6)

@@ -9,6 +9,7 @@ import { parseState, serializeState, withMarks } from '../src/logic/projectState
 import { backupFolder, isProtected, nameConfirmed, partOf, resetPlan } from '../src/logic/reset.ts';
 import { popStep, pushStep, UNDO_LIMIT } from '../src/logic/undo.ts';
 import { isNewer } from '../src/logic/version.ts';
+import { insertSymbol, SYMBOLS } from '../src/components/TargetEditor.tsx';
 
 const view = { width: 1000, height: 700 };
 const overlaps = (a: { left: number; top: number; width: number; height: number }, b: { left: number; top: number; width: number; height: number }) =>
@@ -75,6 +76,20 @@ describe('cell editor (item 5)', () => {
     expect(k('Escape')).toBe('cancel');
     expect(k('Enter', { isComposing: true })).toBeUndefined();
     expect(k('a')).toBeUndefined();
+  });
+});
+
+describe('editor symbols (M8 follow-up)', () => {
+  it('inserts at the caret, replaces a selection, and wraps it with a pair', () => {
+    expect(insertSymbol('ab', 1, 1, { text: '—' })).toEqual({ text: 'a—b', caret: 2, caretEnd: 2 });
+    expect(insertSymbol('a-b', 1, 2, { text: '—' })).toEqual({ text: 'a—b', caret: 2, caretEnd: 2 });
+    expect(insertSymbol('say hi', 4, 6, { text: '«', close: '»' })).toEqual({ text: 'say «hi»', caret: 5, caretEnd: 7 });
+    expect(insertSymbol('', 0, 0, { text: '„', close: '“' })).toEqual({ text: '„“', caret: 1, caretEnd: 1 });
+  });
+  it('offers each symbol once, with an id for its label', () => {
+    const ids = SYMBOLS.map((s) => s.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(SYMBOLS.find((s) => s.id === 'nbsp')?.text).toBe('\u00a0');
   });
 });
 

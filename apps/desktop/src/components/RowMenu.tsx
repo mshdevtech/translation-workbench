@@ -26,6 +26,8 @@ export interface RowScope {
   onOpen?: ((file: string, key: string) => void) | undefined;
   /** Fix all… for these rows (the dialog with every proposed change). */
   onFixAll?: ((rows: Unit[]) => void) | undefined;
+  /** Copies the cell range when the clicked cell is in one; false when there is none. */
+  copyRangeAt?: ((row: number | null, col: string) => boolean) | undefined;
 }
 
 interface MenuState {
@@ -84,25 +86,25 @@ export function useRowMenu(scope: RowScope) {
     const items: MenuItem[] = [];
 
     if (!menu.translateOnly) {
-      if (api && menu.col && !menu.col.startsWith('ag-Grid-')) {
-        items.push({ label: t('rowMenu.copyCell'), shortcut: 'Ctrl+C', run: () => void copyText(cellText(api, menu.node, menu.col!)) });
-      }
+      // Copy is what you clicked: the cell, or the range or selected rows it belongs to (M8 follow-up).
+      const col = menu.col && !menu.col.startsWith('ag-Grid-') ? menu.col : undefined;
       items.push({
-        label: many ? t('rowMenu.copyRows', { count }) : t('rowMenu.copyRow'),
-        help: t('help.rowMenu.copyRow'),
+        label: t('rowMenu.copy'),
+        help: t('help.rowMenu.copy'),
+        shortcut: 'Ctrl+C',
+        disabled: !api || (!col && !many),
         run: () => {
           if (!api) return;
-          const nodes = rows.map((r) => api.getRowNode(`${r.file}\u0000${r.key}`)).filter((x): x is IRowNode<Unit> => !!x);
-          void copyText(rowsTsv(api, nodes.length > 0 ? nodes : [menu.node]));
+          if (col && scope.copyRangeAt?.(menu.node.rowIndex, col)) return;
+          if (many) {
+            const nodes = rows.map((r) => api.getRowNode(`${r.file}\u0000${r.key}`)).filter((x): x is IRowNode<Unit> => !!x);
+            void copyText(rowsTsv(api, nodes));
+          } else if (col) void copyText(cellText(api, menu.node, col));
         },
       });
-      items.push({ label: t('rowMenu.copyKey'), run: () => void copyText(rows.map((r) => r.key).join('\n')) });
-      items.push({ label: t('rowMenu.copyOriginal'), run: () => void copyText(rows.map((r) => r.source).join('\n')) });
-      items.push({
-        label: t('rowMenu.copyRef'),
-        disabled: !refs.some((r) => hasText(u.refs[r.id])),
-        submenu: refs.map((r) => ({ label: r.id, disabled: !rows.some((x) => hasText(x.refs[r.id])), run: () => void copyText(rows.map((x) => x.refs[r.id] ?? '').join('\n')) })),
-      });
+      if (!many) {
+        items.push({ label: t('rowMenu.copyRow'), help: t('help.rowMenu.copyRow'), run: () => api && void copyText(rowsTsv(api, [menu.node])) });
+      }
     }
     // Free: the original or a reference as the translation, no service involved.
     items.push({

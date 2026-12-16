@@ -9,6 +9,33 @@ import { Tip, useI18n } from '../i18n/index.tsx';
 import { editorKey, toEditor } from '../logic/editor.ts';
 import { MARGIN } from '../logic/placement.ts';
 import { closeTip } from '../tooltip.tsx';
+import { ContextMenu } from './ContextMenu.tsx';
+import { copyText } from './gridCopy.ts';
+
+/**
+ * Characters that are hard to type, inserted at the caret (M8 follow-up). A pair wraps the selected
+ * text, or puts the caret between its two marks.
+ */
+export const SYMBOLS: { id: string; text: string; close?: string; shown?: string }[] = [
+  { id: 'emDash', text: '—' },
+  { id: 'enDash', text: '–' },
+  { id: 'guillemets', text: '«', close: '»' },
+  { id: 'lowQuotes', text: '„', close: '“' },
+  { id: 'apostrophe', text: '’' },
+  { id: 'ellipsis', text: '…' },
+  { id: 'nbsp', text: '\u00a0', shown: '⍽' },
+];
+
+/** The text after inserting a symbol into the selection [start, end); and where the caret goes. */
+export function insertSymbol(text: string, start: number, end: number, sym: { text: string; close?: string | undefined }): { text: string; caret: number; caretEnd: number } {
+  // A single character replaces the selection; a pair keeps it between its marks.
+  const inner = sym.close === undefined ? '' : text.slice(start, end);
+  const close = sym.close ?? '';
+  const next = text.slice(0, start) + sym.text + inner + close + text.slice(end);
+  if (sym.close === undefined) return { text: next, caret: start + sym.text.length, caretEnd: start + sym.text.length };
+  // A wrapped selection stays selected inside the marks; with no selection the caret sits between them.
+  return { text: next, caret: start + sym.text.length, caretEnd: start + sym.text.length + inner.length };
+}
 
 export interface EditorContext {
   /** Reference columns to show above the text box: id and language. */
@@ -66,21 +93,59 @@ export function TargetEditor(props: CustomCellEditorProps<Unit, string, { editor
     if (row !== null && row !== undefined && row + 1 < props.api.getDisplayedRowCount()) props.api.setFocusedCell(row + 1, col);
   };
   const cancel = () => props.stopEditing(true);
+
+  const insert = (sym: (typeof SYMBOLS)[number]) => {
+    const el = area.current;
+    if (!el) return;
+    const r = insertSymbol(text, el.selectionStart, el.selectionEnd, sym);
+    setText(r.text);
+    props.onValueChange(r.text);
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(r.caret, r.caretEnd);
+    });
+  };
+
+  // Right-click on the original or a reference: Copy the selected words, or the whole text.
+  const [menu, setMenu] = useState<{ at: { x: number; y: number }; whole: string; selected: string } | undefined>();
+  const onTextMenu = (whole: string) => (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setMenu({ at: { x: e.clientX, y: e.clientY }, whole, selected: window.getSelection()?.toString() ?? '' });
+  };
   const ctx = props.context?.editor;
   const refs = (ctx?.refs ?? []).filter((r) => (unit?.refs[r.id] ?? '').trim() !== '');
 
   return (
-    <div ref={box} className="w-[min(560px,calc(100vw-32px))] rounded-lg bg-white p-3 text-sm shadow-xl ring-1 ring-slate-300" role="dialog" aria-label={t('editor.label')}>
+    <div
+      ref={box}
+      className="w-[min(560px,calc(100vw-32px))] select-text rounded-lg bg-white p-3 text-sm shadow-xl ring-1 ring-slate-300"
+      role="dialog"
+      aria-label={t('editor.label')}
+      // Keys (Ctrl+C on selected words, Esc in the copy menu) stay inside the editor, not the grid.
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && e.target !== area.current) {
+          e.preventDefault();
+          if (menu) setMenu(undefined);
+          else cancel();
+        }
+        e.stopPropagation();
+      }}
+    >
       {unit && (
         <dl className="mb-2 max-h-48 space-y-1.5 overflow-y-auto text-xs">
           <div>
             <dt className="font-medium text-slate-500">{t('editor.original', { lang: ctx?.sourceLang ?? '' })}</dt>
-            <dd className="whitespace-pre-wrap break-words text-slate-800">{toEditor(unit.source)}</dd>
+            <dd tabIndex={-1} onContextMenu={onTextMenu(toEditor(unit.source))} className="cursor-text select-text whitespace-pre-wrap break-words text-slate-800 outline-none">
+              {toEditor(unit.source)}
+            </dd>
           </div>
           {refs.map((r) => (
             <div key={r.id}>
               <dt className="font-medium text-slate-500">{t('editor.reference', { id: r.id, lang: r.lang })}</dt>
-              <dd className="whitespace-pre-wrap break-words text-slate-700">{toEditor(unit.refs[r.id]!)}</dd>
+              <dd tabIndex={-1} onContextMenu={onTextMenu(toEditor(unit.refs[r.id]!))} className="cursor-text select-text whitespace-pre-wrap break-words text-slate-700 outline-none">
+                {toEditor(unit.refs[r.id]!)}
+              </dd>
             </div>
           ))}
         </dl>
@@ -110,6 +175,22 @@ export function TargetEditor(props: CustomCellEditorProps<Unit, string, { editor
           className="w-full resize-y rounded-md border border-slate-300 px-2 py-1.5 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
         />
       </Tip>
+      <div className="mt-1.5 flex flex-wrap gap-1" role="toolbar" aria-label={t('editor.symbols')}>
+        {SYMBOLS.map((sym) => (
+          <Tip key={sym.id} text={t(`help.editor.char.${sym.id}`)}>
+            <button
+              type="button"
+              // Keep the caret and the selection in the text box.
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => insert(sym)}
+              aria-label={t(`editor.char.${sym.id}`)}
+              className="min-w-7 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-sm leading-5 text-slate-800 hover:bg-slate-100"
+            >
+              {sym.shown ?? sym.text + (sym.close ?? '')}
+            </button>
+          </Tip>
+        ))}
+      </div>
       <div className="mt-2 flex items-center gap-2">
         <p className="flex-1 text-[11px] text-slate-500">{t('editor.keys')}</p>
         <Tip text={t('help.editor.cancel')}>
@@ -123,6 +204,17 @@ export function TargetEditor(props: CustomCellEditorProps<Unit, string, { editor
           </button>
         </Tip>
       </div>
+      {menu && (
+        <ContextMenu
+          at={menu.at}
+          label={t('editor.copyMenu')}
+          onClose={() => setMenu(undefined)}
+          items={[
+            { label: t('editor.copySelected'), help: t('help.editor.copySelected'), shortcut: 'Ctrl+C', disabled: menu.selected === '', run: () => void copyText(menu.selected) },
+            { label: t('editor.copyWhole'), help: t('help.editor.copyWhole'), run: () => void copyText(menu.whole) },
+          ]}
+        />
+      )}
     </div>
   );
 }

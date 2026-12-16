@@ -110,6 +110,7 @@ describe('catalogs', () => {
       ...['edit', 'status', 'paste', 'fix', 'draft', 'reset', 'accept', 'keep', 'suggestion', 'mt'].map((k) => `undo.kind.${k}`),
       ...['project', 'list', 'file'].map((s) => `fixAll.title.${s}`),
       ...['done', 'skip'].map((m) => `step.marked.${m}`),
+      ...['emDash', 'enDash', 'guillemets', 'lowQuotes', 'apostrophe', 'ellipsis', 'nbsp'].flatMap((c) => [`editor.char.${c}`, `help.editor.char.${c}`]),
       ...['caches', 'deepl', 'state', 'work'].flatMap((p) => [`reset.part.${p}`, `help.reset.part.${p}`]),
     ];
     expect(keys.filter((k) => !(k in en))).toEqual([]);
