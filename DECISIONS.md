@@ -5,6 +5,16 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 
 ---
 
+## 2026-12-22 · After M8: accepted QA findings, Reviewed button, DeepL in the editor
+
+**Status: decided** (owner's request; SPEC §8 and §9 changed, §3 to §5 unchanged).
+
+- **False error, `Left%-click`.** The markup pattern read `%-c` as a format code. In the owner's files `%-` only occurs before a word (`Left%-click`, `25%-of`), where it is an escaped hyphen. `%-X` now counts as a code only when no letter follows.
+- **Line breaks are a warning.** A different number of `\n` was a markup error and blocked export. It cannot break the game's codes, so it is its own rule, `line-breaks`, severity warning. The owner's credits row (75 breaks against 71) does miss three names and joins two lines, so the finding is worth showing.
+- **Accepted findings** are stored as `qa-ok:<rule>:<hash>` in the existing `flags` column. §4 says QA flags are not stored: results still are not; this is the user's decision, like `keep-as-is`, and cannot be recomputed. App versions up to 0.3.0 drop the flag when they save the file.
+- **Reviewed button** replaces "Accept selected", which did the same but only for rows in review. No confirmation: it is one undo step.
+- **DeepL in the editor** works on any row, translated or not, because it only fills the text box. The result is typed in as one step, so Ctrl+Z in the box restores the old text. "Text in the box" sends no source language; the cache keys such texts under `auto`.
+
 ## 2026-12-16 · M8: UI polish, editing, translate helpers, updates
 
 **Status: decided** (within §7, §8 and §10; SPEC §8 gained "Editing, help and upkeep"; §3 to §5 unchanged).

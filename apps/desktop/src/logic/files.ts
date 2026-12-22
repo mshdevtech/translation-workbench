@@ -1,6 +1,6 @@
 // The file list (§8 "Navigation and layout", M7 items 3 and 8): which files need work, the filter
 // and search, and the kind of file (text tables or Lua scripts). Pure: tested without a UI.
-import { type ProjectFile, type QaIssue, skipReason, type Unit } from '@tw/core';
+import { flagName, type ProjectFile, type QaIssue, skipReason, type Unit } from '@tw/core';
 
 export type FileKind = 'text' | 'lua';
 export const FILE_KINDS: readonly FileKind[] = ['text', 'lua'];
@@ -24,12 +24,12 @@ export interface FileStats {
   needsWork: boolean;
 }
 
-/** Flags that need no attention: keep-as-is is the translator's own decision. */
-const QUIET_FLAGS = new Set(['keep-as-is']);
+/** Flags that need no attention: the translator's own decisions (keep-as-is, an accepted QA finding). */
+const QUIET_FLAGS = new Set(['keep-as-is', 'qa-ok']);
 
-/** A row that needs a look: a QA finding or a flag other than keep-as-is (Alt+Down stops here). */
+/** A row that needs a look: a QA finding or a flag that is not the translator's own decision (Alt+Down stops here). */
 export function rowFlagged(u: Unit, issues: readonly QaIssue[]): boolean {
-  return issues.length > 0 || u.flags.some((x) => !QUIET_FLAGS.has(x));
+  return issues.length > 0 || u.flags.some((x) => !QUIET_FLAGS.has(flagName(x)));
 }
 
 /**

@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { checklist, type ChecklistFacts } from '../src/logic/checklist.ts';
 import { inRange, isMultiCell, rangeBounds, toTsv } from '../src/logic/copy.ts';
 import { fileCoverage, projectCoverage } from '../src/logic/coverage.ts';
-import { editorKey, toEditor } from '../src/logic/editor.ts';
+import { editorKey, fromEditor, toEditor } from '../src/logic/editor.ts';
+import { rowFlagged } from '../src/logic/files.ts';
 import { clampWidth, keyStep, PANELS } from '../src/logic/layout.ts';
 import { GAP, MARGIN, placeMenu, placeSubmenu, placeTooltip } from '../src/logic/placement.ts';
 import { parseState, serializeState, withMarks } from '../src/logic/projectState.ts';
@@ -207,5 +208,17 @@ describe('undo steps (item 6)', () => {
     for (let i = 0; i < UNDO_LIMIT + 5; i++) big = pushStep(big, { label: String(i), rows: [i] });
     expect(big).toHaveLength(UNDO_LIMIT);
     expect(big[0]!.label).toBe('5');
+  });
+});
+
+describe('accepted QA findings and the editor text', () => {
+  const row = (flags: string[]) => ({ flags }) as never;
+  it('an accepted finding does not flag the row, other flags do', () => {
+    expect(rowFlagged(row(['qa-ok:dash:0123456789abcdef', 'keep-as-is']), [])).toBe(false);
+    expect(rowFlagged(row(['fuzzy:0.93']), [])).toBe(true);
+  });
+  it('gives DeepL the text as the game writes it', () => {
+    expect(fromEditor('One\nTwo\r\nThree')).toBe('One\\nTwo\\nThree');
+    expect(fromEditor(toEditor('One\\nTwo'))).toBe('One\\nTwo');
   });
 });

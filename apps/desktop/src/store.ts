@@ -20,7 +20,9 @@ import {
   type DeeplRunResult,
   loadDeeplCache,
   planDeepl,
+  planText,
   runDeepl,
+  runText,
   checkUnit,
   planAutoprepare,
   projectQaContext,
@@ -60,7 +62,7 @@ import { backend } from './backend.ts';
 export type SaveState = 'saved' | 'pending' | 'saving' | 'error';
 
 /** What a step of changes did, for the Edit menu's Undo label. */
-export type ChangeKind = 'edit' | 'status' | 'paste' | 'fix' | 'draft' | 'reset' | 'accept' | 'keep' | 'suggestion' | 'mt';
+export type ChangeKind = 'edit' | 'status' | 'paste' | 'fix' | 'draft' | 'reset' | 'accept' | 'keep' | 'suggestion' | 'mt' | 'qaOk';
 export interface RowBefore {
   file: string;
   unit: Unit;
@@ -184,6 +186,9 @@ interface State {
   /** DeepL (§7): a dry run (no cost), and a run of a confirmed plan. Drafts go to mt.deepl. */
   planDeepl(options: DeeplRunOptions): Promise<DeeplPlan>;
   runDeepl(plan: DeeplPlan): Promise<DeeplRunResult>;
+  /** One text for the editor: a dry run (`lang` is its language, or AUTO_LANG), then the run. No row changes. */
+  planText(text: string, lang: string): Promise<DeeplPlan>;
+  runText(plan: DeeplPlan): Promise<{ text: string | undefined; result: DeeplRunResult }>;
   /** Takes the DeepL drafts of these rows into their targets (status mt, origin deepl). */
   acceptDrafts(rows: { file: string; unit: Unit }[]): number;
   /** Marks rows keep-as-is (skipped by autoprepare) or clears the mark. */
@@ -489,6 +494,18 @@ export const useStore = create<State>((set, get) => ({
     const r = await runDeepl(fs, project, plan, backend.deepl);
     set({ version: get().version + 1 });
     return r;
+  },
+
+  async planText(text, lang) {
+    const { project, fs } = get();
+    if (!project || !fs) throw new CoreError('ui.noProject', {}, 'no project is open');
+    return planText(fs, project, backend.deepl, text, lang);
+  },
+
+  async runText(plan) {
+    const { project, fs } = get();
+    if (!project || !fs) throw new CoreError('ui.noProject', {}, 'no project is open');
+    return runText(fs, project, plan, backend.deepl);
   },
 
   acceptDrafts(rows) {
