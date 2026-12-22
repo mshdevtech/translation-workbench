@@ -5,6 +5,7 @@ import {
   buildPack,
   bytesSource,
   connectPacks,
+  addReferences,
   createModProject,
   planModProject,
   packOrder,
@@ -203,6 +204,32 @@ describe('a project made from installed mods', () => {
 
   it('puts the pack the game prefers last', () => {
     expect(packOrder(['workshop:2/1-scripts.pack', 'workshop:1/1212base.pack', 'data:Game/local_en.pack'])).toEqual(['data:Game/local_en.pack', 'workshop:1/1212base.pack', 'workshop:2/1-scripts.pack']);
+  });
+
+  it('adds a reference to a project, and names source files of a mod that is not chosen any more', async () => {
+    const fs = new MemFs();
+    const { project: p } = await createModProject(fs, (await planModProject({ ...options, references: [] }, all)).options, CONFIG, all);
+    expect(p.config.languages.reference).toEqual([]);
+    const packs = { ...options.packs, source: [PLACES.extra] };
+    const { project: q, report } = await connectPacks(fs, p, packs, all, [{ id: 'ru', lang: 'ru' }]);
+    expect(q.config.languages.reference).toEqual([{ id: 'ru', lang: 'ru' }]);
+    expect(unit(q, 'text/db/units.loc.tsv', 'u1').refs).toEqual({ ru: 'Рыцарь' });
+    expect(report.extra).toContain('text/db/units.loc.tsv');
+    // Taking the chosen packs drops those files; their translations stay in work/_obsolete/.
+    const { project: r } = await updateFromPacks(fs, q, all);
+    expect(r.files.map((f) => f.path)).not.toContain('text/db/units.loc.tsv');
+    expect((await fs.list('work/_obsolete')).some((f) => f.includes('units'))).toBe(true);
+  });
+
+  it('declares references without touching the rest of project.yaml', () => {
+    const yaml = (refs: string) => `game: x # my note\nlanguages:\n  source: en\n${refs}  target: uk\nfolders:\n  - { path: text, adapter: tw-loc-tsv }\n`;
+    const ru = [{ id: 'ru', lang: 'ru' }];
+    const one = '  reference:\n    - { id: ru, lang: ru }\n';
+    expect(addReferences(yaml(one), ru)).toBe(yaml(one));
+    expect(addReferences(yaml(''), ru)).toContain('languages:\n  reference:\n    - { id: ru, lang: ru }\n  source: en');
+    expect(addReferences(yaml('  reference: []\n'), ru)).toBe(yaml(one));
+    expect(addReferences(yaml(one), [...ru, { id: 'de', lang: 'de' }])).toContain('    - { id: de, lang: de }\n    - { id: ru, lang: ru }\n');
+    expect(() => addReferences(yaml('  reference: [{ id: ru, lang: ru }]\n'), [{ id: 'de', lang: 'de' }])).toThrow();
   });
 
   it('takes a new version of the original: changed rows go to review, the rest stays', async () => {

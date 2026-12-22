@@ -15,6 +15,7 @@ import { filterLabel } from './components/filters.ts';
 import { FIND_EVENT, Grid, NEXT_FLAGGED_EVENT } from './components/Grid.tsx';
 import { HelpButton, HelpGuide } from './components/HelpGuide.tsx';
 import { type Command, MenuBar, useShortcuts } from './components/MenuBar.tsx';
+import { GameModsView } from './components/GameMods.tsx';
 import { NewProject } from './components/NewProject.tsx';
 import { QaView } from './components/QaView.tsx';
 import { QueuePanel } from './components/QueuePanel.tsx';
@@ -306,10 +307,10 @@ function NavRail({ active, onGo }: { active: NavItem; onGo: (v: NavItem) => void
   );
 }
 
-const NAV: View[] = ['home', 'translate', 'queue', 'qa', 'glossary', 'prepare', 'deepl', 'replace', 'export', 'settings'];
+const NAV: View[] = ['home', 'mods', 'translate', 'queue', 'qa', 'glossary', 'prepare', 'deepl', 'replace', 'export', 'settings'];
 /** The left navigation adds Lua scripts: the Translate view with the Lua file list (item 5). */
 type NavItem = View | 'lua';
-const RAIL: NavItem[] = ['home', 'translate', 'lua', 'queue', 'qa', 'glossary', 'prepare', 'deepl', 'replace', 'export', 'settings'];
+const RAIL: NavItem[] = ['home', 'mods', 'translate', 'lua', 'queue', 'qa', 'glossary', 'prepare', 'deepl', 'replace', 'export', 'settings'];
 const NAV_GAP_BEFORE = new Set<NavItem>(['prepare', 'export']);
 const VIEW_SHORTCUTS: Partial<Record<View, string>> = {
   home: 'Ctrl+1',
@@ -664,7 +665,9 @@ function WorkspaceReady({ project }: { project: Project }) {
           ) : (
             <section className="min-w-0 flex-1">
               {view === 'home' ? (
-                <HomeView project={project} onStep={onStep} />
+                <HomeView project={project} onStep={onStep} onMods={() => ui.go('mods')} />
+              ) : view === 'mods' ? (
+                <GameModsView project={project} onExport={() => ui.go('export')} onTranslate={() => onStep('translate')} />
               ) : view === 'prepare' ? (
                 <AutopreparePanel
                   onClose={ui.back}
@@ -686,7 +689,7 @@ function WorkspaceReady({ project }: { project: Project }) {
               ) : view === 'glossary' ? (
                 <GlossaryView project={project} />
               ) : view === 'export' ? (
-                <ExportView project={project} onShowErrors={() => ui.go('qa', 'qa-error')} />
+                <ExportView project={project} onShowErrors={() => ui.go('qa', 'qa-error')} onMods={() => ui.go('mods')} />
               ) : (
                 <SettingsView />
               )}

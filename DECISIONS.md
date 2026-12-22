@@ -5,6 +5,18 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 
 ---
 
+## 2026-12-22 · M9 step 3: a "Game mods" page with three steps
+
+**Status: decided** (owner feedback: the roles were unclear, submods got in through the suggestion, and Export was the wrong place). Replaces the role list and the name-based suggestion of the entry below.
+
+- **Own page, right under Home.** Choosing mods is the start of the work; Export keeps only "Build mod". The new-project form uses the same three steps.
+- **One question per step:** 1 Original, 2 Translation you continue (one, or none), 3 References. A mod chosen in one step is not offered in the others, and mods that look like a translation are not offered as an original. One that is chosen anyway gets a warning.
+- **Grouping.** Three words that start the titles of two or more mods name a group; the initials count too (MK1212). A main part holds at least 25 % of the text files of the group's largest pack and is not called a submod. The rest are add-ons, folded away. Translations are known by words in the title or file name. These are hints for sorting only.
+- **Suggestions compare files, never names:** they name originals whose text the chosen translation holds.
+- **References of an existing project** can come from an installed mod. The project's reference of that language is used and its text replaced (the page says so first); a new language is added to `languages.reference`.
+- **Changing the choice** does not remove files by itself. Source files from none of the chosen mods are counted, and "Keep only the chosen mods" takes them out as a source update does, so their translations go to `work/_obsolete/`.
+- **Checked on a copy of the owner's project** in which the Russian mod had been imported as an original: 123,820 stray rows removed, 92,956 of 92,956 translations unchanged.
+
 ## 2026-12-22 · M9 step 3: choosing installed mods from a list
 
 **Status: decided** (owner request: a translator should not need to know where pack files are).

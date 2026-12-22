@@ -3,10 +3,10 @@
 import type { CoreMessage } from '@tw/core';
 import { useState } from 'react';
 import { Tip, useI18n } from '../i18n/index.tsx';
-import { type Choices, ROLES, toPacks } from '../logic/mods.ts';
+import { type Choices, toPacks } from '../logic/mods.ts';
 import { useStore } from '../store.ts';
 import { FolderField, LangField } from './fields.tsx';
-import { ModPicker } from './ModPicker.tsx';
+import { ModSteps } from './ModSteps.tsx';
 
 export function NewModProject({ onCancel }: { onCancel: () => void }) {
   const { t, m } = useI18n();
@@ -40,7 +40,7 @@ export function NewModProject({ onCancel }: { onCancel: () => void }) {
   return (
     <div className="space-y-3">
       <p className="text-xs text-slate-600">{t('modProject.intro')}</p>
-      <ModPicker choices={choices} onChange={setChoices} roles={ROLES} />
+      <ModSteps choices={choices} onChange={setChoices} references={[]} />
       <div className="flex flex-wrap items-end gap-3">
         <LangField label={t('newProject.source')} help={t('help.newProject.source')} value={source} onChange={setSource} />
         <LangField label={t('newProject.target')} help={t('help.newProject.target')} value={target} onChange={setTarget} />

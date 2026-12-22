@@ -19,7 +19,7 @@ const isWrap = (v: unknown): v is WrapPref => typeof v === 'object' && v !== nul
 const NO_WRAP: WrapPref = { all: false, cols: [] };
 
 /** The main views (§8 "Navigation and layout"). */
-export const VIEWS = ['home', 'translate', 'queue', 'qa', 'glossary', 'prepare', 'deepl', 'replace', 'export', 'settings'] as const;
+export const VIEWS = ['home', 'mods', 'translate', 'queue', 'qa', 'glossary', 'prepare', 'deepl', 'replace', 'export', 'settings'] as const;
 export type View = (typeof VIEWS)[number];
 
 /** The menus of the menu bar, in order. */

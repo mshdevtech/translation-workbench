@@ -26,7 +26,7 @@ export function ModUpdates({ packs, quiet = false }: { packs: PacksConfig; quiet
             <span className={s.newer ? 'text-amber-900' : 'text-slate-600'}>
               {s.updated === undefined ? t('modUpdate.missing')
               : s.newer ? (s.taken ? t('modUpdate.newer', { date: date(s.updated), taken: date(s.taken) }) : t('modUpdate.differs', { date: date(s.updated) }))
-              : s.taken === undefined ? t('picker.updated', { date: date(s.updated) })
+              : s.taken === undefined ? t('steps.updated', { date: date(s.updated) })
               : t('modUpdate.current', { date: date(s.updated) })}
             </span>
             {s.waiting !== undefined && <span className="ml-1 text-amber-900">{t('modUpdate.waiting', { date: date(s.waiting) })}</span>}

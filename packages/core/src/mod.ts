@@ -2,7 +2,8 @@
 // and of an existing translation, and build the translation mod. Packs are only read.
 import { luaAdapter } from './adapters/lua.ts';
 import type { FolderConfig, PacksConfig, ProjectConfig } from './config.ts';
-import { EXPORT_DIR, refDir, sourceDir } from './config.ts';
+import type { Reference } from './model.ts';
+import { EXPORT_DIR, parseProjectYaml, refDir, sourceDir } from './config.ts';
 import { assertExportable, exportOptions, exportRows } from './export.ts';
 import { joinPath, type ProjectFs, type ReadFs } from './fs.ts';
 import { isLocPath, locToTsv, readLoc, writeLoc } from './loc.ts';
@@ -103,6 +104,8 @@ export interface ConnectReport {
   addedRows: number;
   /** Source files that differ from the packs. Not changed here: that is a source update (§10). */
   changed: string[];
+  /** Source files that are in none of the packs, such as those of a mod that is not chosen any more. */
+  extra: string[];
   /** Files newly copied to pack/. */
   kept: string[];
   /** The import that filled the added files from the base; undefined when there was nothing to fill. */
@@ -112,15 +115,22 @@ export interface ConnectReport {
 /**
  * Connects a project to its packs. Adds the source files it lacks, fills them from the base (or,
  * in a project without one, from the translation mod), copies the mod's other files to pack/ and
- * writes `packs` to project.yaml. Existing source and work files are never changed. All packs are
- * read before anything is written.
+ * writes `packs` to project.yaml. Existing source and work files are never changed; the text of a
+ * reference that comes from packs is replaced. All packs are read before anything is written.
  */
-export async function connectPacks(fs: ProjectFs, project: Project, packs: PacksConfig, open: OpenPack): Promise<{ project: Project; report: ConnectReport }> {
+export async function connectPacks(
+  fs: ProjectFs,
+  project: Project,
+  packs: PacksConfig,
+  open: OpenPack,
+  references: readonly Reference[] = [],
+): Promise<{ project: Project; report: ConnectReport }> {
   const { config } = project;
   const source = await textOfPacks(config, packs.source, open);
+  const refs = await readRefs(config, packs, open);
   const dir = sourceDir(config);
   const have = new Map((await fs.list(dir)).map((p) => [packPathKey(p), p]));
-  const report: ConnectReport = { added: [], addedRows: 0, changed: [], kept: [], imported: undefined };
+  const report: ConnectReport = { added: [], addedRows: 0, changed: [], extra: [], kept: [], imported: undefined };
   const write = new Map<string, Uint8Array>();
   for (const [key, f] of source) {
     const existing = have.get(key);
@@ -133,7 +143,9 @@ export async function connectPacks(fs: ProjectFs, project: Project, packs: Packs
     } else if (!sameBytes(await fs.read(joinPath(dir, existing)), f.bytes)) report.changed.push(existing);
   }
 
-  let yaml = new TextDecoder().decode(await fs.read('project.yaml'));
+  report.extra = [...have].filter(([key]) => !source.has(key)).map(([, path]) => path);
+
+  let yaml = addReferences(new TextDecoder().decode(await fs.read('project.yaml')), references);
   if (packs.target !== undefined) {
     const src = await open(packs.target);
     const { files } = await readPackIndex(src);
@@ -158,10 +170,14 @@ export async function connectPacks(fs: ProjectFs, project: Project, packs: Packs
   }
   report.added.sort();
   report.changed.sort();
+  report.extra.sort();
   report.kept.sort();
+  yaml = setYamlBlock(yaml, 'packs', packsYaml(packs));
+  parseProjectYaml(yaml); // throws before anything is written
 
   for (const [path, bytes] of write) await fs.write(path, bytes);
-  await fs.write('project.yaml', new TextEncoder().encode(setYamlBlock(yaml, 'packs', packsYaml(packs))));
+  await writeRefs(fs, refs);
+  await fs.write('project.yaml', new TextEncoder().encode(yaml));
 
   let next = await loadProject(fs);
   const base = next.config.bases[0];
@@ -174,6 +190,42 @@ export async function connectPacks(fs: ProjectFs, project: Project, packs: Packs
     }
   }
   return { project: next, report };
+}
+
+/** The text of each reference that comes from packs. */
+async function readRefs(config: Folders, packs: PacksConfig, open: OpenPack): Promise<{ dir: string; files: Map<string, Uint8Array> }[]> {
+  const out: { dir: string; files: Map<string, Uint8Array> }[] = [];
+  for (const [id, places] of Object.entries(packs.references)) {
+    const text = [...(await textOfPacks(config, places, open)).values()].filter((f) => f.rows > 0);
+    if (text.length > 0) out.push({ dir: refDir(id), files: new Map(text.map((f) => [f.path, f.bytes])) });
+  }
+  return out;
+}
+
+/** References are copies of a mod's text, so a new version replaces the old one. */
+async function writeRefs(fs: ProjectFs, refs: { dir: string; files: Map<string, Uint8Array> }[]): Promise<void> {
+  for (const ref of refs) {
+    const keep = new Set([...ref.files.keys()].map(packPathKey));
+    for (const [path, bytes] of ref.files) await fs.write(joinPath(ref.dir, path), bytes);
+    for (const p of await fs.list(ref.dir)) if (!keep.has(packPathKey(p))) await fs.remove(joinPath(ref.dir, p));
+  }
+}
+
+/** Declares references in project.yaml that it lacks, leaving the rest of the file as it is. */
+export function addReferences(yaml: string, references: readonly Reference[]): string {
+  const have = new Set(parseProjectYaml(yaml).languages.reference.map((r) => r.id));
+  const add = references.filter((r) => !have.has(r.id)).map((r) => `    - { id: ${r.id}, lang: ${r.lang} }`);
+  if (add.length === 0) return yaml;
+  const eol = yaml.includes('\r\n') ? '\r\n' : '\n';
+  const lines = yaml.split(/\r?\n/);
+  const from = lines.findIndex((l) => l.startsWith('languages:'));
+  const at = lines.findIndex((l, i) => i > from && /^ +reference:/.test(l));
+  if (at === -1) lines.splice(from + 1, 0, '  reference:', ...add);
+  else if (/^ +reference:\s*(?:\[\s*\]\s*)?(?:#.*)?$/.test(lines[at]!)) {
+    const indent = /^( +)- /.exec(lines[at + 1] ?? '')?.[1];
+    lines.splice(at, 1, lines[at]!.replace(/\s*\[\s*\]/, ''), ...add.map((l) => (indent ? indent + l.trimStart() : l)));
+  } else throw new CoreError('mod.referencesByHand', {}, 'languages.reference is written on one line');
+  return lines.join(eol);
 }
 
 /**
@@ -232,17 +284,9 @@ export async function updateFromPacks(fs: ProjectFs, project: Project, open: Ope
     if (f.rows > 0 || have.has(key)) files.set(have.get(key) ?? f.path, f.bytes);
   }
   if (files.size === 0) throw new CoreError('mod.noText', {}, 'the chosen packs hold no text');
-  const refs: { dir: string; files: Map<string, Uint8Array> }[] = [];
-  for (const [id, places] of Object.entries(packs.references)) {
-    const text = [...(await textOfPacks(config, places, open)).values()].filter((f) => f.rows > 0);
-    if (text.length > 0) refs.push({ dir: refDir(id), files: new Map(text.map((f) => [f.path, f.bytes])) });
-  }
+  const refs = await readRefs(config, packs, open);
   // Everything is read; now write. The references go first, so the project loads with them.
-  for (const ref of refs) {
-    const keep = new Set([...ref.files.keys()].map(packPathKey));
-    for (const [path, bytes] of ref.files) await fs.write(joinPath(ref.dir, path), bytes);
-    for (const p of await fs.list(ref.dir)) if (!keep.has(packPathKey(p))) await fs.remove(joinPath(ref.dir, p));
-  }
+  await writeRefs(fs, refs);
   const next: ReadFs = { list: async () => [...files.keys()], read: async (p) => files.get(p)! };
   return updateSource(fs, project, next);
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ScannedMod } from '@tw/core';
-import { choose, fromPacks, packStates, takenDates, toPacks, visibleMods } from '../src/logic/mods.ts';
+import { choose, fromPacks, matches, packStates, takenDates, toPacks } from '../src/logic/mods.ts';
 import { parseState, serializeState } from '../src/logic/projectState.ts';
 
 const mod = (place: string, title: string, more: Partial<ScannedMod> = {}): ScannedMod => ({
@@ -22,14 +22,18 @@ describe('choosing mods', () => {
     expect(toPacks(c)).toEqual({ packs: { source: [A, B], references: { ru: ['workshop:5/ru2.pack', R] }, target: T }, references: [{ id: 'ru', lang: 'ru' }] });
   });
 
-  it('shows mods with text, searches, and never hides a chosen one', () => {
-    const all = [mod(A, 'Kingdoms Base'), mod(B, 'Kingdoms Scripts'), mod(R, 'Music', { text: [] }), mod('data:G/data.pack', 'data', { official: true })];
-    const titles = (search: string, every = false, c = {}) => visibleMods(all, c, search, every).map((m) => m.title);
-    expect(titles('')).toEqual(['Kingdoms Base', 'Kingdoms Scripts']);
-    expect(titles('king scr')).toEqual(['Kingdoms Scripts']);
-    expect(titles('1212')).toEqual(['Kingdoms Base']);
-    expect(titles('', true)).toHaveLength(4);
-    expect(titles('scripts', false, choose({}, R, 'reference'))).toEqual(['Kingdoms Scripts', 'Music']);
+  it('uses the reference the project already has for a language', () => {
+    const c = choose({}, R, 'reference');
+    c[R]!.lang = 'ru';
+    const have = [{ id: 'ru_old', lang: 'ru' }, { id: 'ru2', lang: 'ru' }];
+    expect(toPacks(c, have).references).toEqual([{ id: 'ru_old', lang: 'ru' }]);
+    expect(toPacks(c, have, { ru2: [R] }).packs.references).toEqual({ ru2: [R] });
+    expect(fromPacks({ source: [A], references: { ru2: [R] } }, have)[R]).toEqual({ role: 'reference', lang: 'ru' });
+  });
+
+  it('finds a mod by words of its title or file', () => {
+    const x = mod(B, 'Kingdoms Scripts');
+    expect(['', 'king scr', '1-scripts', 'base'].map((s) => matches(x, s))).toEqual([true, true, true, false]);
   });
 });
 

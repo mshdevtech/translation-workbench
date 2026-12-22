@@ -1,8 +1,7 @@
 // Choosing installed mods (M9 step 3) and noticing that one was updated. Pure: tested.
-import { type InstalledMod, packFileName, packOrder, type PacksConfig, type ScannedMod } from '@tw/core';
+import { type InstalledMod, packFileName, packOrder, type PacksConfig, type Reference, type ScannedMod } from '@tw/core';
 
 export type Role = 'source' | 'target' | 'reference';
-export const ROLES: readonly Role[] = ['source', 'reference', 'target'];
 
 export interface Choice {
   role: Role;
@@ -21,33 +20,36 @@ export function choose(choices: Choices, place: string, role: Role | undefined):
   return next;
 }
 
-/** The packs in the order the game uses, and the references: packs of one language are one reference. */
-export function toPacks(choices: Choices): { packs: PacksConfig; references: { id: string; lang: string }[] } {
+/**
+ * The packs in the order the game uses, and the references: packs of one language are one reference.
+ * A language the project already has a reference for uses that one, the one from packs first.
+ */
+export function toPacks(choices: Choices, have: readonly Reference[] = [], linked: PacksConfig['references'] = {}): { packs: PacksConfig; references: Reference[] } {
   const of = (role: Role) => Object.keys(choices).filter((p) => choices[p]!.role === role);
   const byLang = new Map<string, string[]>();
   for (const p of of('reference')) byLang.set(choices[p]!.lang, [...(byLang.get(choices[p]!.lang) ?? []), p]);
-  const packs: PacksConfig = { source: packOrder(of('source')), references: Object.fromEntries([...byLang].map(([lang, places]) => [lang, packOrder(places)])) };
+  const references = [...byLang.keys()].map((lang) => {
+    const same = have.filter((r) => r.lang === lang);
+    return { id: (same.find((r) => linked[r.id]) ?? same[0])?.id ?? lang, lang };
+  });
+  const packs: PacksConfig = { source: packOrder(of('source')), references: Object.fromEntries(references.map((r) => [r.id, packOrder(byLang.get(r.lang)!)])) };
   const [target] = of('target');
   if (target !== undefined) packs.target = target;
-  return { packs, references: [...byLang.keys()].map((lang) => ({ id: lang, lang })) };
+  return { packs, references };
 }
 
-export function fromPacks(packs: PacksConfig | undefined): Choices {
+export function fromPacks(packs: PacksConfig | undefined, references: readonly Reference[] = []): Choices {
   const out: Choices = {};
   for (const p of packs?.source ?? []) out[p] = { role: 'source', lang: '' };
+  for (const [id, places] of Object.entries(packs?.references ?? {})) for (const p of places) out[p] = { role: 'reference', lang: references.find((r) => r.id === id)?.lang ?? id };
   if (packs?.target !== undefined) out[packs.target] = { role: 'target', lang: '' };
   return out;
 }
 
-/** The mods to show: by default only those with text to translate; chosen ones always. */
-export function visibleMods(mods: readonly ScannedMod[], choices: Choices, search: string, all: boolean): ScannedMod[] {
-  const words = search.toLowerCase().split(/\s+/).filter(Boolean);
-  return mods.filter((m) => {
-    if (choices[m.place]) return true;
-    if (!all && (m.official || m.text.length === 0)) return false;
-    const text = `${m.title} ${m.file}`.toLowerCase();
-    return words.every((w) => text.includes(w));
-  });
+/** Every word of the search is in the mod's title or file name. */
+export function matches(mod: InstalledMod, search: string): boolean {
+  const text = `${mod.title} ${mod.file}`.toLowerCase();
+  return search.toLowerCase().split(/\s+/).every((w) => text.includes(w));
 }
 
 export interface PackState {

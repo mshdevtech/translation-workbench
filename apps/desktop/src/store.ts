@@ -14,6 +14,7 @@ import {
   type ConnectReport,
   createModProject,
   type InstalledMod,
+  type Reference,
   type ModProjectOptions,
   planModProject,
   updateFromPacks,
@@ -253,7 +254,7 @@ interface State {
   connected?: ConnectReport | undefined;
   built?: (BuildSummary & { at: Date }) | undefined;
   modError?: CoreMessage | undefined;
-  runConnect(packs: PacksConfig): Promise<boolean>;
+  runConnect(packs: PacksConfig, references: readonly Reference[]): Promise<boolean>;
   runBuild(): Promise<void>;
   /** Installed mods with their dates, once a project with packs is open. */
   installed?: InstalledMod[] | undefined;
@@ -610,7 +611,7 @@ export const useStore = create<State>((set, get) => ({
     }
   },
 
-  async runConnect(packs) {
+  async runConnect(packs, references) {
     const { project, fs } = get();
     if (!project || !fs || get().modBusy) return false;
     set({ modBusy: 'connect', modError: undefined, connected: undefined, built: undefined });
@@ -618,13 +619,13 @@ export const useStore = create<State>((set, get) => ({
       await get().flush();
       const places: PacksConfig = { source: packs.source.map(packPlace), references: packs.references };
       if (packs.target !== undefined) places.target = packPlace(packs.target);
-      const r = await connectPacks(fs, project, places, (place) => backend.openPack(place));
+      const r = await connectPacks(fs, project, places, (place) => backend.openPack(place), references);
       await withDrafts(fs, r.project);
       set({ project: r.project, qa: computeQa(r.project), connected: r.report, version: get().version + 1, undoStack: [], lastFix: undefined });
       // A project whose files differ from the installed mod does not have that version yet.
       const installed = await allInstalled();
       const dates = takenDates(places, installed);
-      if (r.report.changed.length > 0) for (const p of places.source) if (p in dates) dates[p] = 0;
+      if (r.report.changed.length + r.report.extra.length > 0) for (const p of places.source) if (p in dates) dates[p] = 0;
       set({ installed });
       await get().saveState({ ...get().projectState, packs: dates });
       return true;

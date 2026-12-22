@@ -1,6 +1,6 @@
 // M9 step 3: installed games and mods from Steam's own files (no network).
 import { describe, expect, it } from 'vitest';
-import { installedMods, parseVdf, scanPack, steamGame, suggestOriginals, buildPack, bytesSource, writeLoc, type ScannedMod } from '../src/index.ts';
+import { installedMods, parseVdf, scanPack, steamGame, suggestOriginals, groupMods, sharedFiles, buildPack, bytesSource, writeLoc, type ScannedMod } from '../src/index.ts';
 
 const MANIFEST = `"AppState"\n{\n\t"appid"\t\t"325610"\n\t"name"\t\t"Total War: ATTILA"\n\t"installdir"\t\t"Total War Attila"\n}\n`;
 const ACF = `"AppWorkshop"
@@ -65,7 +65,7 @@ describe('mods that hold text', () => {
     expect(await scanPack(bytesSource(new Uint8Array(50)))).toEqual({ text: [], textSize: 0, official: false, problem: 'pack.notPack' });
   });
 
-  it('suggests the originals a translation covers, and mods with a like name', async () => {
+  it('suggests only the mods whose files a translation holds, never by name', async () => {
     const all = await Promise.all([
       mod('Kingdoms of War 12 Base', { 'text/db/a.loc': table('a'), 'text/db/b.loc': table('b'), 'text/db/c.loc': table('c') }),
       mod('Kingdoms of War 12 Scripts', { 'text/db/d.loc': table('d'), 'lua_scripts/x.lua': new Uint8Array([32]) }),
@@ -74,11 +74,52 @@ describe('mods that hold text', () => {
       mod('Translation', { 'text/db/a.loc': table('a'), 'text/db/b.loc': table('b'), 'text/db/c.loc': table('c'), 'text/db/d.loc': table('d') }),
       mod('The game', { 'text/db/a.loc': table('a'), 'text/db/b.loc': table('b') }, 'release'),
     ]);
-    const [base, scripts, , extra, translation] = all;
+    const [base, scripts, , , translation] = all;
     const titles = (l: ScannedMod[]) => l.map((m) => m.title);
-    expect(titles(suggestOriginals(all, { source: [], other: [translation!] }))).toEqual([base!.title, scripts!.title]);
-    expect(titles(suggestOriginals(all, { source: [base!], other: [translation!] }))).toEqual([scripts!.title]);
-    expect(titles(suggestOriginals(all, { source: [base!], other: [] }))).toEqual([scripts!.title, extra!.title]);
-    expect(suggestOriginals(all, { source: [], other: [] })).toEqual([]);
+    expect(titles(suggestOriginals(all, [], translation!))).toEqual([base!.title, scripts!.title]);
+    expect(titles(suggestOriginals(all, [base!], translation!))).toEqual([scripts!.title]);
+    expect(suggestOriginals(all, [base!, scripts!], translation!)).toEqual([]);
+    expect(sharedFiles(translation!, [base!, scripts!])).toBe(4);
+    expect(sharedFiles(translation!, [scripts!])).toBe(1);
+  });
+});
+
+describe('groupMods', () => {
+  const m = (title: string, files: number, file = `${title}.pack`, official = false): ScannedMod => ({
+    place: `workshop:1/${file}`, file, title, size: 1, updated: 1, waiting: undefined, text: Array.from({ length: files }, (_, i) => `text/${title}${i}.loc`), textSize: 1, official,
+  });
+
+  it('puts the packs of one mod together and tells main parts, add-ons and translations apart', () => {
+    const groups = groupMods([
+      m('Medieval Kingdoms 1212 AD Base Pack - Campaign Alpha', 140),
+      m('Medieval Kingdoms 1212 AD Scripts', 175),
+      m('Medieval Kingdoms 1212AD Models Pack 9', 0),
+      m('Medieval Kingdoms 1212 AD Supply System [FIXED]', 23),
+      m('Medieval Kingdoms 1212 AD Mercenaries Submod', 90),
+      m('Kingdom of Heaven Units for MK1212', 1, 'kohmk2.pack'),
+      m('Русская локализация Medieval Kingdoms 1212 AD', 65, 'mk1212_russian.pack'),
+      m('MK1212AD_Ukrainization', 218),
+      m('Lex Reformata', 4),
+      m('data', 100, 'data.pack', true),
+    ]);
+    expect(groups.map((g) => [g.name, g.mods.map((x) => `${x.kind} ${x.mod.file}`)])).toEqual([
+      ['Medieval Kingdoms 1212', [
+        'main Medieval Kingdoms 1212 AD Scripts.pack',
+        'main Medieval Kingdoms 1212 AD Base Pack - Campaign Alpha.pack',
+        'addon Medieval Kingdoms 1212 AD Mercenaries Submod.pack',
+        'addon Medieval Kingdoms 1212 AD Supply System [FIXED].pack',
+        'addon kohmk2.pack',
+        'translation MK1212AD_Ukrainization.pack',
+        'translation mk1212_russian.pack',
+      ]],
+      ['', ['game data.pack', 'main Lex Reformata.pack']],
+    ]);
+  });
+
+  it('knows a translation by its title or the end of its file name', () => {
+    const kind = (title: string, file?: string) => groupMods([m(title, 5, file)])[0]!.mods[0]!.kind;
+    expect(kind('Polish translation of X')).toBe('translation');
+    expect(kind('X', 'x_german.pack')).toBe('translation');
+    expect(kind('Realistic German units')).toBe('main');
   });
 });
