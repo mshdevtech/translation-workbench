@@ -68,7 +68,8 @@ export interface Hit {
   target: string;
 }
 
-const MARKUP = /\[\[[^\]]*\]\]|%[+-]?[A-Za-z]|<[^<>\n]*>|\\n|\|\|/g;
+// `%-` followed by a word is an escaped hyphen ("Left%-click", "25%-of"), not a code such as %-d.
+const MARKUP = /\[\[[^\]]*\]\]|%\+?[A-Za-z]|%-[A-Za-z](?![A-Za-z])|<[^<>\n]*>|\\n|\|\|/g;
 export const W = '\\p{L}\\p{M}\\p{N}_';
 export const APOS = "'’ʼ";
 

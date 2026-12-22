@@ -24,7 +24,7 @@ export const PLANTED: Planted[] = [
   { key: 'untranslated', source: 'He said "go"...', target: '', status: 'untranslated', expect: [] },
   { key: 'markup-plus', source: 'Gain %n gold', target: 'Earn %+n gold', expect: ['markup-count'] },
   { key: 'markup-lost', source: '[[col:red]]Iron[[/col]] walls', target: 'Steel walls', expect: ['markup-count'] },
-  { key: 'markup-break', source: 'One line\\nTwo lines', target: 'One row Two rows', expect: ['markup-count'] },
+  { key: 'markup-break', source: 'One line\\nTwo lines', target: 'One row Two rows', expect: ['line-breaks'] },
   { key: 'markup-separator', source: 'Title||Description', target: 'Heading and text', expect: ['markup-count'] },
   { key: 'markup-order', source: '%n of %d soldiers', target: '%d soldiers: %n', expect: ['markup-order'] },
   { key: 'empty-target', source: 'Iron men', target: '', status: 'reviewed', expect: ['empty-target'] },

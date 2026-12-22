@@ -3,12 +3,14 @@
 //
 // QA runs only on rows whose status is not `untranslated`. An error blocks export; a warning does
 // not. Results are computed from the project (on load and after edits) and never stored: they
-// are not flags in the work file.
+// are not flags in the work file. What is stored is the user's decision to accept a finding: a
+// `qa-ok` flag, after which that finding no longer counts and no longer blocks export.
 //
 // Each rule returns one parameter set per problem; the issue's message code is `qa.<rule id>`,
 // translated by the UI. style.yaml can change a rule's severity or switch it off (`rules:`).
 import { skipReason } from './autoprepare.ts';
 import { Glossary, type GlossaryEntry } from './glossary.ts';
+import { sourceHash } from './hash.ts';
 import { markupOf } from './mask.ts';
 import type { MessageParams } from './messages.ts';
 import type { Unit } from './model.ts';
@@ -77,6 +79,10 @@ function multisetDiff(a: string[], b: string[]): { missing: string[]; extra: str
   return { missing, extra };
 }
 
+const isBreak = (x: string) => x === '\\n';
+/** Markup without line breaks, which have their own, milder rule. */
+const codesOf = (text: string) => markupOf(text).filter((x) => !isBreak(x));
+
 const list = (xs: string[]) => (xs.length === 0 ? '—' : xs.join(' '));
 
 // ---------------------------------------------------------------- generic rules (§9 table)
@@ -90,7 +96,7 @@ export const GENERIC_RULES: QaRule[] = [
     id: 'markup-count',
     severity: 'error',
     check(u) {
-      const { missing, extra } = multisetDiff(markupOf(u.source), markupOf(u.target));
+      const { missing, extra } = multisetDiff(codesOf(u.source), codesOf(u.target));
       return missing.length + extra.length === 0 ? [] : [{ missing: list(missing), extra: list(extra) }];
     },
   },
@@ -98,11 +104,22 @@ export const GENERIC_RULES: QaRule[] = [
     id: 'markup-order',
     severity: 'error',
     check(u) {
-      const s = markupOf(u.source);
-      const t = markupOf(u.target);
+      const s = codesOf(u.source);
+      const t = codesOf(u.target);
       const { missing, extra } = multisetDiff(s, t);
       if (missing.length + extra.length > 0 || s.join('\u0000') === t.join('\u0000')) return [];
       return [{ expected: list(s), found: list(t) }];
+    },
+  },
+  {
+    // A different number of line breaks changes the layout, not the game's codes: a warning.
+    id: 'line-breaks',
+    severity: 'warning',
+    check(u) {
+      if (u.target === '') return [];
+      const expected = markupOf(u.source).filter(isBreak).length;
+      const found = markupOf(u.target).filter(isBreak).length;
+      return expected === found ? [] : [{ expected, found }];
     },
   },
   {
@@ -255,8 +272,52 @@ export function projectQaContext(project: Pick<Project, 'config' | 'style' | 'gl
   return qaContext({ targetLang: project.config.languages.target, style: project.style, glossary: project.glossary });
 }
 
-/** All problems of one row. Untranslated rows are not checked (§9). */
+// ---------------------------------------------------------------- accepted findings
+
+const QA_OK = 'qa-ok:';
+
+/** There is nothing to accept in a missing translation. */
+export const canAcceptIssue = (issue: Pick<QaIssue, 'rule'>) => issue.rule !== 'empty-target';
+
+/**
+ * The flag that accepts one finding: the rule, and a hash of what it found and of the original.
+ * Other edits of the translation keep it; a different finding of the same rule, or a changed
+ * original, asks again.
+ */
+export function acceptFlag(unit: Pick<Unit, 'source'>, issue: Pick<QaIssue, 'rule' | 'params'>): string {
+  const params = Object.entries(issue.params).sort(([a], [b]) => (a < b ? -1 : 1));
+  return `${QA_OK}${issue.rule}:${sourceHash(JSON.stringify([unit.source, params]))}`;
+}
+
+export const hasAcceptedIssues = (unit: Pick<Unit, 'flags'>) => unit.flags.some((f) => f.startsWith(QA_OK));
+
+/** Findings of this row that the user accepted. */
+export function acceptedIssues(unit: Unit, ctx: QaContext): QaIssue[] {
+  return hasAcceptedIssues(unit) ? allIssues(unit, ctx).filter((i) => unit.flags.includes(acceptFlag(unit, i))) : [];
+}
+
+/** Accepts these findings; flags of findings that no longer exist are dropped on the way. */
+export function acceptIssues(unit: Unit, issues: readonly QaIssue[], ctx: QaContext): Unit {
+  const add = issues.filter(canAcceptIssue).map((i) => acceptFlag(unit, i)).filter((f) => !unit.flags.includes(f));
+  if (add.length === 0) return unit;
+  const live = new Set(allIssues(unit, ctx).map((i) => acceptFlag(unit, i)));
+  return { ...unit, flags: [...new Set([...unit.flags.filter((f) => !f.startsWith(QA_OK) || live.has(f)), ...add])] };
+}
+
+/** Makes accepted findings count again: these, or all of the row's. */
+export function unacceptIssues(unit: Unit, issues?: readonly QaIssue[]): Unit {
+  const drop = issues && new Set(issues.map((i) => acceptFlag(unit, i)));
+  const flags = unit.flags.filter((f) => !(drop ? drop.has(f) : f.startsWith(QA_OK)));
+  return flags.length === unit.flags.length ? unit : { ...unit, flags };
+}
+
+/** The problems of one row that count. Untranslated rows are not checked (§9); accepted findings are left out. */
 export function checkUnit(unit: Unit, ctx: QaContext): QaIssue[] {
+  const issues = allIssues(unit, ctx);
+  return hasAcceptedIssues(unit) ? issues.filter((i) => !unit.flags.includes(acceptFlag(unit, i))) : issues;
+}
+
+function allIssues(unit: Unit, ctx: QaContext): QaIssue[] {
   if (unit.status === 'untranslated') return [];
   const issues: QaIssue[] = [];
   for (const { rule, severity } of ctx.rules) {
