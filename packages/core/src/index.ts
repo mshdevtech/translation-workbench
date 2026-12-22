@@ -28,3 +28,5 @@ export * from './adapters/lua.ts';
 export * from './newproject.ts';
 export * from './align.ts';
 export * from './qafix.ts';
+export * from './pack.ts';
+export * from './loc.ts';

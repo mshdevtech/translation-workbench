@@ -8,7 +8,9 @@ A free desktop app that lets one translator translate game text into a new langu
 
 Two use cases share one pipeline. **Adapting** starts from one or more existing translations (bases), which are imported, reviewed and corrected; it is the simpler case. **Translating into a new language** has no base, so drafts come from the translation memory and, on request, from DeepL, and a human edits and reviews them. When the source changes, the app finds which rows changed and which can stay (section 10).
 
-**Non-goals.** Not a pack tool (RPFM unpacks and packs outside the app). Not a one-click automatic translator: machine output is only a draft that a human reviews. No server, no accounts, no hosting in v1.
+**Mods in, mod out (M9).** For Total War games the translator picks installed mods, not files: the original (the game or a mod, which may be several packs), any reference translations and, if there is one, the existing translation mod. The app takes the text out, and after translation builds one pack that is ready to install.
+
+**Non-goals.** Not a general pack editor: the app reads and writes only what a translation needs, and never changes an installed mod (RPFM stays the tool for everything else). Not a one-click automatic translator: machine output is only a draft that a human reviews. No server, no accounts, no hosting in v1.
 
 **Hard constraints**
 
@@ -94,7 +96,8 @@ project/
   work/<target>/      one work file per source file
   glossary.tsv        source, target, note
   style.yaml          QA toggles, quote and dash style, forbidden words
-  export/             game-format output, ready for RPFM
+  pack/               files of the translation mod that the app does not translate (fonts, images), kept as they are
+  export/             game-format output, and the built mod (.pack)
   .cache/             derived index, DeepL cache, ledger (git-ignored)
 ```
 
@@ -116,6 +119,19 @@ bases:
 ```
 
 **Bases and the translation memory:** `tm: true` on a base makes its translations part of the TM, with origin `base:<name>`, while its rows keep the status `inherited`. The default is `false`.
+
+**Mods (M9):** `packs` in `project.yaml` names the packs a project was made from. A place is `data:` (the game's data folder), `workshop:` (the game's Workshop folder) or `file:` (any path), so the project works on another computer. `sources/`, `refs/` and `bases/` keep the layout above and are filled from these packs.
+
+```yaml
+packs:
+  source: ["workshop:1429109380/1212compbuild_v2.pack", "workshop:1934544571/1-1212scripts.pack"]
+  references: { ru: ["workshop:2197042366/mk1212_russian.pack"] }
+  target: "workshop:3514900256/MK1212AD_Ukrainization.pack"
+```
+
+- **Several source packs** act as in the game: a later pack replaces a file of the same path.
+- **Continuing a translation** (`target` is set): every file of that pack that the app does not translate goes to `pack/` once and into every build. A translated file is always built from the current source.
+- **From scratch** (no `target`): the build holds only the translated files. The translator can add fonts or images later by putting them in `pack/` under their path in the mod.
 
 **Combined reference file:** its keys are mapped to files through an index built from the source set. Keys missing from the source set are flagged.
 
@@ -141,9 +157,16 @@ Adapter { id, detect(path), read(file) -> { envelope, rows }, write(envelope, ro
 - Line 2 is metadata: `#Loc;1;text/db/<name>.loc` plus two empty columns. Preserve it exactly.
 - UTF-8 without BOM (checked on all 188 files), no quoting. Parse in no-quote mode.
 - Line endings are LF in the repository, but a checkout with `core.autocrlf=true` turns them into CRLF. The envelope records the line ending it read, and `write` reproduces it.
-- Line breaks inside text are the literal characters `\n`.
+- Line breaks inside text are written by RPFM as two backslashes and `n` (`\\n` in the file); a hand-made `\n` with one backslash also occurs. Building a mod turns both into a line break (M9).
 - Markup to protect: `[[col:...]]...[[/col]]`, `[[url:...]]...[[/url]]`, `%n`, `%d`, `<p>`, and `||` as a title and description separator.
 - `PLACEHOLDER` marks strings that must not be translated.
+
+**Packs and binary loc tables (M9), measured on Attila and its Workshop mods**
+
+- **Pack:** `PFH4`, little-endian: a 28-byte header, the pack's dependencies, an index of size and path per file, then the files' bytes in index order. Every pack of the game is sorted by lower-case path; built packs are sorted the same way. Encrypted packs and other versions (such as `PFH5`) are refused with a clear message.
+- **Loc table:** `FF FE`, `LOC`, a zero byte, version 1, the row count, then per row the key and the text (UTF-16LE with a 16-bit length) and one true/false byte, which is the `tooltip` column.
+- A pack may hold gigabytes: only its index and the text files are read.
+- The round-trip requirement below also holds for packs and binary loc tables.
 
 **Round-trip requirement:** reading then writing any fixture file without edits yields identical bytes. This holds for both LF and CRLF copies. It runs in CI on a sample of the reference repository, in both line-ending forms.
 
@@ -302,7 +325,7 @@ A new source version sends only changed and new rows back to the queue; teamwork
 
 ## 11. Milestones
 
-Eleven milestones in order; each ends with an acceptance check that must pass before the next starts.
+Twelve milestones in order; each ends with an acceptance check that must pass before the next starts.
 
 | Milestone | Deliverable | Acceptance |
 | --- | --- | --- |
@@ -316,6 +339,7 @@ Eleven milestones in order; each ends with an acceptance check that must pass be
 | M3b Interface language and help | All interface text moved into message catalogs (English and Ukrainian), a language switch, a help popup on every control, and an automated check that no user-visible string is left in the code | Switching to Ukrainian changes all visible text; every control has a help popup; a missing key falls back to English; the automated check passes |
 | M4 QA, glossary, Global queue | Rule engine with the Ukrainian pack, glossary highlighting, cross-file queue, glossary-driven bulk replace (builds on M2c) | Planted-error fixtures are all detected; export is blocked on errors |
 | M5 DeepL | Dry run, caps, cache, ledger, sample mode, accept-into-target | Estimated characters compared with reported usage on a 100-row sample and the difference recorded; a cap stops a run; a repeated run costs nothing |
+| M9 Mods in, mod out | In this order: (1) pack and binary loc reading and writing in core; (2) "Build mod" for an existing project, with the missing source packs added to it; (3) a new-project screen that finds the game and its mods through Steam; (4) notice changed packs, show what is new and changed, and "Install" after asking. Started before M6 on the owner's request | (1) Every loc table of the reference packs and the whole Ukrainian pack are rebuilt byte for byte, and RPFM opens a built pack. (2) The built mod shows the translation in the game and keeps every untranslated file of the old one. (3) A project is made from installed mods without touching a file by hand. (4) A changed source pack shows exactly its new and changed rows |
 | M6 More formats | `csv-generic`, `po`, `lua`, `skyrim` adapters one at a time; TM export and import as TMX or TSV (section 6) | Each new adapter passes the round-trip test; a TM exported and imported again is identical |
 
 ## 12. Reference facts, unverified items, open questions

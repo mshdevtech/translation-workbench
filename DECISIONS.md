@@ -5,6 +5,18 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 
 ---
 
+## 2026-12-22 · M9 step 1: packs in, pack out
+
+**Status: decided** (owner's request and design approval; SPEC §1, §4, §5 and §11 changed).
+
+- **Why.** The translator should pick mods, not files. MK1212 keeps its English in two packs; the owner's project had only the 19 tables of `1-1212scripts.pack`, not the 162 of `1212compbuild_v2.pack`, so 169 Ukrainian tables had no source and were left out of the export.
+- **Measured** (text tables only, published Ukrainian mod against the installed MK1212): 77,700 rows up to date, 181 with changed English, 2,973 without Ukrainian, about 900 no longer used.
+- **No RPFM dependency.** Both formats are small and are read and written in core. RPFM is used only as an independent check during development.
+- **Keep everything else.** The owner's mod holds a hand-made map image and fonts taken from the Russian translation. All files the app does not translate are kept in `pack/`. A mod made from scratch holds only translated files.
+- **Line breaks.** RPFM writes a line break in TSV as two backslashes and `n`. The app keeps that form, so source hashes of existing projects do not change. One backslash and `n`, which the app's editor writes for a new line, stays literal in RPFM; three rows of the published mod have this fault. The build (step 2) turns both into a line break.
+- **Order.** All 17 plain packs of the game and 64 of the 71 mod packs of this format are sorted by lower-case path; built packs are too.
+- **Checked.** Five installed packs (the game's English, the MK1212 scripts, the Russian mod and both Ukrainian mods) are rebuilt byte for byte, with every loc table taken through TSV and back (`pack.corpus.test.ts`, skipped where the game is not installed). RPFM 4.7.4 lists all files of an updated and a from-scratch pack built by core, and extracts the same TSV. Not tried in the game yet.
+
 ## 2026-12-22 · After M8: accepted QA findings, Reviewed button, DeepL in the editor
 
 **Status: decided** (owner's request; SPEC §8 and §9 changed, §3 to §5 unchanged).
