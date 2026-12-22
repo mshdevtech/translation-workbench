@@ -206,7 +206,10 @@ export function QueuePanel({
         <h3 className="flex items-center gap-1.5 bg-slate-50 px-4 py-1 text-[11px] font-medium uppercase tracking-wide text-slate-500">
           {group ? t('queue.members', { count: group.units.length }) : t('queue.noGroup')}
           <PanelHelp text={t('help.queue.members')} label={t('common.whatIsThis')} />
-          <span className="ml-auto normal-case tracking-normal">{members.columnsButton}</span>
+          <span className="ml-auto flex items-center gap-2 normal-case tracking-normal">
+            {members.reviewButton}
+            {members.columnsButton}
+          </span>
         </h3>
         {members.grid}
       </section>

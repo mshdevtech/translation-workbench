@@ -62,7 +62,7 @@ export function Grid({
   const acceptMany = useStore((s) => s.acceptMany);
   const keepMany = useStore((s) => s.keepMany);
   const [selectedCount, setSelectedCount] = useState(0);
-  const [confirm, setConfirm] = useState<{ what: 'selected' | 'shown'; rows: Unit[] } | undefined>();
+  const [confirm, setConfirm] = useState<Unit[] | undefined>();
   useEffect(() => setFocused(undefined), [file]);
   const acceptDrafts = useStore((s) => s.acceptDrafts);
   const [selectedDrafts, setSelectedDrafts] = useState(0);
@@ -173,13 +173,10 @@ export function Grid({
     rerender((n) => n + 1);
   };
 
-  /** Rows in review among the selected rows, or among all rows the filter shows. */
-  const reviewRows = (what: 'selected' | 'shown'): Unit[] => {
-    const api = apiRef.current;
-    if (!api) return [];
+  /** Rows in review among all rows the filter shows. */
+  const shownInReview = (): Unit[] => {
     const rows: Unit[] = [];
-    if (what === 'selected') rows.push(...api.getSelectedRows());
-    else api.forEachNodeAfterFilterAndSort((n) => n.data && rows.push(n.data));
+    apiRef.current?.forEachNodeAfterFilterAndSort((n) => n.data && rows.push(n.data));
     return rows.filter(inReview);
   };
 
@@ -250,21 +247,12 @@ export function Grid({
           </Tip>
         </label>
         <div className="flex items-center gap-1.5" role="group" aria-label={t('grid.bulkLabel')}>
-          <Tip text={t('help.grid.acceptSelected')}>
-            <button
-              type="button"
-              disabled={selectedCount === 0}
-              onClick={() => setConfirm({ what: 'selected', rows: reviewRows('selected') })}
-              className="rounded-md bg-white px-2 py-1 text-xs font-medium text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50 disabled:opacity-40"
-            >
-              {t('grid.acceptSelected', { count: n(selectedCount) })}
-            </button>
-          </Tip>
+          {unitGrid.reviewButton}
           <Tip text={filter === 'all' ? `${t('help.grid.acceptShown')} ${t('help.grid.pickFilterFirst')}` : t('help.grid.acceptShown')}>
             <button
               type="button"
               disabled={filter === 'all' || counts[filter] === 0}
-              onClick={() => setConfirm({ what: 'shown', rows: reviewRows('shown') })}
+              onClick={() => setConfirm(shownInReview())}
               className="rounded-md bg-white px-2 py-1 text-xs font-medium text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50 disabled:opacity-40"
             >
               {t('grid.acceptShown')}
@@ -306,7 +294,7 @@ export function Grid({
       <CoverageLine coverage={coverage} />
       {unitGrid.grid}
       {unitGrid.overlays}
-      {focused && <QaPanel unit={focused} />}
+      {focused && <QaPanel unit={focused} onChanged={unitGrid.refresh} />}
       {focused?.mt.deepl && <DraftPanel unit={focused} onTake={() => takeDrafts([focused])} />}
       {focused && inReview(focused) && <DiffPanel unit={focused} onAccept={accept} />}
       {focused && (
@@ -340,17 +328,17 @@ export function Grid({
       )}
       {confirm && (
         <ConfirmDialog
-          title={confirm.what === 'selected' ? t('grid.confirmSelectedTitle') : t('grid.confirmShownTitle', { filter: filterLabel(t, filter) })}
-          confirmLabel={t('grid.confirmAccept', { count: confirm.rows.length })}
+          title={t('grid.confirmShownTitle', { filter: filterLabel(t, filter) })}
+          confirmLabel={t('grid.confirmAccept', { count: confirm.length })}
           confirmHelp={t('help.grid.confirmAccept')}
           onCancel={() => setConfirm(undefined)}
-          onConfirm={() => bulkAccept(confirm.rows)}
+          onConfirm={() => bulkAccept(confirm)}
         >
-          {confirm.rows.length === 0 ? (
+          {confirm.length === 0 ? (
             <p>{t('grid.confirmNone')}</p>
           ) : (
             <p>
-              <Rich text={t('grid.confirmBody', { count: confirm.rows.length })} />
+              <Rich text={t('grid.confirmBody', { count: confirm.length })} />
             </p>
           )}
         </ConfirmDialog>

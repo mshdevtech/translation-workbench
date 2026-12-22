@@ -15,3 +15,8 @@ export function editorKey(e: { key: string; shiftKey: boolean; ctrlKey: boolean;
   if (e.altKey || e.ctrlKey || e.metaKey) return undefined;
   return 'save';
 }
+
+/** The box's text as game text, for DeepL: real line breaks become `\n`, as on save. */
+export function fromEditor(text: string): string {
+  return text.replace(/\r\n|\r|\n/g, '\\n');
+}

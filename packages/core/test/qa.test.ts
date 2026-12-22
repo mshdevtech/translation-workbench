@@ -2,6 +2,8 @@
 // the Ukrainian pack has its own test (qa-uk.test.ts).
 import { describe, expect, it } from 'vitest';
 import {
+  acceptedIssues,
+  acceptIssues,
   checkProject,
   checkUnit,
   compileTerms,
@@ -15,10 +17,15 @@ import {
   projectQaContext,
   qaContext,
   qaKey,
+  readWorkFile,
   renderingCandidates,
   stemOf,
   StyleError,
+  editTarget,
+  type QaIssue,
+  unacceptIssues,
   type Unit,
+  writeWorkFile,
 } from '../src/index.ts';
 import { PLANTED, PLANTED_GLOSSARY, plantedFiles } from './fixtures/qa-planted.ts';
 import { MemFs } from './fs-helpers.ts';
@@ -193,7 +200,7 @@ describe('export and QA (§9: an error blocks export)', () => {
     try {
       await exportProject(fs, p);
     } catch (e) {
-      expect(messageOf(e)).toEqual({ code: 'export.qaErrors', params: { count: 8, errors: 8 } });
+      expect(messageOf(e)).toEqual({ code: 'export.qaErrors', params: { count: 7, errors: 7 } });
     }
     expect(fs.writes.filter((w) => w.startsWith('export/'))).toEqual([]);
   });
@@ -215,5 +222,66 @@ describe('export and QA (§9: an error blocks export)', () => {
       { code: 'glossary.header', params: { found: 'term translation', line: 1, file: 'glossary.tsv' } },
       { code: 'style.chars', params: { field: 'quotes', count: '2, 4', file: 'style.yaml' } },
     ]);
+  });
+});
+
+describe('markup that is not a code', () => {
+  const ctx = qaContext({ targetLang: 'xx' });
+  const rules = (s: string, t: string) => checkUnit(unit(s, t), ctx).map((i) => [i.rule, i.severity]);
+
+  it('reads "%-" before a word as an escaped hyphen, and %-d alone as a code', () => {
+    expect(rules('Left%-click to remove||Right%-click for more', 'LMB: remove it||RMB: more of it')).toEqual([]);
+    expect(rules('About 25%-of the people', 'About a quarter of people')).toEqual([]);
+    expect(rules('Gain %-d gold', 'Gain gold')).toEqual([['markup-count', 'error']]);
+    expect(rules('Gain %+n gold', 'Gain %n gold')).toEqual([['markup-count', 'error']]);
+  });
+
+  it('warns about a different number of line breaks, and still reports lost codes as errors', () => {
+    expect(checkUnit(unit('A\\nB\\nC', 'X\\nY Z'), ctx)).toEqual([{ rule: 'line-breaks', severity: 'warning', params: { expected: 2, found: 1 } }]);
+    expect(rules('A %n\\nB', 'X Y')).toEqual([['markup-count', 'error'], ['line-breaks', 'warning']]);
+  });
+});
+
+describe('accepted findings', () => {
+  const ctx = qaContext({ targetLang: 'xx' });
+  const bad = () => unit('Gain %n gold', 'Gain gold');
+  const accept = (u: Unit, issues: QaIssue[] = checkUnit(u, ctx)) => acceptIssues(u, issues, ctx);
+
+  it('stop counting, and count again when taken back', () => {
+    const ok = accept(bad());
+    expect(checkUnit(ok, ctx)).toEqual([]);
+    expect(acceptedIssues(ok, ctx).map((i) => i.rule)).toEqual(['markup-count']);
+    expect(checkUnit(unacceptIssues(ok), ctx)).toHaveLength(1);
+    expect(unacceptIssues(ok, acceptedIssues(ok, ctx)).flags).toEqual([]);
+  });
+
+  it('cover only what was accepted: another finding or a changed original asks again', () => {
+    const ok = accept(bad());
+    expect(checkUnit(editTarget(ok, 'Receive gold'), ctx)).toEqual([]);
+    expect(checkUnit(editTarget(ok, 'Gain %+n gold'), ctx).map((i) => i.rule)).toEqual(['markup-count']);
+    expect(checkUnit(editTarget(ok, 'Gain gold '), ctx).map((i) => i.rule)).toEqual(['space-trailing']);
+    expect(checkUnit({ ...ok, source: 'Gain %n silver' }, ctx)).toHaveLength(1);
+  });
+
+  it('never cover an empty translation, and go away with a cleared one', () => {
+    expect(accept(unit('Iron', '')).flags).toEqual([]);
+    expect(editTarget(accept(bad()), '').flags).toEqual([]);
+  });
+
+  it('survive a save of the work file', () => {
+    const u = accept(bad());
+    const { key, target, status, origin, sourceHash, note, prevSource, flags } = u;
+    const back = readWorkFile(writeWorkFile([{ key, target, status, origin, sourceHash, note, prevSource, flags }]));
+    expect(back[0]!.flags).toEqual(u.flags);
+  });
+
+  it('do not block export', async () => {
+    const project = await loadProject(new MemFs(plantedFiles()));
+    const c = projectQaContext(project);
+    const before = checkProject(project, c).summary;
+    for (const f of project.files) for (const u of f.units) Object.assign(u, acceptIssues(u, checkUnit(u, c), c));
+    const after = checkProject(project, c).summary;
+    expect(before.errors).toBeGreaterThan(1);
+    expect([after.warnings, Object.keys(after.byRule)]).toEqual([0, ['empty-target']]);
   });
 });

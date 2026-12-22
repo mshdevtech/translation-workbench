@@ -463,7 +463,9 @@ export async function planDeepl(
   }
   const billable = [...texts.values()].reduce((n, t) => n + t.billable, 0);
   const unsupported = languages
-    ? [...new Set([...Object.keys(byLanguage), target])].filter((l) => (l === target ? !languages.target.includes(l) : !languages.source.includes(l)))
+    ? [...new Set([...Object.keys(byLanguage), target])]
+        .filter((l) => l !== AUTO_LANG)
+        .filter((l) => (l === target ? !languages.target.includes(l) : !languages.source.includes(l)))
     : [];
   const spent = ledgerTotals(await readLedger(fs), extra.now ?? new Date());
   const caps = config.deeplSettings.caps;
@@ -498,6 +500,32 @@ export async function planDeepl(
       limitedBy: billable > allowance ? limitedBy : undefined,
     },
   };
+}
+
+/** DeepL finds out the language itself: for a text whose language is not known. */
+export const AUTO_LANG = 'auto';
+
+/**
+ * A dry run for one text that is not a row's stored input, such as what the editor shows. The same
+ * cache, glossary, caps and ledger apply. No rows in the plan: there is nothing to translate.
+ */
+export function planText(fs: ReadFs, project: Project, transport: DeeplTransport, text: string, lang: string): Promise<DeeplPlan> {
+  const unit: Unit = {
+    key: '', file: '', source: text, refs: {}, bases: {}, mt: {}, target: '', status: 'untranslated', origin: '', sourceHash: '', prevSource: '', flags: [], note: '', extra: {},
+  };
+  const { config } = project;
+  const one: Project = {
+    ...project,
+    config: { ...config, languages: { ...config.languages, source: lang } },
+    files: [{ path: '', units: [unit] } as unknown as Project['files'][number]],
+  };
+  return planDeepl(fs, one, transport, { input: 'source', fallbackToSource: false });
+}
+
+/** Runs a planText plan and returns the translation, or undefined when the run stopped. */
+export async function runText(...args: Parameters<typeof runDeepl>): Promise<{ text: string | undefined; result: DeeplRunResult }> {
+  const result = await runDeepl(...args);
+  return { text: args[2].rows[0]?.unit.mt[DEEPL_PROVIDER], result };
 }
 
 // ---------------------------------------------------------------- run
@@ -681,7 +709,7 @@ export function deeplHttpTransport(request: DeeplRequest): DeeplTransport {
     async translate(req) {
       const body = JSON.stringify({
         text: req.texts,
-        source_lang: req.source.toUpperCase(),
+        ...(req.source === AUTO_LANG ? {} : { source_lang: req.source.toUpperCase() }),
         target_lang: req.target.toUpperCase(),
         tag_handling: 'xml',
         show_billed_characters: true,

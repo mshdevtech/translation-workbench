@@ -452,7 +452,11 @@ function accepted(unit: Unit): Pick<Unit, 'prevSource' | 'flags'> {
 export function editTarget(unit: Unit, text: string): Unit {
   const target = text.replace(/\r\n|\r|\n/g, '\\n').replaceAll('\t', ' ');
   if (target === unit.target) return unit;
-  if (target === '') return { ...unit, ...accepted(unit), target: '', status: 'untranslated', origin: '', sourceHash: '' };
+  if (target === '') {
+    // Accepted QA findings belong to the translation that is gone.
+    const { prevSource, flags } = accepted(unit);
+    return { ...unit, prevSource, flags: flags.filter((f) => !f.startsWith('qa-ok:')), target: '', status: 'untranslated', origin: '', sourceHash: '' };
+  }
   return { ...unit, ...accepted(unit), target, status: 'edited', origin: 'manual', sourceHash: sourceHash(unit.source) };
 }
 

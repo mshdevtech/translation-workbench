@@ -1,15 +1,15 @@
 // The QA view (§8 "Navigation and layout", M7 item 6): every row with a QA finding, across files,
 // with the same columns as the file grid, so the reference and base columns show where a
 // translation comes from. Hover the Quality cell for the rule and the fix; right-click for fixes.
-import { type Project, type Unit } from '@tw/core';
+import { hasAcceptedIssues, type Project, type Unit } from '@tw/core';
 import type { GridApi } from 'ag-grid-community';
 import { useDeferredValue, useMemo, useRef, useState } from 'react';
 import { PanelHelp, Tip, useI18n } from '../i18n/index.tsx';
 import { useStore } from '../store.ts';
 import { useUnitGrid } from './UnitGrid.tsx';
 
-/** qa-error, qa-warning, or rule:<id>. */
-export const QA_FILTERS = ['qa-error', 'qa-warning'] as const;
+/** qa-error, qa-warning, qa-accepted (findings the user accepted), or rule:<id>. */
+export const QA_FILTERS = ['qa-error', 'qa-warning', 'qa-accepted'] as const;
 
 export function QaView({
   project,
@@ -36,6 +36,10 @@ export function QaView({
     const out: Unit[] = [];
     for (const f of project.files) {
       for (const u of f.units) {
+        if (filter === 'qa-accepted') {
+          if (hasAcceptedIssues(u)) out.push(u);
+          continue;
+        }
         const issues = qa.issues.get(`${f.path}\u0000${u.key}`);
         if (!issues) continue;
         const pass =
@@ -52,6 +56,12 @@ export function QaView({
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project, qa, filter, version]);
+
+  const acceptedRows = useMemo(
+    () => project.files.reduce((s, f) => s + f.units.filter(hasAcceptedIssues).length, 0),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [project, version],
+  );
 
   const unitGrid = useUnitGrid({
     view: 'qa',
@@ -99,6 +109,7 @@ export function QaView({
             >
               <option value="qa-error">{t('qaView.errors', { count: n(qa?.summary.errorRows ?? 0) })}</option>
               <option value="qa-warning">{t('qaView.warnings', { count: n(qa?.summary.warningRows ?? 0) })}</option>
+              <option value="qa-accepted">{t('qaView.accepted', { count: n(acceptedRows) })}</option>
               {byRule.map(([rule, count]) => (
                 <option key={rule} value={`rule:${rule}`}>
                   {t('qaView.rule', { rule: t(`qa.rule.${rule}`), count: n(count) })}
@@ -111,6 +122,7 @@ export function QaView({
           {t('qaView.summary', { count: n(rows.length) })}
         </span>
         <span className="ml-auto flex items-center gap-2">
+          {unitGrid.reviewButton}
           <Tip text={t('help.fixAll.open')}>
             <button
               type="button"

@@ -239,6 +239,8 @@ Two views over one data model: Files for per-file work, Global queue for cross-f
 - **Window:** the title names the project and view; size and position are remembered. Menus, popups and dialogs stay inside the window; dialogs keep Tab inside and put the primary button on the right.
 - **Updates:** Help → Check for updates… and a quiet check on start (Settings can turn it off). The Tauri updater installs a release signed with the project's free minisign key from GitHub Releases (`latest.json`); if that fails the app only says a newer version exists and opens its release page. The version shows in Help and Settings.
 
+**After M8:** every row grid has a Reviewed button for the ticked rows. The translation editor can ask DeepL for its text whatever the row's status: from the source, a reference, or the text in the box (DeepL detects the language). The result only goes into the box; cache, caps, ledger and the cost question for long texts apply.
+
 **Keyboard:** Enter accepts and moves on, Ctrl+Enter takes the selected base or draft, Alt+Down jumps to the next flagged row, Ctrl+F searches.
 
 **Progress:** translated versus fallback counts per file and overall.
@@ -253,7 +255,8 @@ QA runs only on rows whose status is not `untranslated`, and an error blocks exp
 
 | Rule | Severity |
 | --- | --- |
-| Tag and placeholder counts and order differ from source (`%n`, `%d`, `[[...]]`, `<...>`, `\n`, `\|\|`) | error |
+| Tag and placeholder counts and order differ from source (`%n`, `%d`, `[[...]]`, `<...>`, `\|\|`); `%-` before a word (`Left%-click`) is an escaped hyphen, not a placeholder | error |
+| Number of line breaks (`\n`) differs from source | warning |
 | Empty target on a row marked translated | error |
 | Target equals source on a row marked translated | warning |
 | Leading, trailing or double spaces | warning |
@@ -261,6 +264,8 @@ QA runs only on rows whose status is not `untranslated`, and an error blocks exp
 | Forbidden word from `style.yaml` | error |
 | Glossary term missing in target | warning |
 | Quote, dash, ellipsis or apostrophe style differs from `style.yaml` | warning |
+
+**Accepted findings.** The user can accept any finding except an empty target, from the QA panel or the row menu (one row or the selection, all rules or one). An accepted finding does not count and does not block export. It is stored in the work file as the flag `qa-ok:<rule>:<hash>`, where the hash covers what the rule found and the source text, so a changed source or a different finding asks again. Accepted findings have their own filter and can be taken back.
 
 **Language packs.** Rules specific to a target language load as a pack. The Ukrainian pack checks apostrophe form, flags Russian-only letters (ы, э, ъ, ё) as errors, flags Latin letters mixed into Cyrillic words, and applies the user's own forbidden-word list. Other languages use the universal rules or ship their own pack.
 

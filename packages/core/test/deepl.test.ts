@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   acceptDraft,
+  AUTO_LANG,
   attachDrafts,
   billableOf,
   buildTm,
@@ -18,9 +19,11 @@ import {
   messageOf,
   parseProjectYaml,
   planDeepl,
+  planText,
   readLedger,
   repairTagSpaces,
   runDeepl,
+  runText,
   segmentsOf,
   sourceHash,
 } from '../src/index.ts';
@@ -373,5 +376,44 @@ describe('DeepL HTTP protocol', () => {
     }
     expect(deeplHost('abc:fx')).toBe('https://api-free.deepl.com');
     expect(deeplHost('abc')).toBe('https://api.deepl.com');
+  });
+});
+
+describe('one text (the editor)', () => {
+  it('translates any text, also of a translated row, through the same cache and ledger', async () => {
+    const fs = project();
+    const p = await loadProject(fs);
+    const deepl = new FakeDeepl();
+    const plan = await planText(fs, p, deepl, 'Already %n done||Now', 'en');
+    expect(plan.report).toMatchObject({ rows: 1, texts: 2, billable: 'Already  done'.length + 3 });
+    expect((await runText(fs, p, plan, deepl)).text).toBe('ALREADY %n DONE||NOW');
+    expect(await readLedger(fs)).toHaveLength(1);
+    // The project's own rows get no drafts from it.
+    expect(p.files[0]!.units.every((u) => !u.mt.deepl)).toBe(true);
+    const again = await planText(fs, p, deepl, 'Already %n done||Now', 'en');
+    expect(again.report).toMatchObject({ billable: 0, cachedTexts: 2 });
+    expect((await runText(fs, p, again, deepl)).text).toBe('ALREADY %n DONE||NOW');
+    expect(deepl.calls).toHaveLength(1);
+  });
+
+  it('lets DeepL detect an unknown language, and obeys the caps', async () => {
+    const fs = project('deepl: { caps: { run: 5, day: 50, project: 50 } }\n');
+    const p = await loadProject(fs);
+    const deepl = new FakeDeepl();
+    const small = await planText(fs, p, deepl, 'Iron', AUTO_LANG);
+    expect(small.report.unsupported).toEqual([]);
+    expect((await runText(fs, p, small, deepl)).text).toBe('IRON');
+    expect(deepl.calls[0]!.source).toBe('auto');
+    const big = await runText(fs, p, await planText(fs, p, deepl, 'Far too long', AUTO_LANG), deepl);
+    expect([big.text, big.result.stopped]).toEqual([undefined, 'cap-run']);
+    let body = '';
+    const http = deeplHttpTransport(async (_m, _p, b) => ((body = b ?? ''), { status: 200, body: '{"translations":[{"text":"x"}]}' }));
+    await http.translate({ texts: ['Iron'], source: AUTO_LANG, target: 'uk' });
+    expect(JSON.parse(body)).not.toHaveProperty('source_lang');
+  });
+
+  it('plans nothing for a text without words', async () => {
+    const fs = project();
+    expect((await planText(fs, await loadProject(fs), new FakeDeepl(), '%n 12', 'en')).rows).toEqual([]);
   });
 });

@@ -2,15 +2,17 @@
 // references above the text box, and Save and Cancel. Enter saves, Shift+Enter starts a new line,
 // Esc cancels. Only Save (or Enter) writes: a click outside, another cell or a file switch cancels
 // the edit, so nothing is saved by accident. Used by every grid of rows, Lua scripts included.
-import type { Unit } from '@tw/core';
+import { AUTO_LANG, type DeeplPlan, messageOf, type Unit } from '@tw/core';
 import { type CustomCellEditorProps, useGridCellEditor } from 'ag-grid-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Tip, useI18n } from '../i18n/index.tsx';
-import { editorKey, toEditor } from '../logic/editor.ts';
+import { editorKey, fromEditor, toEditor } from '../logic/editor.ts';
 import { MARGIN } from '../logic/placement.ts';
+import { useStore } from '../store.ts';
 import { closeTip } from '../tooltip.tsx';
 import { ContextMenu } from './ContextMenu.tsx';
 import { copyText } from './gridCopy.ts';
+import { CONFIRM_CHARS } from './TranslateRows.tsx';
 
 /**
  * Characters that are hard to type, inserted at the caret (M8 follow-up). A pair wraps the selected
@@ -44,7 +46,7 @@ export interface EditorContext {
 }
 
 export function TargetEditor(props: CustomCellEditorProps<Unit, string, { editor?: EditorContext }>) {
-  const { t } = useI18n();
+  const { t, n, m } = useI18n();
   const unit = props.data;
   const saved = useRef(false);
   const area = useRef<HTMLTextAreaElement>(null);
@@ -77,7 +79,11 @@ export function TargetEditor(props: CustomCellEditorProps<Unit, string, { editor
     fit();
     const id = requestAnimationFrame(fit);
     window.addEventListener('resize', fit);
+    // The DeepL line and a resized text box change the height.
+    const watch = new ResizeObserver(fit);
+    if (box.current) watch.observe(box.current);
     return () => {
+      watch.disconnect();
       cancelAnimationFrame(id);
       window.removeEventListener('resize', fit);
     };
@@ -105,6 +111,61 @@ export function TargetEditor(props: CustomCellEditorProps<Unit, string, { editor
       el.setSelectionRange(r.caret, r.caretEnd);
     });
   };
+
+  /** Puts a whole new text in the box as one typed step, so Ctrl+Z in the box brings the old one back. */
+  const replaceText = (next: string) => {
+    const el = area.current;
+    if (!el) return;
+    el.focus();
+    el.select();
+    if (!document.execCommand('insertText', false, next)) {
+      setText(next);
+      props.onValueChange(next);
+    }
+  };
+
+  // DeepL for this text, whatever the row's status: from the original, a reference, or what the box
+  // holds now. The result only goes into the box; Save decides.
+  const { planText, runText } = useStore.getState();
+  const [ask, setAsk] = useState<DeeplPlan | undefined>();
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<{ text: string; bad: boolean } | undefined>();
+  const open = useRef(true);
+  useEffect(() => {
+    open.current = true;
+    return () => void (open.current = false);
+  }, []);
+  const guarded = async (work: () => Promise<void>) => {
+    setBusy(true);
+    setNote(undefined);
+    setAsk(undefined);
+    try {
+      await work();
+    } catch (e) {
+      if (open.current) setNote({ text: m(messageOf(e)), bad: true });
+    } finally {
+      if (open.current) setBusy(false);
+    }
+  };
+  const send = async (plan: DeeplPlan) => {
+    const r = await runText(plan);
+    if (!open.current) return;
+    if (r.text === undefined) {
+      const stopped = r.result.stopped ? t(`deepl.stopped.${r.result.stopped}`, { left: r.result.left }) : t('editor.deepl.nothing');
+      return setNote({ text: `${stopped}${r.result.error ? ` ${m(r.result.error)}` : ''}`, bad: true });
+    }
+    replaceText(toEditor(r.text));
+    setNote({ text: t('editor.deepl.done', { billed: n(r.result.billed) }), bad: false });
+  };
+  const translate = (from: string, lang: string) =>
+    guarded(async () => {
+      const plan = await planText(from, lang);
+      if (!open.current) return;
+      if (plan.rows.length === 0) setNote({ text: t('editor.deepl.nothing'), bad: true });
+      else if (plan.report.unsupported.length > 0) setNote({ text: t('translate.unsupported', { languages: plan.report.unsupported.join(', ') }), bad: true });
+      else if (plan.report.billable > CONFIRM_CHARS) setAsk(plan);
+      else await send(plan);
+    });
 
   // Right-click on the original or a reference: Copy the selected words, or the whole text.
   const [menu, setMenu] = useState<{ at: { x: number; y: number }; whole: string; selected: string } | undefined>();
@@ -158,6 +219,7 @@ export function TargetEditor(props: CustomCellEditorProps<Unit, string, { editor
           aria-label={t('editor.textLabel')}
           onChange={(e) => {
             setText(e.target.value);
+            setAsk(undefined); // its cost was for the text before this change
             props.onValueChange(e.target.value);
           }}
           onKeyDown={(e) => {
@@ -191,6 +253,40 @@ export function TargetEditor(props: CustomCellEditorProps<Unit, string, { editor
           </Tip>
         ))}
       </div>
+      {unit && (
+        <div className="mt-2 flex flex-wrap items-center gap-1 text-xs" role="group" aria-label={t('editor.deepl.label')}>
+          <span className="mr-1 text-slate-500">{t('editor.deepl.label')}</span>
+          {[
+            { id: 'source', label: t('rowMenu.fromOriginal', { lang: ctx?.sourceLang ?? '' }), from: unit.source, lang: ctx?.sourceLang ?? AUTO_LANG, help: t('help.editor.deepl.from') },
+            ...refs.map((r) => ({ id: `ref:${r.id}`, label: t('rowMenu.fromRef', { id: r.id, lang: r.lang }), from: unit.refs[r.id]!, lang: r.lang, help: t('help.editor.deepl.from') })),
+            { id: 'text', label: t('editor.deepl.current'), from: fromEditor(text), lang: AUTO_LANG, help: t('help.editor.deepl.current') },
+          ].map((i) => (
+            <Tip key={i.id} text={i.help}>
+              <button
+                type="button"
+                disabled={busy || i.from.trim() === ''}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => void translate(i.from, i.lang)}
+                className="rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 leading-5 text-blue-800 hover:bg-blue-100 disabled:opacity-40"
+              >
+                {i.label}
+              </button>
+            </Tip>
+          ))}
+          {ask && (
+            <Tip text={t('help.editor.deepl.confirm')}>
+              <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => void guarded(() => send(ask))} className="rounded bg-amber-500 px-1.5 py-0.5 font-medium leading-5 text-white hover:bg-amber-600">
+                {t('editor.deepl.confirm', { chars: n(ask.report.billable) })}
+              </button>
+            </Tip>
+          )}
+          {(busy || note) && (
+            <span role="status" className={busy ? 'text-slate-500' : note!.bad ? 'text-rose-700' : 'text-emerald-700'}>
+              {busy ? t('translate.working') : note!.text}
+            </span>
+          )}
+        </div>
+      )}
       <div className="mt-2 flex items-center gap-2">
         <p className="flex-1 text-[11px] text-slate-500">{t('editor.keys')}</p>
         <Tip text={t('help.editor.cancel')}>

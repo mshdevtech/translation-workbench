@@ -1,7 +1,7 @@
 // Row filters shared by the Files grid and the Global queue (§8, §10 review queue, §9 QA).
 // A filter is a status, a group defined by the review state or a flag, or a QA result.
 // Names come from filter.<id> and help from help.filter.<id> (statuses: status.* and help.status.*).
-import { type QaIssue, skipReason, STATUSES, type Unit } from '@tw/core';
+import { hasAcceptedIssues, type QaIssue, skipReason, STATUSES, type Unit } from '@tw/core';
 import type { Params } from '../i18n/index.tsx';
 import { renamedFrom } from './DiffPanel.tsx';
 
@@ -14,6 +14,7 @@ export const FILTERS: Record<string, RowFilter> = {
   queue: (u) => u.status === 'needs-review',
   'qa-error': (_u, i) => i.some((x) => x.severity === 'error'),
   'qa-warning': (_u, i) => i.some((x) => x.severity === 'warning'),
+  'qa-accepted': (u) => hasAcceptedIssues(u),
   glossary: (_u, i) => i.some((x) => x.rule === 'glossary'),
   draft: (u) => u.status === 'untranslated' && !!u.mt.deepl,
   changed: (u) => u.prevSource !== '' && !u.flags.includes('source-whitespace'),

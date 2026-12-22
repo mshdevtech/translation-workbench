@@ -2,7 +2,7 @@
 // row list and the QA view. Reference and base columns come from project.yaml, so every grid shows
 // the same languages. Hidden columns are remembered per project and per view, and can be changed
 // from the Columns button or by right-clicking a column header.
-import { editTarget, FIXABLE_RULES, fixRule, type ProjectConfig, qaKey, setStatus, type Status, type Unit } from '@tw/core';
+import { editTarget, FIXABLE_RULES, fixRule, hasAcceptedIssues, type ProjectConfig, qaKey, setStatus, type Status, type Unit } from '@tw/core';
 import type { ColDef } from 'ag-grid-community';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { type Params, Tip, useI18n } from '../i18n/index.tsx';
@@ -35,6 +35,7 @@ function changeLabel(t: T, u: Unit): string {
   if (u.flags.includes('source-whitespace')) return t('change.whitespace');
   if (u.flags.includes('source-changed')) return t('change.outside');
   if (u.prevSource !== '') return t('change.changed');
+  if (hasAcceptedIssues(u)) return t('change.qaOk');
   return '';
 }
 

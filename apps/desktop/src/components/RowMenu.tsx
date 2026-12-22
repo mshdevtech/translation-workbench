@@ -3,11 +3,12 @@
 // the same kind of problem in the selection, file or list), Mark reviewed and Reset row. With
 // several rows selected and the clicked row among them, the row actions apply to all of them.
 // Every change is one undoable step. A bulk fix first shows each change and the count.
-import { acceptRow, editTarget, FIXABLE_RULES, fixRow, planFixes, type PlannedFix, type ProjectConfig, type Unit } from '@tw/core';
+import { acceptIssues, acceptRow, canAcceptIssue, editTarget, FIXABLE_RULES, fixRow, hasAcceptedIssues, planFixes, type PlannedFix, type ProjectConfig, unacceptIssues, type Unit } from '@tw/core';
 import type { CellContextMenuEvent, GridApi, IRowNode } from 'ag-grid-community';
 import { useCallback, useState } from 'react';
 import { Rich, Tip, useI18n } from '../i18n/index.tsx';
 import { useStore } from '../store.ts';
+import { closeTip } from '../tooltip.tsx';
 import { GameText } from './cells.tsx';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
 import { ContextMenu, type MenuItem } from './ContextMenu.tsx';
@@ -53,6 +54,7 @@ export function useRowMenu(scope: RowScope) {
   const onCellContextMenu = (e: CellContextMenuEvent<Unit>) => {
     const ev = e.event as MouseEvent | null | undefined;
     if (!e.data || !ev) return;
+    closeTip(); // the cell's tooltip must not cover the menu
     setMenu({ at: { x: ev.clientX, y: ev.clientY }, node: e.node, col: e.column.getColId() });
   };
   /** The button in an empty translation cell opens the translate part of the menu. */
@@ -174,6 +176,31 @@ export function useRowMenu(scope: RowScope) {
             });
         }
         if (scope.onFixAll) items.push({ separator: sep(), label: t(scope.scopeName === 'file' ? 'fixAll.inFile' : 'fixAll.inList'), help: t('help.fixAll.open'), run: () => scope.onFixAll!(scope.scopeRows()) });
+      }
+      // Accept QA findings that are fine as they are, all of them or one rule; or take that back.
+      if (qa) {
+        const found = rows.flatMap((r) => issuesOf(r).filter(canAcceptIssue));
+        const ofRule = (rule?: string) => (rule === undefined ? found : found.filter((i) => i.rule === rule));
+        const accept = (rule?: string) => change('qaOk', rows, (r) => acceptIssues(r, issuesOf(r).filter((i) => rule === undefined || i.rule === rule), qa.ctx));
+        const rules = [...new Set(found.map((i) => i.rule))];
+        if (rules.length > 0) {
+          items.push({
+            separator: true,
+            label: t('qaOk.accept', { count: found.length }),
+            help: t('help.qaOk.accept'),
+            ...(rules.length === 1
+              ? { run: () => accept() }
+              : {
+                  submenu: [
+                    { label: t('qaOk.all', { count: found.length }), run: () => accept() },
+                    ...rules.map((rule) => ({ label: t('qaOk.rule', { rule: t(`qa.rule.${rule}`), count: ofRule(rule).length }), run: () => accept(rule) })),
+                  ],
+                }),
+          });
+        }
+        if (rows.some(hasAcceptedIssues)) {
+          items.push({ separator: rules.length === 0, label: t('qaOk.undo'), help: t('help.qaOk.undo'), run: () => change('qaOk', rows, (r) => unacceptIssues(r)) });
+        }
       }
       items.push({
         separator: true,
