@@ -47,6 +47,34 @@ function listIn(base: string): string[] {
     .sort();
 }
 
+/** Steam's folder: $TW_STEAM_DIR, from the environment or .env.web.local. */
+let steamDir = 'C:/Program Files (x86)/Steam';
+
+/** Dev twin of find_pack in lib.rs: an installed pack by its place in project.yaml. */
+function findPack(place: string): string {
+  const steam = steamDir;
+  let vdf = '';
+  try {
+    vdf = fs.readFileSync(path.join(steam, 'steamapps/libraryfolders.vdf'), 'utf8');
+  } catch {
+    /* only the main folder then */
+  }
+  const libraries = [steam, ...[...vdf.matchAll(/"path"\s+"([^"]+)"/g)].map((m) => m[1]!.replaceAll('\\\\', '\\'))];
+  const [, kind, rest] = /^(workshop|data|file):(.+\.pack)$/i.exec(place) ?? [];
+  const candidates: string[] = [];
+  if (kind === 'file' && path.isAbsolute(rest!)) candidates.push(rest!);
+  else if (rest && !rest.split(/[\\/]/).includes('..')) {
+    for (const lib of libraries) {
+      if (kind === 'data') candidates.push(path.join(lib, 'steamapps/common', rest.replace('/', '/data/')));
+      const content = path.join(lib, 'steamapps/workshop/content');
+      if (kind === 'workshop' && fs.existsSync(content)) candidates.push(...fs.readdirSync(content).map((game) => path.join(content, game, rest)));
+    }
+  }
+  const found = candidates.find((p) => fs.existsSync(p));
+  if (!found) throw new Error(`pack not found: ${place}`);
+  return found;
+}
+
 function body(req: IncomingMessage): Promise<Buffer> {
   return new Promise((ok, fail) => {
     const parts: Buffer[] = [];
@@ -68,6 +96,7 @@ export function devFs(): Plugin {
       const env = loadEnv(config.mode, config.root, 'TW_');
       repoRoot = path.resolve(config.root, '../..');
       root = path.resolve(process.env.TW_DEV_PROJECT ?? env.TW_DEV_PROJECT ?? path.join(config.root, '../../data'));
+      steamDir = process.env.TW_STEAM_DIR ?? env.TW_STEAM_DIR ?? steamDir;
       const ext = process.env.TW_DEV_NEW_SOURCE ?? env.TW_DEV_NEW_SOURCE;
       if (ext) external = path.resolve(ext);
     },
@@ -94,6 +123,21 @@ export function devFs(): Plugin {
               external = dir;
               res.setHeader('content-type', 'application/json');
               return res.end(JSON.stringify({ root: external }));
+            }
+            if (url.pathname === '/pack-size') {
+              res.setHeader('content-type', 'application/json');
+              return res.end(JSON.stringify(fs.statSync(findPack(url.searchParams.get('place') ?? '')).size));
+            }
+            if (url.pathname === '/pack-read') {
+              const num = (k: string) => Number(url.searchParams.get(k));
+              const file = await fs.promises.open(findPack(url.searchParams.get('place') ?? ''), 'r');
+              try {
+                const buffer = Buffer.alloc(num('length'));
+                const { bytesRead } = await file.read(buffer, 0, buffer.length, num('offset'));
+                return res.end(buffer.subarray(0, bytesRead));
+              } finally {
+                await file.close();
+              }
             }
             if (url.pathname === '/info') {
               res.setHeader('content-type', 'application/json');

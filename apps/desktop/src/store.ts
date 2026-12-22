@@ -7,7 +7,13 @@ import {
   type AutopreparePlan,
   acceptDraft,
   attachDrafts,
+  buildMod,
+  type BuildSummary,
   buildTm,
+  connectPacks,
+  type ConnectReport,
+  packPlace,
+  type PacksConfig,
   copyTranslatable,
   detectFolders,
   NEW_PROJECT_FILES,
@@ -233,6 +239,13 @@ interface State {
   changed(path: string): void;
   flush(): Promise<void>;
   runExport(): Promise<void>;
+  /** Mods in, mod out (M9): connect the project to its packs, and build the translation mod. */
+  modBusy?: 'connect' | 'build' | undefined;
+  connected?: ConnectReport | undefined;
+  built?: (BuildSummary & { at: Date }) | undefined;
+  modError?: CoreMessage | undefined;
+  runConnect(packs: PacksConfig): Promise<boolean>;
+  runBuild(): Promise<void>;
 }
 
 const AUTOSAVE_MS = 600;
@@ -271,7 +284,7 @@ export const useStore = create<State>((set, get) => ({
 
   async open(path) {
     tmCache = undefined;
-    set({ phase: 'loading', errors: [], project: undefined, selected: undefined, exported: undefined, prepared: undefined });
+    set({ phase: 'loading', errors: [], project: undefined, selected: undefined, exported: undefined, prepared: undefined, connected: undefined, built: undefined, modError: undefined });
     try {
       const { root, fs } = await backend.open(path);
       const t0 = performance.now();
@@ -543,6 +556,7 @@ export const useStore = create<State>((set, get) => ({
     set({
       phase: 'start', project: undefined, qa: undefined, fs: undefined, root: undefined, selected: undefined, dirty: new Set(), save: 'saved',
       exported: undefined, exportError: undefined, lastRun: undefined, lastFix: undefined, undoStack: [], runError: undefined, errors: [], prepared: undefined,
+      connected: undefined, built: undefined, modError: undefined,
     });
   },
 
@@ -559,6 +573,42 @@ export const useStore = create<State>((set, get) => ({
       set({ exportError: messages(e)[0] });
     } finally {
       set({ exporting: false });
+    }
+  },
+
+  async runConnect(packs) {
+    const { project, fs } = get();
+    if (!project || !fs || get().modBusy) return false;
+    set({ modBusy: 'connect', modError: undefined, connected: undefined, built: undefined });
+    try {
+      await get().flush();
+      const places: PacksConfig = { source: packs.source.map(packPlace), references: packs.references };
+      if (packs.target !== undefined) places.target = packPlace(packs.target);
+      const r = await connectPacks(fs, project, places, (place) => backend.openPack(place));
+      await withDrafts(fs, r.project);
+      set({ project: r.project, qa: computeQa(r.project), connected: r.report, version: get().version + 1, undoStack: [], lastFix: undefined });
+      return true;
+    } catch (e) {
+      set({ modError: messages(e)[0] });
+      return false;
+    } finally {
+      set({ modBusy: undefined });
+    }
+  },
+
+  async runBuild() {
+    const { project, fs } = get();
+    if (!project || !fs || get().modBusy) return;
+    set({ modBusy: 'build', modError: undefined });
+    try {
+      await get().flush();
+      const summary = await buildMod(fs, project, Math.floor(Date.now() / 1000));
+      set({ built: { ...summary, at: new Date() } });
+      await get().saveState({ ...get().projectState, exportedAt: Date.now() });
+    } catch (e) {
+      set({ modError: messages(e)[0], built: undefined });
+    } finally {
+      set({ modBusy: undefined });
     }
   },
 }));

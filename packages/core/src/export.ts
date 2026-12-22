@@ -29,7 +29,7 @@ export function exportOptions(config: ProjectConfig): ExportOptions {
   return options;
 }
 
-function exportRows(file: ProjectFile, options: ExportOptions): { rows: SourceRow[]; translated: number } {
+export function exportRows(file: ProjectFile, options: ExportOptions): { rows: SourceRow[]; translated: number } {
   let translated = 0;
   const rows = file.units.map((u) => {
     let text: string;

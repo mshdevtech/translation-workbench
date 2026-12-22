@@ -5,6 +5,18 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 
 ---
 
+## 2026-12-22 · M9 step 2: "Build mod" for an existing project
+
+**Status: decided** (within SPEC §4 "Mods"; places are written as `data:<game folder>/<pack>` and `workshop:<item id>/<pack>`).
+
+- **Connecting never changes what is there.** Missing source files are added and filled by the ordinary first import (so rows whose English changed since the base's version go to review). Files that differ from the installed mod are only counted: that is a source update. All packs are read before anything is written.
+- **Kept files.** Everything in the old mod without a source file in the project goes to `pack/`, also loc tables without an English original. Files already in `pack/` are not overwritten.
+- **Left out of the build:** files without a translated row (the original's own file is then used), and source files without rows are not added to the project.
+- **Line breaks.** A lone `\n` in a translated row becomes a real line break unless the source row has one too.
+- **QA errors block the build**, as they block the export. The owner's published mod brings 92; they can be fixed, or accepted for the whole selection.
+- **Shell.** Two read-only commands (`pack_size`, `pack_read`), only for `.pack` files, found through Steam's registry key and `libraryfolders.vdf`. `winreg` was already a dependency of Tauri.
+- **Checked on a copy of the owner's project** with `local_en`, `1212compbuild_v2` and `1-1212scripts`: 153 files and 81,583 rows added, 79,532 rows filled, 695 for review; 176 of 176 existing work files unchanged; map, fonts and the other kept files byte-identical in the built pack; 905 old rows dropped, all without a key in the current English. RPFM lists the built pack. Not tried in the game yet.
+
 ## 2026-12-22 · M9 step 1: packs in, pack out
 
 **Status: decided** (owner's request and design approval; SPEC §1, §4, §5 and §11 changed).

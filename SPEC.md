@@ -120,7 +120,7 @@ bases:
 
 **Bases and the translation memory:** `tm: true` on a base makes its translations part of the TM, with origin `base:<name>`, while its rows keep the status `inherited`. The default is `false`.
 
-**Mods (M9):** `packs` in `project.yaml` names the packs a project was made from. A place is `data:` (the game's data folder), `workshop:` (the game's Workshop folder) or `file:` (any path), so the project works on another computer. `sources/`, `refs/` and `bases/` keep the layout above and are filled from these packs.
+**Mods (M9):** `packs` in `project.yaml` names the packs a project was made from. A place is `data:<game folder>/<pack>` (a game's `data` folder in Steam), `workshop:<item id>/<pack>` or `file:<path>`, so the project works on another computer. `sources/`, `refs/` and `bases/` keep the layout above and are filled from these packs.
 
 ```yaml
 packs:
@@ -132,6 +132,7 @@ packs:
 - **Several source packs** act as in the game: a later pack replaces a file of the same path.
 - **Continuing a translation** (`target` is set): every file of that pack that the app does not translate goes to `pack/` once and into every build. A translated file is always built from the current source.
 - **From scratch** (no `target`): the build holds only the translated files. The translator can add fonts or images later by putting them in `pack/` under their path in the mod.
+- **A file without any translated row** is left out of the build, so the game uses the original's own file.
 
 **Combined reference file:** its keys are mapped to files through an index built from the source set. Keys missing from the source set are flagged.
 

@@ -12,6 +12,7 @@ import { MARKABLE, withMarks } from '../logic/projectState.ts';
 import { useStore } from '../store.ts';
 import { agLocaleText } from './agLocale.ts';
 import { gridTheme } from './gridTheme.ts';
+import { ModPack } from './ModPack.tsx';
 import { SettingsBody } from './Settings.tsx';
 
 const STATE_STYLE: Record<Step['state'], string> = {
@@ -264,6 +265,8 @@ export function ExportView({ project, onShowErrors }: { project: Project; onShow
           </p>
         )}
       </section>
+      <div className="h-4" />
+      <ModPack project={project} onShowErrors={onShowErrors} />
     </div>
   );
 }

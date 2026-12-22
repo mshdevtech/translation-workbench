@@ -165,6 +165,101 @@ fn read_external(path: String, state: State<'_, ExternalRoot>) -> Result<Respons
         .map_err(|e| format!("{path}: {e}"))
 }
 
+// ---------------------------------------------------------------- packs (M9)
+//
+// Read access to installed game and mod packs, by the places project.yaml stores: `workshop:<item
+// id>/<name>.pack`, `data:<game folder>/<name>.pack` and `file:<path>.pack`. Only `.pack` files can
+// be read, in ranges (a pack may hold gigabytes), and there is no command that writes to them.
+
+fn steam_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("TW_STEAM_DIR") {
+        return Some(PathBuf::from(dir));
+    }
+    #[cfg(windows)]
+    {
+        let key = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER).open_subkey(r"Software\Valve\Steam").ok()?;
+        key.get_value::<String, _>("SteamPath").ok().map(PathBuf::from)
+    }
+    #[cfg(not(windows))]
+    {
+        let home = PathBuf::from(std::env::var_os("HOME")?);
+        [".local/share/Steam", ".steam/steam", "Library/Application Support/Steam"]
+            .iter()
+            .map(|p| home.join(p))
+            .find(|p| p.is_dir())
+    }
+}
+
+/// The library folders named in Steam's libraryfolders.vdf (`"path"  "D:\\Games"`).
+fn library_paths(vdf: &str) -> Vec<PathBuf> {
+    vdf.lines()
+        .filter_map(|l| l.trim().strip_prefix("\"path\"")?.trim().strip_prefix('"')?.strip_suffix('"'))
+        .map(|p| PathBuf::from(p.replace("\\\\", "\\")))
+        .collect()
+}
+
+fn steam_libraries() -> Vec<PathBuf> {
+    let Some(steam) = steam_dir() else { return Vec::new() };
+    let vdf = fs::read_to_string(steam.join("steamapps/libraryfolders.vdf")).unwrap_or_default();
+    let mut all = vec![steam];
+    all.extend(library_paths(&vdf));
+    all
+}
+
+fn find_pack(place: &str, libraries: &[PathBuf]) -> Result<PathBuf, String> {
+    let missing = || format!("pack not found: {place}");
+    if !place.to_lowercase().ends_with(".pack") {
+        return Err(format!("not a pack: {place}"));
+    }
+    if let Some(path) = place.strip_prefix("file:") {
+        let p = PathBuf::from(path);
+        return if p.is_absolute() && p.is_file() { Ok(p) } else { Err(missing()) };
+    }
+    let (kind, rest) = place.split_once(':').ok_or_else(missing)?;
+    let (folder, name) = rest.split_once('/').ok_or_else(missing)?;
+    for lib in libraries {
+        let apps = lib.join("steamapps");
+        let roots: Vec<PathBuf> = match kind {
+            "data" => vec![join_safe(apps.join("common"), folder)?.join("data")],
+            "workshop" => fs::read_dir(apps.join("workshop/content"))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|game| join_safe(game.path(), folder))
+                .collect::<Result<_, _>>()?,
+            _ => return Err(missing()),
+        };
+        for root in roots {
+            let p = join_safe(root, name)?;
+            if p.is_file() {
+                return Ok(p);
+            }
+        }
+    }
+    Err(missing())
+}
+
+#[tauri::command(async)]
+fn pack_size(place: String) -> Result<u64, String> {
+    let path = find_pack(&place, &steam_libraries())?;
+    fs::metadata(&path).map(|m| m.len()).map_err(|e| format!("{place}: {e}"))
+}
+
+fn read_range(path: &Path, offset: u64, length: u64) -> std::io::Result<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = fs::File::open(path)?;
+    f.seek(SeekFrom::Start(offset))?;
+    let mut out = Vec::new();
+    f.take(length).read_to_end(&mut out)?;
+    Ok(out)
+}
+
+#[tauri::command(async)]
+fn pack_read(place: String, offset: u64, length: u64) -> Result<Response, String> {
+    let path = find_pack(&place, &steam_libraries())?;
+    read_range(&path, offset, length).map(Response::new).map_err(|e| format!("{place}: {e}"))
+}
+
 fn percent_decode(s: &str) -> Result<String, String> {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -428,6 +523,34 @@ mod tests {
     }
 
     #[test]
+    fn packs_are_found_by_place_and_read_in_ranges() {
+        let base = std::env::temp_dir().join(format!("tw-packs-{}", std::process::id()));
+        let item = base.join("steamapps/workshop/content/325610/42");
+        let data = base.join("steamapps/common/Some Game/data");
+        fs::create_dir_all(&item).unwrap();
+        fs::create_dir_all(&data).unwrap();
+        fs::write(item.join("mod.pack"), b"0123456789").unwrap();
+        fs::write(item.join("secret.txt"), b"x").unwrap();
+        fs::write(data.join("local_en.pack"), b"en").unwrap();
+        let libs = [PathBuf::from("/no-such-library"), base.clone()];
+        let found = find_pack("workshop:42/mod.pack", &libs).unwrap();
+        assert_eq!(read_range(&found, 3, 4).unwrap(), b"3456");
+        assert_eq!(read_range(&found, 8, 40).unwrap(), b"89");
+        assert!(find_pack("data:Some Game/local_en.pack", &libs).is_ok());
+        assert!(find_pack(&format!("file:{}", item.join("mod.pack").display()), &libs).is_ok());
+        for bad in ["workshop:42/secret.txt", "workshop:42/other.pack", "workshop:../42/mod.pack", "workshop:42/../42/mod.pack", "data:../Some Game/local_en.pack", "file:mod.pack", "other:42/mod.pack", "mod.pack"] {
+            assert!(find_pack(bad, &libs).is_err(), "{bad}");
+        }
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn steam_library_folders_are_read() {
+        let vdf = "\"libraryfolders\"\n{\n\t\"0\"\n\t{\n\t\t\"path\"\t\t\"D:\\\\Steam Library\"\n\t\t\"label\"\t\t\"\"\n\t}\n}\n";
+        assert_eq!(library_paths(vdf), vec![PathBuf::from("D:\\Steam Library")]);
+    }
+
+    #[test]
     fn deepl_allows_only_the_m5_paths() {
         assert!(deepl_path_allowed("POST", "/v2/translate"));
         assert!(deepl_path_allowed("GET", "/v2/usage"));
@@ -541,6 +664,8 @@ pub fn run() {
             open_external,
             list_external,
             read_external,
+            pack_size,
+            pack_read,
             latest_release
         ])
         .run(tauri::generate_context!())

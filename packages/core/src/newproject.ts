@@ -113,9 +113,9 @@ export function newProjectYaml(o: NewProjectOptions): string {
 
 /** The other files a new project gets. */
 export const NEW_PROJECT_FILES: Record<string, string> = {
-  '.gitignore': '# Derived data: index, DeepL cache, ledger, find-and-replace log and undo snapshots.\n.cache/\n# Your DeepL key: never commit it.\n.env\n',
+  '.gitignore': '# Derived data: index, DeepL cache, ledger, find-and-replace log and undo snapshots.\n.cache/\n# Your DeepL key: never commit it.\n.env\n# Built mods can be large; build them again when needed.\nexport/*.pack\n',
   '.gitattributes':
-    '# Work files and project text stay LF whatever core.autocrlf says.\n*.work.tsv text eol=lf\nproject.yaml text eol=lf\n# Game files are kept byte for byte.\nsources/** -text\nrefs/** -text\nbases/** -text\nversions/** -text\nexport/** -text\n',
+    '# Work files and project text stay LF whatever core.autocrlf says.\n*.work.tsv text eol=lf\nproject.yaml text eol=lf\n# Game files are kept byte for byte.\nsources/** -text\nrefs/** -text\nbases/** -text\nversions/** -text\npack/** -text\nexport/** -text\n',
   'glossary.tsv': 'source\ttarget\tnote\n',
 };
 
