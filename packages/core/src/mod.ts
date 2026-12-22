@@ -135,10 +135,11 @@ export async function connectPacks(
   for (const [key, f] of source) {
     const existing = have.get(key);
     if (existing === undefined) {
-      if (f.rows === 0) continue;
+      if (f.rows === 0 && !luaAdapter.detect(f.path)) continue;
       write.set(joinPath(dir, f.path), f.bytes);
       have.set(key, f.path);
-      report.added.push(f.path);
+      // A script without text only helps to see what the other scripts show.
+      if (f.rows > 0) report.added.push(f.path);
       report.addedRows += f.rows;
     } else if (!sameBytes(await fs.read(joinPath(dir, existing)), f.bytes)) report.changed.push(existing);
   }
@@ -260,10 +261,11 @@ export async function planModProject(o: ModProjectOptions, open: OpenPack): Prom
  */
 export async function createModProject(fs: ProjectFs, options: NewProjectOptions, packs: PacksConfig, open: OpenPack): Promise<{ project: Project; report: ConnectReport }> {
   const files = new Map<string, Uint8Array>();
-  const add = async (dir: string, places: readonly string[]) => {
-    for (const f of (await textOfPacks(options, places, open)).values()) if (f.rows > 0) files.set(joinPath(dir, f.path), f.bytes);
+  // Every script of the original is needed to see which strings the player gets (§5 `lua`).
+  const add = async (dir: string, places: readonly string[], scripts = false) => {
+    for (const f of (await textOfPacks(options, places, open)).values()) if (f.rows > 0 || (scripts && luaAdapter.detect(f.path))) files.set(joinPath(dir, f.path), f.bytes);
   };
-  await add(`sources/${options.source}`, packs.source);
+  await add(`sources/${options.source}`, packs.source, true);
   if (files.size === 0) throw new CoreError('mod.noText', {}, 'the chosen packs hold no text');
   for (const [id, places] of Object.entries(packs.references)) await add(refDir(id), places);
   for (const [path, bytes] of files) await fs.write(path, bytes);
@@ -281,7 +283,7 @@ export async function updateFromPacks(fs: ProjectFs, project: Project, open: Ope
   const have = new Map((await fs.list(sourceDir(config))).map((p) => [packPathKey(p), p]));
   const files = new Map<string, Uint8Array>();
   for (const [key, f] of await textOfPacks(config, packs.source, open)) {
-    if (f.rows > 0 || have.has(key)) files.set(have.get(key) ?? f.path, f.bytes);
+    if (f.rows > 0 || have.has(key) || luaAdapter.detect(f.path)) files.set(have.get(key) ?? f.path, f.bytes);
   }
   if (files.size === 0) throw new CoreError('mod.noText', {}, 'the chosen packs hold no text');
   const refs = await readRefs(config, packs, open);
@@ -311,14 +313,14 @@ const LONE_BREAK = /(?<!\\)\\n/g;
  * A row whose source has it that way too is left alone.
  */
 function withRealBreaks(file: ProjectFile, rows: SourceRow[]): SourceRow[] {
-  return rows.map((r, i) => (file.units[i]!.source.search(LONE_BREAK) === -1 ? { ...r, text: r.text.replace(LONE_BREAK, '\\\\n') } : r));
+  return rows.map((r, i) => ((file.units[i]?.source ?? '').search(LONE_BREAK) === -1 ? { ...r, text: r.text.replace(LONE_BREAK, '\\\\n') } : r));
 }
 
 /** Builds the translation mod into export/. QA errors block it, as they block the export (§9). */
 export async function buildMod(fs: ProjectFs, project: Project, now: number): Promise<BuildSummary> {
   assertExportable(project);
   const { config } = project;
-  const options = exportOptions(config);
+  const options = exportOptions(project);
   const files = new Map<string, PackFileData>();
   const summary = { files: 0, kept: 0, leftOut: 0, translated: 0, fallback: 0 };
   for (const file of project.files) {

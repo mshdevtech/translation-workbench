@@ -15,7 +15,9 @@ import { knownRuleIds } from './qa.ts';
 import { EMPTY_STYLE, parseStyleYaml, STYLE_FILE, StyleError, type StyleConfig } from './style.ts';
 import { sourceHash } from './hash.ts';
 import { buildKeyIndex } from './keyindex.ts';
-import { alignToSource, scopeCounts } from './align.ts';
+import type { LuaEnvelope } from './adapters/lua.ts';
+import { isOrderKey, pairLua } from './luapair.ts';
+import { isScript, ScreenTexts, scriptKinds } from './scripts.ts';
 import type { SourceRow, Status, Unit } from './model.ts';
 import { isStoredFlag, readWorkFile, type WorkRow, writeWorkFile } from './workfile.ts';
 
@@ -29,6 +31,10 @@ export interface ProjectFile {
   units: Unit[];
   /** Work-file rows whose key is no longer in the source. Kept on save, handled in M2b. */
   obsoleteWork: WorkRow[];
+  /** Strings of a script that are not listed (§5 `lua`) but have work. Kept on save. */
+  hiddenWork: WorkRow[];
+  /** Comparisons with text on the screen, written with the translation of that text on export. */
+  screen: { key: string; source: string }[];
 }
 
 export interface RefReport {
@@ -41,9 +47,9 @@ export interface RefReport {
   /** Rows of a combined file whose key is in more than one source file. */
   ambiguous: number;
   unmapped: number;
-  /** Order-keyed rows (Lua code) paired through an older English because the order had shifted. */
+  /** Order-keyed rows (Lua) whose number is another one in the current source. */
   realigned: number;
-  /** Order-keyed rows left out: the order had shifted and no older English lined them up. */
+  /** Order-keyed rows left out: the code around them is not in the current source. */
   notPaired: number;
 }
 
@@ -67,6 +73,8 @@ export interface LoadReport {
   skippedFiles: string[];
   refs: RefReport[];
   bases: BaseReport[];
+  /** Strings of scripts that are not listed, and how many of them the code decides by. */
+  scripts: { hidden: number; protected: number };
   workFiles: number;
   obsoleteWorkRows: number;
   /**
@@ -180,6 +188,48 @@ function newUnit(file: string, row: SourceRow): Unit {
   };
 }
 
+/**
+ * Leaves in each script only the strings to translate (§5 `lua`): what the player sees, and what
+ * already has a translation, so no work is lost. A string the code decides by is never listed.
+ */
+function listScriptText(files: readonly ProjectFile[], read: Parameters<typeof scriptKinds>[0]): LoadReport['scripts'] {
+  const kinds = scriptKinds(read);
+  const report = { hidden: 0, protected: 0 };
+  const texts = new Set(files.filter((f) => !isScript(f)).flatMap((f) => f.units.map((u) => u.source)));
+  for (const f of files) {
+    const kind = kinds.get(f.path);
+    if (kind) for (const u of f.units) if (kind.get(u.key) === 'shown') texts.add(u.source);
+  }
+  for (const f of files) {
+    const kind = kinds.get(f.path);
+    if (!kind) continue;
+    f.units = f.units.filter((u) => {
+      const k = kind.get(u.key)!;
+      if (k === 'screen') f.screen.push({ key: u.key, source: u.source });
+      const has = (t: string) => t !== '' && t !== u.source;
+      const listed = k === 'shown' || (k === 'screen' && !texts.has(u.source)) || (k === 'other' && (has(u.target) || Object.values(u.bases).some(has)));
+      if (listed) return true;
+      if (k !== 'screen') report.hidden++;
+      if (k === 'decides') report.protected++;
+      if (has(u.target) || u.note !== '') f.hiddenWork.push(toWorkRow(u));
+      return false;
+    });
+  }
+  return report;
+}
+
+/** The translations a comparison with the screen can meet, from the whole project. */
+export function screenTexts(project: Pick<Project, 'files'>): ScreenTexts {
+  const out = new ScreenTexts();
+  const wanted = new Set(project.files.flatMap((f) => f.screen.map((s) => s.source)));
+  if (wanted.size === 0) return out;
+  for (const f of project.files) {
+    const own = new Set(f.screen.map((s) => s.key));
+    for (const u of f.units) if (wanted.has(u.source) && isTranslated(u) && !own.has(u.key)) out.add(u.source, u.target);
+  }
+  return out;
+}
+
 export async function loadProject(fs: ProjectFs): Promise<Project> {
   let yamlBytes: Uint8Array;
   try {
@@ -193,7 +243,7 @@ export async function loadProject(fs: ProjectFs): Promise<Project> {
 
   // Sources
   const src = await readFolder(fs, config, sourceDir(config));
-  const files: ProjectFile[] = src.read
+  let files: ProjectFile[] = src.read
     .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
     .map((f) => {
       const seen = new Set<string>();
@@ -201,16 +251,17 @@ export async function loadProject(fs: ProjectFs): Promise<Project> {
         if (seen.has(r.key)) throw new FormatError('format.duplicateKey', { key: r.key, file: `${sourceDir(config)}/${f.path}` }, `${sourceDir(config)}/${f.path}: duplicate key "${r.key}"`);
         seen.add(r.key);
       }
-      return { path: f.path, adapter: f.adapter, envelope: f.envelope, units: f.rows.map((r) => newUnit(f.path, r)), obsoleteWork: [] };
+      return { path: f.path, adapter: f.adapter, envelope: f.envelope, units: f.rows.map((r) => newUnit(f.path, r)), obsoleteWork: [], hiddenWork: [], screen: [] };
     });
   const unitIn = new Map(files.map((f) => [f.path, new Map(f.units.map((u) => [u.key, u]))]));
   const handledSources = new Set(files.map((f) => f.path));
   const skippedFiles = src.all.filter((p) => !handledSources.has(p));
 
-  // Order-keyed rows (Lua code) of a reference or base made from an older original are paired
-  // through that original's English (see align.ts); the older files are read only when needed.
-  const olderCache = new Map<string, Promise<Map<string, string>[]>>();
-  const olderSources = (file: ProjectFile) => {
+  // Order keys of a script (`Check#4`) name another line when the reference or base was made from
+  // another version of it, so they are paired by the code (luapair.ts); if that is not enough,
+  // through the older English of `versions`, read only when needed.
+  const olderCache = new Map<string, Promise<LuaEnvelope[]>>();
+  const olderScripts = (file: ProjectFile) => {
     let p = olderCache.get(file.path);
     if (!p) {
       p = Promise.all(
@@ -219,26 +270,50 @@ export async function loadProject(fs: ProjectFs): Promise<Project> {
           if (dir === undefined) return [];
           return [
             readRows(fs, file.adapter, joinPath(dir, file.path)).then(
-              (r) => new Map(r.rows.map((x) => [x.key, x.text])),
+              (r) => r.envelope as LuaEnvelope,
               () => undefined,
             ),
           ];
         }),
-      ).then((list) => list.filter((m) => m !== undefined));
+      ).then((list) => list.filter((e) => e !== undefined));
       olderCache.set(file.path, p);
     }
     return p;
   };
   const fileOf = new Map(files.map((f) => [f.path, f]));
   /** The rows of one other-language file, keyed to the current source of the same file. */
-  const pairRows = async (path: string, rows: readonly SourceRow[]) => {
-    const file = fileOf.get(path)!;
-    const srcCounts = scopeCounts(file.units.map((u) => u.key));
-    const otherCounts = scopeCounts(rows.map((r) => r.key));
-    const shifted = [...otherCounts].some(([s, n]) => srcCounts.has(s) && srcCounts.get(s) !== n);
-    if (!shifted) return { rows: new Map(rows.map((r) => [r.key, r.text])), realigned: 0, notPaired: 0 };
-    const source = new Map(file.units.map((u) => [u.key, u.source]));
-    return alignToSource(source, rows, await olderSources(file));
+  const pairRows = async (f: { path: string; rows: readonly SourceRow[]; envelope: unknown }) => {
+    const file = fileOf.get(f.path)!;
+    if (!isScript(file) || !f.rows.some((r) => isOrderKey(r.key))) return { rows: f.rows, realigned: 0, notPaired: 0 };
+    const [source, other] = [file.envelope as LuaEnvelope, f.envelope as LuaEnvelope];
+    const pairs = pairLua(source, other);
+    const open = () => f.rows.some((r) => isOrderKey(r.key) && !pairs.has(r.key));
+    if (open()) {
+      const taken = new Set(pairs.values());
+      for (const old of await olderScripts(file)) {
+        const toOld = pairLua(old, other);
+        const toSource = pairLua(source, old, true);
+        for (const r of f.rows) {
+          const key = toSource.get(toOld.get(r.key) ?? '');
+          if (key === undefined || pairs.has(r.key) || taken.has(key)) continue;
+          pairs.set(r.key, key);
+          taken.add(key);
+        }
+      }
+    }
+    const out: SourceRow[] = [];
+    let realigned = 0;
+    let notPaired = 0;
+    for (const r of f.rows) {
+      const key = isOrderKey(r.key) ? pairs.get(r.key) : r.key;
+      if (key === undefined) {
+        if (r.text !== '') notPaired++;
+      } else {
+        if (key !== r.key) realigned++;
+        out.push(key === r.key ? r : { ...r, key });
+      }
+    }
+    return { rows: out, realigned, notPaired };
   };
 
   // References: a file at a source path joins that file; any other file is a combined file,
@@ -250,16 +325,22 @@ export async function loadProject(fs: ProjectFs): Promise<Project> {
     const rep: RefReport = { id: ref.id, files: read.length, combinedFiles: 0, rows: 0, mapped: 0, ambiguous: 0, unmapped: 0, realigned: 0, notPaired: 0 };
     for (const f of read) {
       const perFile = unitIn.get(f.path);
+      if (!perFile && isScript(f)) {
+        // Keys of a script (`main#1`) mean something only in that script.
+        rep.rows += f.rows.length;
+        rep.unmapped += f.rows.filter((r) => r.text !== '').length;
+        continue;
+      }
       if (!perFile) {
         rep.combinedFiles++;
-        index ??= buildKeyIndex(files.map((x) => ({ file: x.path, keys: x.units.map((u) => u.key) })));
+        index ??= buildKeyIndex(files.filter((x) => !isScript(x)).map((x) => ({ file: x.path, keys: x.units.map((u) => u.key) })));
       }
       let rows: readonly SourceRow[] = f.rows;
       if (perFile) {
-        const paired = await pairRows(f.path, f.rows);
+        const paired = await pairRows(f);
         rep.realigned += paired.realigned;
         rep.notPaired += paired.notPaired;
-        rows = [...paired.rows].map(([key, text]) => ({ key, text, extra: {} }) as SourceRow);
+        rows = paired.rows;
       }
       for (const row of rows) {
         rep.rows++;
@@ -270,7 +351,9 @@ export async function loadProject(fs: ProjectFs): Promise<Project> {
         if (targets.length === 0) rep.unmapped++;
         else rep.mapped++;
         if (!perFile && targets.length > 1) rep.ambiguous++;
-        for (const u of targets) u.refs[ref.id] = row.text;
+        // A script that repeats the original has no translation there; showing it would mislead.
+        const script = isScript(fileOf.get(targets[0]?.file ?? '') ?? f);
+        for (const u of targets) if (!script || u.source !== row.text) u.refs[ref.id] = row.text;
       }
     }
     refs.push(rep);
@@ -286,10 +369,10 @@ export async function loadProject(fs: ProjectFs): Promise<Project> {
       if (!perFile) rep.filesWithoutSource.push(f.path);
       let rows: readonly SourceRow[] = f.rows;
       if (perFile) {
-        const paired = await pairRows(f.path, f.rows);
+        const paired = await pairRows(f);
         rep.realigned += paired.realigned;
         rep.notPaired += paired.notPaired;
-        rows = [...paired.rows].map(([key, text]) => ({ key, text, extra: {} }) as SourceRow);
+        rows = paired.rows;
       }
       for (const row of rows) {
         rep.rows++;
@@ -347,6 +430,7 @@ export async function loadProject(fs: ProjectFs): Promise<Project> {
       obsoleteWorkRows += file.obsoleteWork.length;
     }),
   );
+  const scripts = listScriptText(files, src.read);
   if (sourceChangedOutside > 0) {
     warnings.push(msg('load.sourceChangedOutside', { count: sourceChangedOutside }));
   }
@@ -365,6 +449,8 @@ export async function loadProject(fs: ProjectFs): Promise<Project> {
       warnings.push(b.madeFrom ? msg('load.noWorkFilesMadeFrom', { base: b.name, version: b.madeFrom }) : msg('load.noWorkFiles', { base: b.name }));
     }
   }
+  // A script with no listed string is not a file to translate.
+  files = files.filter((f) => f.units.length + f.obsoleteWork.length + f.hiddenWork.length + f.screen.length > 0 || !isScript(f));
   return {
     config,
     files,
@@ -376,6 +462,7 @@ export async function loadProject(fs: ProjectFs): Promise<Project> {
       skippedFiles,
       refs,
       bases,
+      scripts,
       workFiles,
       obsoleteWorkRows,
       sourceChangedOutside,
@@ -512,19 +599,21 @@ export function fileProgress(file: ProjectFile): { total: number; translated: nu
   return { total: file.units.length, translated };
 }
 
-/** Every key of the file, plus obsolete rows, for the work file. */
+const toWorkRow = (u: Unit): WorkRow => ({
+  key: u.key,
+  target: u.target,
+  status: u.status,
+  origin: u.origin,
+  sourceHash: u.sourceHash,
+  note: u.note,
+  prevSource: u.prevSource,
+  flags: u.flags.filter(isStoredFlag),
+});
+
+/** Every key of the file, plus rows that are not listed, for the work file. */
 export function toWorkRows(file: ProjectFile): WorkRow[] {
-  const rows: WorkRow[] = file.units.map((u) => ({
-    key: u.key,
-    target: u.target,
-    status: u.status,
-    origin: u.origin,
-    sourceHash: u.sourceHash,
-    note: u.note,
-    prevSource: u.prevSource,
-    flags: u.flags.filter(isStoredFlag),
-  }));
-  return [...rows, ...file.obsoleteWork].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  const rows = file.units.map(toWorkRow);
+  return [...rows, ...file.obsoleteWork, ...file.hiddenWork].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 }
 
 export async function saveWorkFile(fs: ProjectFs, config: ProjectConfig, file: ProjectFile): Promise<string> {

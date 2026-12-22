@@ -142,6 +142,11 @@ function Report({ project, loadMs }: { project: Project; loadMs: number | undefi
           />
           {r.obsoleteWorkRows > 0 && <> {t('report.obsolete', { count: r.obsoleteWorkRows })}</>}
         </li>
+        {r.scripts.hidden > 0 && (
+          <li>
+            <Rich text={t('report.scripts', { count: r.scripts.hidden, protected: r.scripts.protected })} />
+          </li>
+        )}
         {r.warnings.map((w, i) => (
           <li key={i} className="text-amber-700">
             {m(w)}

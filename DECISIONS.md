@@ -5,6 +5,21 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 
 ---
 
+## 2026-12-22 · M9: scripts list only what the player sees
+
+**Status: decided** (owner request after a test in the game; changes the `lua` row of SPEC §5).
+
+- **What went wrong in the game.** The population panel was empty. `mechanics_population_ui.lua` runs only if `GetStateText() == "Population of"`, and that game text is translated ("Населення м."). Comparisons were never rows, so the built script kept the English one and did nothing. The published mod had the comparison translated by hand.
+- **Comparisons with the screen follow the game text by themselves.** On build and export the literal becomes the translation of the row with the same original text (the most used one, if there are several). It is listed only when no row of the project has that text. Checked in the pack built from a new project: all four comparisons hold the translated text. Not yet checked in the game.
+- **Only strings that reach the screen are listed.** `luaflow.ts` follows strings to `SetStateText` and `SetTooltipText` through variables, table fields, `..`, arguments, results, loops and modules, over all scripts together. A mod without such calls is listed in full, because there is nothing to judge by. Measured on MK1212: of 12,820 strings that a published Russian or Ukrainian translation had changed, 12,594 are found to be shown; the other 226 are never used by a script, only logged, or used as code. Strings without a translation: 833 before, 215 now.
+- **Strings the code decides by are protected** (121): compared with a string of the code, or used to look up a key. Example: `POPE_LIST[1].id = "Innocentius III"` is taken apart to count popes, so translating it breaks the numbering. These are written as in the original even if the published translation changed them.
+- **No translated work is dropped:** a string that is not shown but has a translation stays listed.
+- **Pairing by code, not by number.** `Check#4` or `LIST[3]` in a script made from another version is lined up by the code around the string and its colour codes; what cannot be told apart is left empty. It replaces the pairing by counts (`alignToSource`) and is used for references, the base and source updates. All order keys of the Russian mod are paired; six of the Ukrainian one are left out.
+- **References.** A script's key counts only in that script: `main#1` of one file used to show up as the reference of another. A reference equal to the original is not shown.
+- **Row numbers did not change,** so stored work keeps its keys. Text that used to be missed ("Faction", "County/Duchy", "[[/rgba]]\\n\\nEffects:") is numbered apart (`Check+#1`).
+- **All scripts of the original are copied to `sources/`,** also those without text, because they may be the ones that show it.
+- **Work from another project folder.** "Take translations from another project" on the Game mods page takes edited, accepted and machine rows, inherited rows where the new project has none, and the DeepL cache. A changed original goes to review.
+
 ## 2026-12-22 · M9 step 3: a "Game mods" page with three steps
 
 **Status: decided** (owner feedback: the roles were unclear, submods got in through the suggestion, and Export was the wrong place). Replaces the role list and the name-based suggestion of the entry below.

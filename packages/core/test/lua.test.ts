@@ -135,6 +135,16 @@ describe('lua: which strings are rows, and their keys', () => {
     ]);
   });
 
+  it('finds text that looks like a code name, numbered apart so older keys keep their numbers', () => {
+    const code = 'function F(u)\n u:SetStateText("Faction");\n Log("Faction");\n local s = "[[/rgba]]\\n\\nEffects:"..x.."two words"..".lua";\nend\nT = { county = "County/Duchy", icon = "ui/icon" };';
+    expect(rowsOf(code)).toEqual([
+      ['F+#1', 'Faction'],
+      ['F+#2', '[[/rgba]]\\n\\nEffects:'],
+      ['F#1', 'two words'],
+      ['T.county', 'County/Duchy'],
+    ]);
+  });
+
   it('gives a repeated path a numbered key', () => {
     expect(rowsOf('a.name = "One";\nif x then a.name = "Two"; end\n')).toEqual([
       ['a.name', 'One'],

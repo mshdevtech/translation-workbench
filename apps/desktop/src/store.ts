@@ -9,6 +9,8 @@ import {
   attachDrafts,
   buildMod,
   type BuildSummary,
+  type CarryReport,
+  carryWork,
   buildTm,
   connectPacks,
   type ConnectReport,
@@ -250,7 +252,7 @@ interface State {
   flush(): Promise<void>;
   runExport(): Promise<void>;
   /** Mods in, mod out (M9): connect the project to its packs, and build the translation mod. */
-  modBusy?: 'connect' | 'build' | 'update' | undefined;
+  modBusy?: 'connect' | 'build' | 'update' | 'carry' | undefined;
   connected?: ConnectReport | undefined;
   built?: (BuildSummary & { at: Date }) | undefined;
   modError?: CoreMessage | undefined;
@@ -261,6 +263,10 @@ interface State {
   updateError?: CoreMessage | undefined;
   /** Takes the installed version of the original and the references into the project (§10). */
   runModUpdate(): Promise<void>;
+  carried?: CarryReport | undefined;
+  carryError?: CoreMessage | undefined;
+  /** Takes the work done in another project folder of the same mod. */
+  runCarry(folder: string): Promise<void>;
 }
 
 const AUTOSAVE_MS = 600;
@@ -668,6 +674,23 @@ export const useStore = create<State>((set, get) => ({
       await get().saveState({ ...get().projectState, packs: takenDates(packs, installed) });
     } catch (e) {
       set({ updateError: messages(e)[0] });
+    } finally {
+      set({ modBusy: undefined });
+    }
+  },
+
+  async runCarry(folder) {
+    const { project, fs } = get();
+    if (!project || !fs || get().modBusy || get().running) return;
+    set({ modBusy: 'carry', carryError: undefined, carried: undefined });
+    try {
+      await get().flush();
+      const { fs: from } = await backend.openNewSource(folder);
+      const r = await carryWork(fs, project, from);
+      await withDrafts(fs, r.project);
+      set({ project: r.project, qa: computeQa(r.project), carried: r.report, version: get().version + 1, undoStack: [], lastFix: undefined, built: undefined });
+    } catch (e) {
+      set({ carryError: messages(e)[0] });
     } finally {
       set({ modBusy: undefined });
     }

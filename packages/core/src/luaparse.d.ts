@@ -6,6 +6,8 @@ declare module 'luaparse' {
     encodingMode?: 'none' | 'pseudo-latin1' | 'x-user-defined';
     comments?: boolean;
     scope?: boolean;
+    /** Returns the parser with its `lex` instead of a tree. */
+    wait?: boolean;
   }
   const luaparse: { parse(code: string, options?: ParseOptions): unknown };
   export default luaparse;

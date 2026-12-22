@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { PanelHelp, Tip, useI18n } from '../i18n/index.tsx';
 import { fromPacks, packStates, toPacks } from '../logic/mods.ts';
 import { useStore } from '../store.ts';
+import { CarryWork } from './CarryWork.tsx';
 import { ModSteps } from './ModSteps.tsx';
 import { ModUpdates } from './ModUpdates.tsx';
 
@@ -63,7 +64,7 @@ export function GameModsView({ project, onExport, onTranslate }: { project: Proj
   return (
     <div className="h-full overflow-y-auto bg-slate-50 p-6">
       {/* The project is replaced when the import ends, so nothing may be edited meanwhile. */}
-      {modBusy === 'connect' && <div className="fixed inset-0 z-50 cursor-wait bg-slate-900/10" />}
+      {(modBusy === 'connect' || modBusy === 'carry') && <div className="fixed inset-0 z-50 cursor-wait bg-slate-900/10" />}
       <section className="mx-auto max-w-4xl space-y-4 rounded-xl bg-white p-5 text-sm shadow-sm ring-1 ring-slate-200" aria-label={t('nav.mods')}>
         <div>
           <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900">
@@ -132,6 +133,7 @@ export function GameModsView({ project, onExport, onTranslate }: { project: Proj
             </Tip>
           </>
         )}
+        {packs && !editing && <CarryWork />}
         {modError && modError.code !== 'export.qaErrors' && (
           <p role="alert" className="text-rose-800">
             {m(modError)}

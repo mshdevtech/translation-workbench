@@ -99,7 +99,7 @@
   },
   "report.ref": "Reference <b>{id}</b>: rows: {rows}, attached: {mapped}, not in the source: {unmapped}, in more than one file: {ambiguous}.",
   "report.refCombined": "(combined file)",
-  "report.shifted": " Lua lines in code whose order had shifted (made from an older original): paired by the older English: {realigned}, left empty: {notPaired}.",
+  "report.shifted": " Lines of scripts made from another version of the original: moved to their place: {realigned}, left empty because the code differs: {notPaired}.",
   "report.base": "Base <b>{name}</b>: rows: {rows}, attached by key: {matched}, keys not in the source: {keys}.",
   "report.baseFiles": { "one": "{count} base file is not in the source.", "other": "{count} base files are not in the source." },
   "report.review": {
@@ -1460,5 +1460,16 @@
   "core.mod.referencesByHand": "languages.reference in project.yaml is written on one line. Put each reference on its own line, or add the new one by hand.",
   "core.mod.nothing": "Nothing is translated yet, so there is no mod to build.",
   "core.ui.packMissing": "The pack {place} was not found or cannot be read. Is the mod installed?",
-  "core.config.packPlace": "project.yaml: {field}: “{value}” is not a pack. Write workshop:<id>/<name>.pack, data:<game folder>/<name>.pack or file:<path>.pack."
+  "core.config.packPlace": "project.yaml: {field}: “{value}” is not a pack. Write workshop:<id>/<name>.pack, data:<game folder>/<name>.pack or file:<path>.pack.",
+
+  "report.scripts": {"one": "Scripts: <b>{count} string is not listed</b>, because the player never sees it or the code depends on it ({protected}).", "other": "Scripts: <b>{count} strings are not listed</b>, because the player never sees them or the code depends on them ({protected})."},
+  "carry.title": "Take translations from another project",
+  "carry.intro": "Did you already translate this mod in another project folder? Your own work and paid DeepL texts can be taken from there.",
+  "carry.folder": "Folder of the other project",
+  "help.carry.folder": "The folder with its project.yaml. It is only read, never changed.",
+  "help.carry.panel": "Takes rows you edited or accepted and machine translations. Rows you already worked on here are not changed. If the original text is different now, the row goes to review. Stored DeepL results are added too, so the same text is not paid for twice.",
+  "carry.run": "Take translations",
+  "carry.running": "Reading…",
+  "help.carry.run": "Fill this project from that folder. You can run it again safely.",
+  "carry.done": "Done. Translations taken: {taken}. To review, because the original changed: {review}. DeepL results added: {drafts}."
 }

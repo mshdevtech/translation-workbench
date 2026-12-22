@@ -149,7 +149,7 @@ Adapter { id, detect(path), read(file) -> { envelope, rows }, write(envelope, ro
 | `tw-loc-tsv` | M1 | Total War loc tables, details below |
 | `csv-generic` | M6 | Column mapping dialog, language suggestions from content |
 | `po` | M6 | Standard GNU PO |
-| `lua` | M6 | Text-like strings anywhere: table values and list items (keyed by path, such as `TABLE.key` or `LIST[3]`), and strings in code (keyed by the enclosing function and their order, such as `Check#4`). Never keys, indexes, comparisons or code names. Use a real Lua parser and write back by byte offsets, never regex rewrite. Keep comments and `PLACEHOLDER` values |
+| `lua` | M6 | Text-like strings anywhere: table values and list items (keyed by path, such as `TABLE.key` or `LIST[3]`), and strings in code (keyed by the enclosing function and their order, such as `Check#4`). Never keys, indexes, comparisons or code names. **A project lists only the strings that reach the screen** (M9): they are followed through all scripts of the mod to the calls that show text; a string the code compares or looks up by is never listed or changed; a string that already has a translation stays listed. A comparison with text read from the screen gets the translation of that game text when the mod is built. Strings of two versions of a script are paired by the code around them, and a reference that repeats the original shows no text. Use a real Lua parser and write back by byte offsets, never regex rewrite. Keep comments and `PLACEHOLDER` values |
 | `skyrim` | M6 | Via xTranslator XML first. STRINGS and ESP later |
 
 **`tw-loc-tsv`, measured on the reference mod**

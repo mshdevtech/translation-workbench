@@ -7,12 +7,15 @@ import { joinPath, type ProjectFs } from './fs.ts';
 import { CoreError } from './messages.ts';
 import type { SourceRow } from './model.ts';
 import { checkProject, projectQaContext } from './qa.ts';
-import { isTranslated, type Project, type ProjectFile } from './project.ts';
+import { isTranslated, type Project, type ProjectFile, screenTexts } from './project.ts';
+import type { ScreenTexts } from './scripts.ts';
 
 export interface ExportOptions {
   policy: EmptyPolicy;
   /** Reference id used by `fill-reference`. */
   reference?: string;
+  /** What scripts compare with the screen (§5 `lua`). */
+  screen?: ScreenTexts;
 }
 
 export interface ExportSummary {
@@ -22,8 +25,9 @@ export interface ExportSummary {
   written: string[];
 }
 
-export function exportOptions(config: ProjectConfig): ExportOptions {
-  const options: ExportOptions = { policy: config.emptyPolicy };
+export function exportOptions(project: Pick<Project, 'config' | 'files'>): ExportOptions {
+  const config: ProjectConfig = project.config;
+  const options: ExportOptions = { policy: config.emptyPolicy, screen: screenTexts(project) };
   const reference = config.emptyReference ?? config.languages.reference[0]?.id;
   if (config.emptyPolicy === 'fill-reference' && reference !== undefined) options.reference = reference;
   return options;
@@ -45,6 +49,17 @@ export function exportRows(file: ProjectFile, options: ExportOptions): { rows: S
     }
     return { key: u.key, text, extra: u.extra };
   });
+  // A comparison with the screen says what the game says, or the script stops working.
+  const listed = new Map(rows.map((r) => [r.key, r]));
+  for (const { key, source } of file.screen) {
+    const text = options.screen?.get(source);
+    const row = listed.get(key);
+    if (row) row.text = text ?? (row.text || source);
+    else if (text !== undefined) {
+      rows.push({ key, text, extra: {} });
+      translated++;
+    }
+  }
   return { rows, translated };
 }
 
@@ -65,7 +80,7 @@ export function assertExportable(project: Project): void {
 
 export async function exportProject(fs: ProjectFs, project: Project): Promise<ExportSummary> {
   assertExportable(project);
-  const options = exportOptions(project.config);
+  const options = exportOptions(project);
   const summary: ExportSummary = { files: 0, translated: 0, fallback: 0, written: [] };
   await Promise.all(
     project.files.map(async (file) => {

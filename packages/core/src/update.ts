@@ -10,13 +10,15 @@
 //  - a removed key and a new key in the same file with the same `_`-separated parts, unique in
 //    both directions → the row moves to the new key, needs-review, flag key-renamed:<old key>;
 //  - other removed keys with work → work/_obsolete/; new keys → untranslated.
-import { positionalScope, scopeCounts } from './align.ts';
+import type { LuaEnvelope } from './adapters/lua.ts';
 import { sourceDir, type ProjectConfig } from './config.ts';
 import { joinPath, type ProjectFs, type ReadFs } from './fs.ts';
 import { CoreError } from './messages.ts';
 import { sourceHash } from './hash.ts';
+import { isOrderKey, pairLua } from './luapair.ts';
 import type { Status, Unit } from './model.ts';
 import { loadProject, obsoleteFilePath, type Project, readFolder, workFilePath } from './project.ts';
+import { isScript, scriptKinds } from './scripts.ts';
 import { readWorkFile, type WorkRow, writeWorkFile } from './workfile.ts';
 
 export interface UpdateCounts {
@@ -57,9 +59,8 @@ export interface ImportReport extends UpdateCounts {
   /** Base rows with text whose key is in no source file of that version: to work/_obsolete/. */
   baseKeysWithoutSource: number;
   /**
-   * Base rows keyed by scope and order (`Check#4`: strings in Lua code, M6) whose scope holds a
-   * different number of such rows in the base than in the source version: the translator worked
-   * on other code, so the order does not pair texts reliably. Not imported; they stay untranslated.
+   * Base rows of scripts whose key is an order (`Check#4`, `LIST[3]`) and whose code is not in the
+   * source version (luapair.ts). Not imported; they stay untranslated.
    */
   misaligned: number;
 }
@@ -250,9 +251,29 @@ function workRow(u: Unit): WorkRow {
   };
 }
 
-async function textsOf(fs: ReadFs, config: ProjectConfig, dir: string) {
+/** One text file of a version, with the script it came from. */
+interface VersionFile {
+  rows: { key: string; text: string }[];
+  script: LuaEnvelope | undefined;
+}
+
+async function filesOf(fs: ReadFs, config: ProjectConfig, dir: string): Promise<{ files: Map<string, VersionFile>; read: Awaited<ReturnType<typeof readFolder>>['read'] }> {
   const { read } = await readFolder(fs, config, dir);
-  return new Map(read.map((f) => [f.path, f.rows.map((r) => ({ key: r.key, text: r.text }))]));
+  return {
+    read,
+    files: new Map(read.map((f) => [f.path, { rows: f.rows.map((r) => ({ key: r.key, text: r.text })), script: isScript(f) ? (f.envelope as LuaEnvelope) : undefined }])),
+  };
+}
+
+/**
+ * The key in `next` of each key of `old`, for one file. Only order keys of scripts move; one whose
+ * line is gone gets a key that `next` does not have, so its work goes to work/_obsolete/.
+ */
+function movedKeys(old: VersionFile | undefined, next: LuaEnvelope | undefined): (key: string) => string {
+  if (!old?.script || !next) return (key) => key;
+  const pairs = pairLua(next, old.script, true);
+  const taken = new Set(next.spans.map((s) => s.key));
+  return (key) => (isOrderKey(key) ? (pairs.get(key) ?? (taken.has(key) ? `${key} (old)` : key)) : key);
 }
 
 const asMap = (rows: { key: string; text: string }[]) => new Map(rows.map((r) => [r.key, r.text]));
@@ -317,8 +338,8 @@ export async function firstImport(
   if (!fromDir) throw new CoreError('import.noVersionSource', { version: base.madeFrom ?? '', lang: config.languages.source }, `version "${base.madeFrom}" has no "${config.languages.source}" source folder`);
   const status: Status = options.status ?? 'inherited';
 
-  const from = await textsOf(fs, config, fromDir);
-  const baseTexts = await textsOf(fs, config, base.folder);
+  const from = (await filesOf(fs, config, fromDir)).files;
+  const baseTexts = (await filesOf(fs, config, base.folder)).files;
   const counts = zero();
   const report = { base: base.name, fromVersion: version?.id, status, imported: 0, baseEmpty: 0, baseKeysWithoutSource: 0, misaligned: 0 };
 
@@ -326,21 +347,21 @@ export async function firstImport(
   const state = new Map<string, Map<string, WorkRow>>();
   const obsoleteBase = new Map<string, WorkRow[]>();
   const origin = `base:${base.name}` as const;
-  for (const [file, rows] of baseTexts) {
+  for (const [file, { rows: baseRows, script }] of baseTexts) {
     if (!takesPart(file)) continue;
     const src = from.get(file);
-    const srcMap = src ? asMap(src) : new Map<string, string>();
+    const srcMap = src ? asMap(src.rows) : new Map<string, string>();
+    const pairs = src?.script && script ? pairLua(src.script, script) : undefined;
+    const rows: typeof baseRows = [];
     const s = new Map<string, WorkRow>();
     const baseOnly: string[] = [];
-    const srcScopes = scopeCounts(srcMap.keys());
-    const baseScopes = scopeCounts(rows.map((r) => r.key));
-    const misaligned = new Set([...new Set([...srcScopes.keys(), ...baseScopes.keys()])].filter((sc) => srcScopes.get(sc) !== baseScopes.get(sc)));
-    for (const { key, text } of rows) {
-      const scope = positionalScope(key);
-      if (scope !== undefined && misaligned.has(scope)) {
+    for (const { key: baseKey, text } of baseRows) {
+      const key = pairs && isOrderKey(baseKey) ? pairs.get(baseKey) : baseKey;
+      if (key === undefined) {
         if (text !== '') report.misaligned++;
         continue;
       }
+      rows.push({ key, text });
       if (text === '') {
         if (srcMap.has(key)) report.baseEmpty++;
         continue;
@@ -375,7 +396,16 @@ export async function firstImport(
   const current = new Map(project.files.filter((f) => eligible.has(f.path)).map((f) => [f.path, f.units.map((u) => ({ key: u.key, text: u.source }))]));
   let plan: Plan;
   if (version) {
-    plan = planUpdate(new Map([...from].filter(([f]) => takesPart(f)).map(([f, rows]) => [f, asMap(rows)])), state, current, counts);
+    const scripts = new Map(project.files.filter(isScript).map((f) => [f.path, f.envelope as LuaEnvelope]));
+    const oldText = new Map<string, Map<string, string>>();
+    for (const [f, old] of from) {
+      if (!takesPart(f)) continue;
+      const move = movedKeys(old, scripts.get(f));
+      oldText.set(f, asMap(old.rows.map((r) => ({ key: move(r.key), text: r.text }))));
+      const s = state.get(f);
+      if (s) state.set(f, new Map([...s].map(([key, w]) => [move(key), { ...w, key: move(key) }])));
+    }
+    plan = planUpdate(oldText, state, current, counts);
   } else {
     const work = new Map<string, WorkRow[]>();
     for (const [file, rows] of current) {
@@ -402,11 +432,24 @@ export async function firstImport(
  */
 export async function updateSource(fs: ProjectFs, project: Project, next: ReadFs): Promise<{ project: Project; report: UpdateReport }> {
   const { config } = project;
-  const oldText = new Map(project.files.map((f) => [f.path, new Map(f.units.map((u) => [u.key, u.source]))]));
-  const state = new Map(
-    project.files.map((f) => [f.path, new Map([...f.units.map(workRow), ...f.obsoleteWork].map((w) => [w.key, w]))]),
-  );
-  const nextText = await textsOf(next, config, '');
+  const old = (await filesOf(fs, config, sourceDir(config))).files;
+  const incomingFiles = await filesOf(next, config, '');
+  const kinds = scriptKinds(incomingFiles.read);
+  const oldText = new Map<string, Map<string, string>>();
+  const state = new Map<string, Map<string, WorkRow>>();
+  for (const f of project.files) {
+    const move = movedKeys(old.get(f.path), incomingFiles.files.get(f.path)?.script);
+    oldText.set(f.path, new Map(f.units.map((u) => [move(u.key), u.source])));
+    state.set(f.path, new Map([...f.units.map(workRow), ...f.obsoleteWork, ...f.hiddenWork].map((w) => [move(w.key), { ...w, key: move(w.key) }])));
+  }
+  // New strings that a script does not show are not rows to translate, so they are not counted.
+  const nextText = new Map<string, { key: string; text: string }[]>();
+  for (const [path, f] of incomingFiles.files) {
+    const kind = kinds.get(path);
+    const [before, work] = [oldText.get(path), state.get(path)];
+    const rows = kind ? f.rows.filter((r) => kind.get(r.key) === 'shown' || before?.has(r.key) || work?.has(r.key)) : f.rows;
+    if (!kind || rows.length > 0 || before) nextText.set(path, rows);
+  }
   const plan = planUpdate(oldText, state, nextText);
   const filesAdded = [...nextText.keys()].filter((f) => !oldText.has(f)).sort();
   const filesRemoved = [...oldText.keys()].filter((f) => !nextText.has(f)).sort();
