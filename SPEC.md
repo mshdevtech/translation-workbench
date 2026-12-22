@@ -252,7 +252,8 @@ Two views over one data model: Files for per-file work, Global queue for cross-f
 
 - **Help popups:** one shared tooltip for the whole app, grid cells included. It opens after about 700 ms, never over the element under the pointer (below it, else above, else beside it, with a gap), stays inside the window and wraps at about 320 px. Obvious menu items, toolbar buttons and navigation entries have no popup; their help text stays available to screen readers. A truncated cell shows its full text in a compact scrollable popup (about 360 px wide).
 - **Wrap text:** per column in the column menu, or for all columns; remembered per project and view. Rows grow to fit; heights are measured only for rows on screen.
-- **Cell editor:** the translation opens in a popup under the cell with the original and every reference that has text above the box. Enter saves and moves on, Shift+Enter starts a new line, Esc or a click outside cancels. Cancel is left of Save. The same editor serves text tables and Lua scripts.
+- **Cell editor:** the translation opens in a popup under the cell with the original and every reference that has text above the box. Enter saves and moves on, Shift+Enter starts a new line, Esc or a click outside cancels. Cancel is left of Save. The same editor serves text tables and Lua scripts. It shows the row's key and file, and what changed in the original when the previous text is known.
+- **Places of problems:** the grid, its tooltips, the diff view and the cell editor mark where a finding sits: missing codes in the original, extra or wrong ones in the translation. In the editor the marks follow the typing.
 - **Row menu** (right click): copy cell, row(s) as tab-separated text, key, original or a reference; paste the original or a reference into the translation (free); Translate from… (DeepL, below); the safe fixes; Mark reviewed; Reset row. Ctrl+C copies a dragged or Shift+clicked cell range, else the selected rows, else the cell. Every change to a translation, from the editor, the menu, fixes, drafts or bulk actions, is one step of a single undo list (Ctrl+Z, up to 100 steps per session).
 - **Translate from…:** for untranslated rows, from the row menu or a small button in an empty target cell. Input is the original or any reference the row has. It uses the DeepL module with its cache, caps and ledger; more than one row, or more than 200 billable characters, shows the cost and asks first. The result is a machine draft in the target. DeepL is never called without that click.
 - **Fix all…** (Check menu, QA view, row menu): a preview of every safe fix in the project, list or file, with a checkbox per row and per rule, counts, Select all and Select none; Apply selected is one undo step.
@@ -287,7 +288,7 @@ QA runs only on rows whose status is not `untranslated`, and an error blocks exp
 | Length above the configured ratio of source | warning |
 | Forbidden word from `style.yaml` | error |
 | Glossary term missing in target | warning |
-| Quote, dash, ellipsis or apostrophe style differs from `style.yaml` | warning |
+| Quote, dash, ellipsis or apostrophe style differs from `style.yaml` (dash: only when the original has a long dash) | warning |
 
 **Accepted findings.** The user can accept any finding except an empty target, from the QA panel or the row menu (one row or the selection, all rules or one). An accepted finding does not count and does not block export. It is stored in the work file as the flag `qa-ok:<rule>:<hash>`, where the hash covers what the rule found and the source text, so a changed source or a different finding asks again. Accepted findings have their own filter and can be taken back.
 

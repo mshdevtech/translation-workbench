@@ -5,6 +5,15 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 
 ---
 
+## 2026-12-22 · Findings show their place; the dash rule follows the original
+
+**Status: decided** (owner request).
+
+- **Dash.** The rule speaks only when the original has a long dash (– — ―, not a range of numbers). On MK1212 it gave 4,857 warnings, 3,357 of them on rows whose original has no dash at all.
+- **Marks.** `issueMarks` in core gives the ranges. Codes of both texts are lined up in order, so the pair that is really missing is marked. Findings without a place (length, glossary, same as the original) have no marks; accepted findings are not marked.
+- **In the editor's text box** the marks lie under the box, because a text box cannot colour its own text.
+- **Changes of the original** are shown in the editor from `prevSource`. For text taken from a published mod the old original is unknown, so only markup differences can be shown.
+
 ## 2026-12-22 · M9: scripts list only what the player sees
 
 **Status: decided** (owner request after a test in the game; changes the `lua` row of SPEC §5).

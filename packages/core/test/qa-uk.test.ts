@@ -64,7 +64,11 @@ describe('Ukrainian pack', () => {
 
   it('applies the sample style: quotes, dash and ellipsis', () => {
     expect(rules('He said "go"', 'Він сказав "йди"')).toEqual([['quotes', 'warning', { found: '"', expected: '«»' }]]);
-    expect(rules('Iron - men', 'Залізні - люди')).toEqual([['dash', 'warning', { found: '-', expected: '—' }]]);
+    expect(rules('Iron – men', 'Залізні - люди')).toEqual([['dash', 'warning', { found: '-', expected: '—' }]]);
+    expect(rules('Iron—men', 'Залізні - люди')).toEqual([['dash', 'warning', { found: '-', expected: '—' }]]);
+    // The original has no long dash (a range of years is not one): nothing to say.
+    expect(rules('Iron - men', 'Залізні - люди')).toEqual([]);
+    expect(rules('Iron men, 1212–1250', 'Це - залізні люди, 1212–1250')).toEqual([]);
     expect(rules('Wait', 'Чекай...')).toEqual([['ellipsis', 'warning', { expected: '…' }]]);
     expect(rules('well-known', 'добре-відомий')).toEqual([]);
   });

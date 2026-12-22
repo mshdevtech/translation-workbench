@@ -1098,7 +1098,7 @@
   "qa.rule.quotes": "Quotes",
   "help.qa.rule.quotes": "Quotation marks other than the project's style. Fix by hand: opening and closing marks must pair.",
   "qa.rule.dash": "Dash",
-  "help.qa.rule.dash": "A dash between spaces that is not the project's dash. Safe to replace.",
+  "help.qa.rule.dash": "The original has a long dash, and the translation has another dash than the project's. Safe to replace.",
   "qa.rule.ellipsis": "Ellipsis",
   "help.qa.rule.ellipsis": "Three dots instead of the ellipsis character, or the other way round, against the project's style. Safe to replace.",
   "qa.rule.apostrophe": "Apostrophe",
@@ -1471,5 +1471,10 @@
   "carry.run": "Take translations",
   "carry.running": "Reading…",
   "help.carry.run": "Fill this project from that folder. You can run it again safely.",
-  "carry.done": "Done. Translations taken: {taken}. To review, because the original changed: {review}. DeepL results added: {drafts}."
+  "carry.done": "Done. Translations taken: {taken}. To review, because the original changed: {review}. DeepL results added: {drafts}.",
+  "editor.copyKey": "Copy key",
+  "help.editor.copyKey": "Copies this row's key: the name the game uses for the text. The file is written under it.",
+  "editor.legend.error": "error: missing or extra here",
+  "editor.legend.warning": "warning",
+  "editor.legend.changed": "changed in the original (old words are crossed out)"
 }

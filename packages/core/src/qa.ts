@@ -90,6 +90,10 @@ const list = (xs: string[]) => (xs.length === 0 ? '—' : xs.join(' '));
 const QUOTES = '"“”„‟«»‹›';
 const DASHES = '-–—―';
 const APOSTROPHES = "'’ʼ‘";
+/** A dash standing between spaces, or at a line edge, in text with its markup blanked out. */
+export const DASH_BETWEEN_SPACES = /(?<=^|[\s\u0001])[-–—―](?=[\s\u0001]|$)/gu;
+/** A long dash that is not a range of numbers (1212–1250). */
+const LONG_DASH = /(?<!\d)[–—―]|[–—―](?!\d)/u;
 
 export const GENERIC_RULES: QaRule[] = [
   {
@@ -202,9 +206,11 @@ export const GENERIC_RULES: QaRule[] = [
     severity: 'warning',
     check(u, ctx) {
       const want = ctx.settings.dash;
-      if (!want) return [];
-      // A dash standing between spaces (or at a line edge); hyphens inside words are fine.
-      const found = [...plain(u.target).matchAll(/(?<=^|[\s\u0001])[-–—―](?=[\s\u0001]|$)/gu)].map((m) => m[0]).filter((c) => c !== want && DASHES.includes(c));
+      // Only when the original has a long dash (M9, owner's decision): many mods write " - "
+      // everywhere, and advice on each of those rows hides the findings that matter.
+      if (!want || !LONG_DASH.test(plain(u.source))) return [];
+      // Hyphens inside words are fine.
+      const found = [...plain(u.target).matchAll(DASH_BETWEEN_SPACES)].map((m) => m[0]).filter((c) => c !== want && DASHES.includes(c));
       return found.length > 0 ? [{ found: distinct(found), expected: want }] : [];
     },
   },

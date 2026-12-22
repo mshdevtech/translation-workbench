@@ -34,8 +34,8 @@ describe('safe QA fixes (M7 item 7)', () => {
 
   it('applies the pack style for ellipsis, dash and apostrophe, never inside markup', () => {
     expect(fixRule(unit('Wait...', 'Чекай...'), 'ellipsis', ctx)).toBe('Чекай…');
-    expect(fixRule(unit('A - b', 'А - б'), 'dash', ctx)).toBe('А — б');
-    expect(fixRule(unit('A - b', 'Слово-слово'), 'dash', ctx)).toBeUndefined();
+    expect(fixRule(unit('A – b', 'А - б'), 'dash', ctx)).toBe('А — б');
+    expect(fixRule(unit('A – b', 'Слово-слово'), 'dash', ctx)).toBeUndefined();
     expect(fixRule(unit("Don't", 'м’ясо'), 'apostrophe', ctx)).toBe("м'ясо");
     // A markup tag that contains "..." keeps it.
     expect(fixRule(unit('[[img:a...b]] Wait...', '[[img:a...b]] Чекай...'), 'ellipsis', ctx)).toBe('[[img:a...b]] Чекай…');
@@ -63,7 +63,7 @@ describe('safe QA fixes (M7 item 7)', () => {
   });
 
   it('fixes every fixable problem of a row in one go, and the row then passes those rules', () => {
-    const u = unit('Wait - now...', ' Чекай - зараз...  ');
+    const u = unit('Wait – now...', ' Чекай - зараз...  ');
     const r = fixRow(u, checkUnit(u, ctx), ctx)!;
     expect(r.target).toBe('Чекай — зараз…');
     expect(r.rules.sort()).toEqual(['dash', 'ellipsis', 'space-leading', 'space-trailing']);

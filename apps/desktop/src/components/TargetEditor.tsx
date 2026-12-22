@@ -2,14 +2,16 @@
 // references above the text box, and Save and Cancel. Enter saves, Shift+Enter starts a new line,
 // Esc cancels. Only Save (or Enter) writes: a click outside, another cell or a file switch cancels
 // the edit, so nothing is saved by accident. Used by every grid of rows, Lua scripts included.
-import { AUTO_LANG, type DeeplPlan, messageOf, type Unit } from '@tw/core';
+import { AUTO_LANG, checkUnit, type DeeplPlan, issueMarks, messageOf, type Unit, wordDiff } from '@tw/core';
 import { type CustomCellEditorProps, useGridCellEditor } from 'ag-grid-react';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Tip, useI18n } from '../i18n/index.tsx';
 import { editorKey, fromEditor, toEditor } from '../logic/editor.ts';
+import { toBox } from '../logic/marks.ts';
 import { MARGIN } from '../logic/placement.ts';
 import { useStore } from '../store.ts';
 import { closeTip } from '../tooltip.tsx';
+import { MarkedLines, MarkedUnderlay, markStyle } from './cells.tsx';
 import { ContextMenu } from './ContextMenu.tsx';
 import { copyText } from './gridCopy.ts';
 import { CONFIRM_CHARS } from './TranslateRows.tsx';
@@ -175,6 +177,31 @@ export function TargetEditor(props: CustomCellEditorProps<Unit, string, { editor
     setMenu({ at: { x: e.clientX, y: e.clientY }, whole, selected: window.getSelection()?.toString() ?? '' });
   };
   const ctx = props.context?.editor;
+
+  // Where the problems are (M9), for the text in the box as it is typed. Only findings with a place
+  // in the text are marked; accepted ones are not.
+  const qa = useStore((s) => s.qa?.ctx);
+  const marks = useMemo(() => {
+    const target = fromEditor(text);
+    if (!unit || !qa || target === '') return { source: [], target: [] };
+    const live: Unit = { ...unit, target, status: unit.status === 'untranslated' ? 'edited' : unit.status };
+    return issueMarks(live, checkUnit(live, qa));
+  }, [text, unit, qa]);
+  const mirror = useRef<HTMLDivElement>(null);
+  // The box scrolls while typing before the marks under it have the new text: line them up again after.
+  useLayoutEffect(() => {
+    if (mirror.current && area.current) mirror.current.scrollTop = area.current.scrollTop;
+  }, [text, marks]);
+  // What changed in the original since this translation was made; none when the old text is unknown.
+  const changes = useMemo(() => {
+    if (!unit?.prevSource || unit.prevSource === unit.source) return undefined;
+    let at = 0;
+    return wordDiff(unit.prevSource, unit.source).map((p) => {
+      const start = at;
+      if (p.op !== 'del') at += p.text.length;
+      return { ...p, start };
+    });
+  }, [unit]);
   const refs = (ctx?.refs ?? []).filter((r) => (unit?.refs[r.id] ?? '').trim() !== '');
 
   return (
@@ -194,11 +221,45 @@ export function TargetEditor(props: CustomCellEditorProps<Unit, string, { editor
       }}
     >
       {unit && (
+        <div className="mb-2 flex items-start gap-2 border-b border-slate-100 pb-2 text-[11px] text-slate-500">
+          <p className="min-w-0 flex-1 cursor-text select-text break-all">
+            <span className="font-mono text-slate-800" data-testid="editor-key">{unit.key}</span>
+            <br />
+            {unit.file}
+          </p>
+          <Tip text={t('help.editor.copyKey')}>
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => void copyText(unit.key)}
+              className="shrink-0 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 leading-4 text-slate-700 hover:bg-slate-100"
+            >
+              {t('editor.copyKey')}
+            </button>
+          </Tip>
+        </div>
+      )}
+      {unit && (
         <dl className="mb-2 max-h-48 space-y-1.5 overflow-y-auto text-xs">
           <div>
             <dt className="font-medium text-slate-500">{t('editor.original', { lang: ctx?.sourceLang ?? '' })}</dt>
             <dd tabIndex={-1} onContextMenu={onTextMenu(toEditor(unit.source))} className="cursor-text select-text whitespace-pre-wrap break-words text-slate-800 outline-none">
-              {toEditor(unit.source)}
+              {changes ? (
+                changes.map((p, i) =>
+                  p.op === 'del' ? (
+                    // Not part of the original any more: left out when the text is selected and copied.
+                    <del key={i} className="mr-0.5 select-none rounded-sm bg-slate-100 text-slate-500 decoration-slate-400">
+                      <MarkedLines text={p.text} marks={[]} />
+                    </del>
+                  ) : (
+                    <span key={i} className={p.op === 'add' ? 'rounded-sm bg-emerald-100 text-emerald-900' : ''}>
+                      <MarkedLines text={p.text} marks={marks.source.map((x) => ({ ...x, start: x.start - p.start, end: x.end - p.start })).filter((x) => x.end > 0 && x.start < p.text.length)} />
+                    </span>
+                  ),
+                )
+              ) : (
+                <MarkedLines text={unit.source} marks={marks.source} />
+              )}
             </dd>
           </div>
           {refs.map((r) => (
@@ -211,7 +272,35 @@ export function TargetEditor(props: CustomCellEditorProps<Unit, string, { editor
           ))}
         </dl>
       )}
+      {(changes || marks.source.length + marks.target.length > 0) && (
+        <p className="mb-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-600" data-testid="editor-legend">
+          {(['error', 'warning'] as const).map(
+            (s) =>
+              [...marks.source, ...marks.target].some((x) => x.severity === s) && (
+                <span key={s}>
+                  <span className={`${markStyle(s)} mr-1 inline-block h-2.5 w-3 align-middle`} />
+                  {t(`editor.legend.${s}`)}
+                </span>
+              ),
+          )}
+          {changes && (
+            <span>
+              <span className="mr-1 inline-block h-2.5 w-3 rounded-sm bg-emerald-100 align-middle ring-1 ring-emerald-300" />
+              {t('editor.legend.changed')}
+            </span>
+          )}
+        </p>
+      )}
       <Tip text={t('help.editor.text')} block quiet>
+        {/* A text box cannot colour its own text: the same text lies under it, with only the marks visible. */}
+        <div className="relative w-full">
+        <div
+          ref={mirror}
+          aria-hidden
+          className="pointer-events-none absolute inset-0 overflow-y-scroll whitespace-pre-wrap break-words rounded-md border border-transparent px-2 py-1.5 text-sm text-transparent"
+        >
+          <MarkedUnderlay text={text} marks={toBox(text, marks.target)} />
+        </div>
         <textarea
           ref={area}
           value={text}
@@ -234,8 +323,12 @@ export function TargetEditor(props: CustomCellEditorProps<Unit, string, { editor
             // Keep every other key (arrows, Home, Ctrl+A…) inside the text box.
             e.stopPropagation();
           }}
-          className="w-full resize-y rounded-md border border-slate-300 px-2 py-1.5 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+          onScroll={(e) => {
+            if (mirror.current) mirror.current.scrollTop = e.currentTarget.scrollTop;
+          }}
+          className="relative block w-full resize-y overflow-y-scroll whitespace-pre-wrap break-words rounded-md border border-slate-300 bg-transparent px-2 py-1.5 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
         />
+        </div>
       </Tip>
       <div className="mt-1.5 flex flex-wrap gap-1" role="toolbar" aria-label={t('editor.symbols')}>
         {SYMBOLS.map((sym) => (

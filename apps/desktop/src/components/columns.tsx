@@ -11,7 +11,7 @@ import { isStringList, loadPref, savePref } from '../logic/prefs.ts';
 import { type GridView, useUi, type WrapPref } from '../ui.ts';
 import { useStore } from '../store.ts';
 import { type ColumnTips, gridColumns } from '../tooltip.tsx';
-import { FullText, GlossaryList, glossaryHits, QaCell, SourceCell, StatusCell, TargetCell, TextCell } from './cells.tsx';
+import { FullText, GlossaryList, glossaryHits, marksOf, QaCell, SourceCell, StatusCell, TargetCell, TextCell } from './cells.tsx';
 import { renamedFrom } from './DiffPanel.tsx';
 import { TargetEditor } from './TargetEditor.tsx';
 import { isFuzzyFlag } from './filters.ts';
@@ -137,7 +137,7 @@ export function useUnitColumns(o: ColumnOptions): UnitCol[] {
           cell: (u, cut) => {
             const hits = glossaryHits(useStore.getState().qa?.ctx.glossary, u).source;
             if (!cut && hits.length === 0) return undefined;
-            return { content: <>{cut && <FullText text={u.source} />}<GlossaryList hits={hits} /></> };
+            return { content: <>{cut && <FullText text={u.source} marks={marksOf(u).source} />}<GlossaryList hits={hits} /></> };
           },
         },
       },
@@ -173,7 +173,7 @@ export function useUnitColumns(o: ColumnOptions): UnitCol[] {
           useStore.getState().changeRows('edit', [{ file: p.data.file, unit: p.data, next }]);
           return true;
         },
-        tips: { cell: (u, cut) => (cut ? { content: u.target ? <FullText text={u.target} /> : <FullText text={u.source} ghost /> } : undefined) },
+        tips: { cell: (u, cut) => (cut ? { content: u.target ? <FullText text={u.target} marks={marksOf(u).target} /> : <FullText text={u.source} ghost /> } : undefined) },
         flex: 1.4,
         minWidth: 200,
       },

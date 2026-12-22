@@ -2,7 +2,7 @@
 // Also used for M3 fuzzy proposals (the matched source is shown in the TM panel below).
 import { type Unit, wordDiff } from '@tw/core';
 import { PanelHelp, Rich, Tip, useI18n } from '../i18n/index.tsx';
-import { GameText, GlossaryText, glossaryHits, StatusChip, useGlossary } from './cells.tsx';
+import { GameText, GlossaryText, glossaryHits, StatusChip, useGlossary, useMarks } from './cells.tsx';
 
 export function renamedFrom(u: Unit): string | undefined {
   return u.flags.find((f) => f.startsWith('key-renamed:'))?.slice('key-renamed:'.length);
@@ -12,6 +12,7 @@ export function DiffPanel({ unit, onAccept }: { unit: Unit; onAccept: () => void
   const t = useI18n((s) => s.t);
   const glossary = useGlossary();
   const hits = glossaryHits(glossary, unit);
+  const marks = useMarks(unit);
   const oldKey = renamedFrom(unit);
   const whitespace = unit.flags.includes('source-whitespace');
   const outside = unit.flags.includes('source-changed');
@@ -47,7 +48,7 @@ export function DiffPanel({ unit, onAccept }: { unit: Unit; onAccept: () => void
           <p className="text-[11px] font-medium uppercase tracking-wide text-slate-500">{parts.length > 0 ? t('diff.sourcePrevNew') : t('diff.source')}</p>
           <p className="mt-1 rounded-md bg-white p-2 leading-relaxed ring-1 ring-slate-200" data-testid="word-diff">
             {parts.length === 0 ? (
-              <GlossaryText text={unit.source} hits={hits.source} side="source" />
+              <GlossaryText text={unit.source} hits={hits.source} side="source" marks={marks.source} />
             ) : (
               parts.map((p, i) =>
                 p.op === 'same' ? (
@@ -68,7 +69,7 @@ export function DiffPanel({ unit, onAccept }: { unit: Unit; onAccept: () => void
         <div>
           <p className="text-[11px] font-medium uppercase tracking-wide text-slate-500">{t('diff.target')}</p>
           <p className="mt-1 rounded-md bg-white p-2 leading-relaxed ring-1 ring-slate-200">
-            {unit.target ? <GlossaryText text={unit.target} hits={hits.target} side="target" /> : <span className="italic text-slate-400">{t('diff.empty')}</span>}
+            {unit.target ? <GlossaryText text={unit.target} hits={hits.target} side="target" marks={marks.target} /> : <span className="italic text-slate-400">{t('diff.empty')}</span>}
           </p>
         </div>
       </div>
