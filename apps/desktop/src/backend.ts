@@ -2,7 +2,7 @@
 // In a plain browser during development: the dev server's /__tw endpoints (dev-fs-plugin.ts).
 // Both give core the same ProjectFs, so the UI and core code paths are identical.
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import { type ByteSource, CoreError, type DeeplRequest, type DeeplTransport, deeplHttpTransport, type ProjectFs, type ReadFs } from '@tw/core';
+import { type ByteSource, CoreError, type DeeplRequest, type DeeplTransport, deeplHttpTransport, type InstalledPack, type ProjectFs, type ReadFs } from '@tw/core';
 import { i18n } from './i18n/index.tsx';
 
 export interface Backend {
@@ -19,6 +19,9 @@ export interface Backend {
   createProject(path: string): Promise<{ root: string; fs: ProjectFs }>;
   /** Asks the user for any folder (the New project form). Null when cancelled or not available. */
   pickAnyFolder(title: string): Promise<string | null>;
+  /** Steam's manifests of the installed games that use packs, and the packs of one game with the files that describe them (M9 step 3). */
+  steamGames(): Promise<string[]>;
+  steamPacks(appId: string, folder: string): Promise<InstalledPacks>;
   /** Asks for one or more packs (M9). Empty when cancelled or not available. */
   pickPacks(title: string, multiple: boolean): Promise<string[]>;
   /** Opens an installed pack for reading, by its place in project.yaml. */
@@ -31,6 +34,12 @@ export interface Backend {
     save(key: string): Promise<void>;
     clear(): Promise<void>;
   };
+}
+
+export interface InstalledPacks {
+  workshop: string;
+  launcher: string[];
+  packs: InstalledPack[];
 }
 
 export interface DeeplKeyStatus {
@@ -108,6 +117,8 @@ const tauriBackend: Backend = {
     }
   },
   pickAnyFolder: (title) => pickFolder(title),
+  steamGames: () => invoke<string[]>('steam_games'),
+  steamPacks: (appId, folder) => invoke<InstalledPacks>('steam_packs', { appId, folder }),
   async pickPacks(title, multiple) {
     const { open } = await import('@tauri-apps/plugin-dialog');
     const picked = await open({ multiple, title, filters: [{ name: 'Total War', extensions: ['pack'] }] });
@@ -194,6 +205,8 @@ const devBackend: Backend = {
   },
   // The browser preview cannot show a folder dialog: paths are typed into the form.
   pickAnyFolder: async () => null,
+  steamGames: async () => (await (await ok(await fetch('/__tw/steam-games'))).json()) as string[],
+  steamPacks: async (appId, folder) => (await (await ok(await fetch(`/__tw/steam-packs?${q('app', appId)}&${q('folder', folder)}`))).json()) as InstalledPacks,
   pickPacks: async () => [],
   async openPack(place) {
     const res = await fetch(`/__tw/pack-size?${q('place', place)}`);

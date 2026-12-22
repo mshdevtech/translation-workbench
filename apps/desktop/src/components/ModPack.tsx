@@ -2,74 +2,32 @@
 // existing translation once, then build the finished translation mod with one button.
 import { packFileName, type Project } from '@tw/core';
 import { useState } from 'react';
-import { backend } from '../backend.ts';
 import { PanelHelp, Rich, Tip, useI18n } from '../i18n/index.tsx';
+import { fromPacks, toPacks } from '../logic/mods.ts';
 import { useStore } from '../store.ts';
+import { ModPicker } from './ModPicker.tsx';
+import { ModUpdates } from './ModUpdates.tsx';
 
-const field = 'w-full rounded-md border border-slate-300 px-2.5 py-1 text-sm font-normal outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100';
 const plain = 'shrink-0 self-start rounded-md bg-white px-3 py-1 text-sm font-medium text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50 disabled:opacity-50';
 const primary = 'rounded-md bg-blue-600 px-4 py-1.5 font-medium text-white shadow-sm hover:bg-blue-700 disabled:opacity-50';
 
-const linesOf = (text: string) => text.split('\n').map((l) => l.trim()).filter((l) => l !== '');
+const FORM_ROLES = ['source', 'target'] as const;
 
 function ConnectForm({ project, onDone }: { project: Project; onDone: (() => void) | undefined }) {
   const t = useI18n((s) => s.t);
   const { modBusy, runConnect } = useStore();
-  const packs = project.config.packs;
-  const [source, setSource] = useState((packs?.source ?? []).join('\n'));
-  const [target, setTarget] = useState(packs?.target ?? '');
-  const canPick = backend.kind === 'tauri';
-  const list = linesOf(source);
+  const old = project.config.packs;
+  const [choices, setChoices] = useState(() => fromPacks(old));
+  const { packs } = toPacks(choices);
   const connect = async () => {
-    const config = { source: list, references: packs?.references ?? {}, ...(target.trim() ? { target: target.trim() } : {}) };
-    if (await runConnect(config)) onDone?.();
+    if (await runConnect({ ...packs, references: old?.references ?? {} })) onDone?.();
   };
   return (
     <div className="space-y-3">
-      <label className="block text-xs font-medium text-slate-700">
-        {t('mod.source')}
-        <span className="mt-1 flex gap-2">
-          <span className="min-w-0 flex-1">
-            <Tip text={t('help.mod.source')} block>
-              <textarea value={source} onChange={(e) => setSource(e.target.value)} rows={4} wrap="off" spellCheck={false} placeholder={t('mod.sourcePlaceholder')} className={field} />
-            </Tip>
-          </span>
-          {canPick && (
-            <Tip text={t('help.mod.addPacks')} align="end">
-              <button type="button" className={plain} onClick={async () => setSource([...new Set([...list, ...(await backend.pickPacks(t('mod.source'), true))])].join('\n'))}>
-                {t('mod.addPacks')}
-              </button>
-            </Tip>
-          )}
-        </span>
-      </label>
-      <label className="block text-xs font-medium text-slate-700">
-        {t('mod.target')} <span className="font-normal text-slate-400">{t('newProject.optional')}</span>
-        <span className="mt-1 flex gap-2">
-          <span className="min-w-0 flex-1">
-            <Tip text={t('help.mod.target')} block>
-              <input value={target} onChange={(e) => setTarget(e.target.value)} spellCheck={false} placeholder={t('mod.targetPlaceholder')} className={field} />
-            </Tip>
-          </span>
-          {canPick && (
-            <Tip text={t('help.mod.choosePack')} align="end">
-              <button
-                type="button"
-                className={plain}
-                onClick={async () => {
-                  const [picked] = await backend.pickPacks(t('mod.target'), false);
-                  if (picked) setTarget(picked);
-                }}
-              >
-                {t('newProject.choose')}
-              </button>
-            </Tip>
-          )}
-        </span>
-      </label>
+      <ModPicker choices={choices} onChange={setChoices} roles={FORM_ROLES} />
       <div className="flex gap-2">
         <Tip text={t('help.mod.connect')}>
-          <button type="button" className={primary} disabled={modBusy !== undefined || list.length === 0} onClick={() => void connect()}>
+          <button type="button" className={primary} disabled={modBusy !== undefined || packs.source.length === 0} onClick={() => void connect()}>
             {modBusy === 'connect' ? t('mod.connecting') : t('mod.connect')}
           </button>
         </Tip>
@@ -93,7 +51,7 @@ export function ModPack({ project, onShowErrors }: { project: Project; onShowErr
   const packs = project.config.packs;
   const filled = connected?.imported;
   return (
-    <section className="mx-auto max-w-2xl space-y-3 rounded-xl bg-white p-5 text-sm shadow-sm ring-1 ring-slate-200" aria-label={t('mod.title')}>
+    <section className="mx-auto max-w-4xl space-y-3 rounded-xl bg-white p-5 text-sm shadow-sm ring-1 ring-slate-200" aria-label={t('mod.title')}>
       {/* The project is replaced when connecting ends, so nothing may be edited meanwhile. */}
       {modBusy === 'connect' && <div className="fixed inset-0 z-50 cursor-wait bg-slate-900/10" />}
       <div className="flex items-center gap-2">
@@ -117,6 +75,7 @@ export function ModPack({ project, onShowErrors }: { project: Project; onShowErr
               <dd className="inline">{packs.target === undefined ? t('mod.scratch') : packFileName(packs.target)}</dd>
             </div>
           </dl>
+          <ModUpdates packs={packs} />
           <div className="flex items-center gap-2">
             <Tip text={t('help.mod.build')}>
               <button type="button" className={primary} disabled={modBusy !== undefined} onClick={() => void runBuild()}>

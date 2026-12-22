@@ -3,56 +3,12 @@
 // Language codes are typed by the user (owner decision: no guessing).
 import { type CoreMessage, EMPTY_POLICIES, type EmptyPolicy } from '@tw/core';
 import { useState } from 'react';
-import { backend } from '../backend.ts';
 import { PanelHelp, Tip, useI18n } from '../i18n/index.tsx';
 import { type NewProjectProgress, useStore } from '../store.ts';
+import { FolderField, input, LangField, small } from './fields.tsx';
+import { NewModProject } from './NewModProject.tsx';
 
-const input = 'w-full rounded-md border border-slate-300 px-2.5 py-1 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100';
-const small = 'rounded-md border border-slate-300 px-2 py-1 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100';
-
-/** A folder path: typed, or chosen with the system dialog in the desktop app. */
-function FolderField({ label, help, value, onChange, optional = false }: { label: string; help: string; value: string; onChange: (v: string) => void; optional?: boolean }) {
-  const t = useI18n((s) => s.t);
-  return (
-    <label className="block text-xs font-medium text-slate-700">
-      {label}
-      {optional && <span className="ml-1 font-normal text-slate-400">{t('newProject.optional')}</span>}
-      <span className="mt-1 flex gap-2">
-        <Tip text={help} block>
-          <input value={value} onChange={(e) => onChange(e.target.value)} placeholder={t('newProject.pathPlaceholder')} className={`${input} font-normal`} />
-        </Tip>
-        {backend.kind === 'tauri' && (
-          <Tip text={t('help.newProject.choose')} align="end">
-            <button
-              type="button"
-              onClick={async () => {
-                const picked = await backend.pickAnyFolder(label);
-                if (picked) onChange(picked);
-              }}
-              className="shrink-0 rounded-md bg-white px-3 py-1 text-sm font-medium text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50"
-            >
-              {t('newProject.choose')}
-            </button>
-          </Tip>
-        )}
-      </span>
-    </label>
-  );
-}
-
-function LangField({ label, help, value, onChange }: { label: string; help: string; value: string; onChange: (v: string) => void }) {
-  const t = useI18n((s) => s.t);
-  return (
-    <label className="block text-xs font-medium text-slate-700">
-      {label}
-      <Tip text={help} block>
-        <input value={value} onChange={(e) => onChange(e.target.value.trim())} placeholder={t('newProject.langPlaceholder')} className={`mt-1 w-24 ${small} font-normal`} />
-      </Tip>
-    </label>
-  );
-}
-
-export function NewProject({ onCancel }: { onCancel: () => void }) {
+function NewFolderProject({ onCancel }: { onCancel: () => void }) {
   const { t, m, n } = useI18n();
   const createNew = useStore((s) => s.createNew);
   const [folder, setFolder] = useState('');
@@ -101,12 +57,8 @@ export function NewProject({ onCancel }: { onCancel: () => void }) {
   const ready = folder.trim() && sourceDir.trim() && source && target && game.trim();
 
   return (
-    <section aria-label={t('newProject.title')} className="mt-5 border-t border-slate-200 pt-4">
-      <h2 className="flex items-center gap-1.5 text-base font-semibold text-slate-900">
-        {t('newProject.title')}
-        <PanelHelp text={t('help.newProject.panel')} label={t('common.whatIsThis')} />
-      </h2>
-      <p className="mt-1 text-xs text-slate-600">{t('newProject.intro')}</p>
+    <div>
+      <p className="text-xs text-slate-600">{t('newProject.intro')}</p>
       <div className="mt-3 space-y-3">
         <FolderField label={t('newProject.folder')} help={t('help.newProject.folder')} value={folder} onChange={setFolderAndName} />
         <label className="block text-xs font-medium text-slate-700">
@@ -231,6 +183,37 @@ export function NewProject({ onCancel }: { onCancel: () => void }) {
           </button>
         </Tip>
       </div>
+    </div>
+  );
+}
+
+const MODES = ['mods', 'folders'] as const;
+
+/** The form on the start screen: from installed mods, or from folders with game text. */
+export function NewProject({ onCancel }: { onCancel: () => void }) {
+  const { t } = useI18n();
+  const [mode, setMode] = useState<(typeof MODES)[number]>('mods');
+  return (
+    <section aria-label={t('newProject.title')} className="mt-5 border-t border-slate-200 pt-4">
+      <h2 className="flex items-center gap-1.5 text-base font-semibold text-slate-900">
+        {t('newProject.title')}
+        <PanelHelp text={t(mode === 'mods' ? 'help.modProject.panel' : 'help.newProject.panel')} label={t('common.whatIsThis')} />
+      </h2>
+      <div className="my-3 flex gap-1" role="group" aria-label={t('modProject.from')}>
+        {MODES.map((x) => (
+          <Tip key={x} text={t(`help.modProject.from.${x}`)}>
+            <button
+              type="button"
+              aria-pressed={mode === x}
+              onClick={() => setMode(x)}
+              className={`rounded-md px-3 py-1 text-sm font-medium ring-1 ring-inset ${mode === x ? 'bg-blue-50 text-blue-800 ring-blue-300' : 'bg-white text-slate-700 ring-slate-300 hover:bg-slate-50'}`}
+            >
+              {t(`modProject.from.${x}`)}
+            </button>
+          </Tip>
+        ))}
+      </div>
+      {mode === 'mods' ? <NewModProject onCancel={onCancel} /> : <NewFolderProject onCancel={onCancel} />}
     </section>
   );
 }

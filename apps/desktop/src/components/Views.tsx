@@ -13,6 +13,7 @@ import { useStore } from '../store.ts';
 import { agLocaleText } from './agLocale.ts';
 import { gridTheme } from './gridTheme.ts';
 import { ModPack } from './ModPack.tsx';
+import { ModUpdates } from './ModUpdates.tsx';
 import { SettingsBody } from './Settings.tsx';
 
 const STATE_STYLE: Record<Step['state'], string> = {
@@ -56,6 +57,11 @@ export function HomeView({ project, onStep }: { project: Project; onStep: (id: S
 
   return (
     <div className="h-full overflow-y-auto bg-slate-50 p-6">
+      {project.config.packs && (
+        <div className="mx-auto mb-4 max-w-3xl empty:hidden">
+          <ModUpdates packs={project.config.packs} quiet />
+        </div>
+      )}
       <section className="mx-auto max-w-3xl rounded-xl bg-white p-5 shadow-sm ring-1 ring-slate-200" aria-label={t('home.checklist')}>
         <div className="flex items-center gap-2">
           <h2 className="text-base font-semibold text-slate-900">{t('home.checklist')}</h2>

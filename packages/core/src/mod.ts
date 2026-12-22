@@ -1,16 +1,17 @@
 // Mods in, mod out (SPEC §4 "Mods", M9 step 2): fill a project from the packs of the original mod
 // and of an existing translation, and build the translation mod. Packs are only read.
 import { luaAdapter } from './adapters/lua.ts';
-import type { PacksConfig, ProjectConfig } from './config.ts';
-import { EXPORT_DIR, sourceDir } from './config.ts';
+import type { FolderConfig, PacksConfig, ProjectConfig } from './config.ts';
+import { EXPORT_DIR, refDir, sourceDir } from './config.ts';
 import { assertExportable, exportOptions, exportRows } from './export.ts';
-import { joinPath, type ProjectFs } from './fs.ts';
+import { joinPath, type ProjectFs, type ReadFs } from './fs.ts';
 import { isLocPath, locToTsv, readLoc, writeLoc } from './loc.ts';
-import { CoreError } from './messages.ts';
+import { CoreError, type CoreMessage } from './messages.ts';
 import type { SourceRow } from './model.ts';
+import { detectFolders, NEW_PROJECT_FILES, type NewProjectOptions, newProjectYaml, validateNewProject } from './newproject.ts';
 import { buildPack, type ByteSource, type PackFile, type PackFileData, packPathKey, readPackFile, readPackIndex } from './pack.ts';
 import { adapterFor, loadProject, type Project, type ProjectFile } from './project.ts';
-import { filesForFirstImport, firstImport, type ImportReport } from './update.ts';
+import { filesForFirstImport, firstImport, type ImportReport, type UpdateReport, updateSource } from './update.ts';
 
 /** Files of the translation mod that the app does not translate (§4). */
 export const KEPT_DIR = 'pack';
@@ -69,8 +70,10 @@ interface TextFile {
   rows: number;
 }
 
+type Folders = Pick<ProjectConfig, 'folders'>;
+
 /** The text files of one pack that the project's `folders` cover. */
-async function textFiles(config: ProjectConfig, src: ByteSource, files: readonly PackFile[]): Promise<TextFile[]> {
+async function textFiles(config: Folders, src: ByteSource, files: readonly PackFile[]): Promise<TextFile[]> {
   const out: TextFile[] = [];
   for (const f of files) {
     const path = projectPath(f.path);
@@ -78,6 +81,16 @@ async function textFiles(config: ProjectConfig, src: ByteSource, files: readonly
     const bytes = await readPackFile(src, f);
     if (isLocPath(f.path)) out.push({ path, bytes: locToTsv(f.path, bytes), rows: readLoc(bytes).length });
     else out.push({ path, bytes, rows: luaAdapter.read(bytes).rows.length });
+  }
+  return out;
+}
+
+/** The text of several packs by path key: a later pack replaces a file of the same path. */
+async function textOfPacks(config: Folders, places: readonly string[], open: OpenPack): Promise<Map<string, TextFile>> {
+  const out = new Map<string, TextFile>();
+  for (const place of places) {
+    const src = await open(place);
+    for (const f of await textFiles(config, src, (await readPackIndex(src)).files)) out.set(packPathKey(f.path), f);
   }
   return out;
 }
@@ -104,12 +117,7 @@ export interface ConnectReport {
  */
 export async function connectPacks(fs: ProjectFs, project: Project, packs: PacksConfig, open: OpenPack): Promise<{ project: Project; report: ConnectReport }> {
   const { config } = project;
-  const source = new Map<string, TextFile>();
-  for (const place of packs.source) {
-    const src = await open(place);
-    for (const f of await textFiles(config, src, (await readPackIndex(src)).files)) source.set(packPathKey(f.path), f);
-  }
-
+  const source = await textOfPacks(config, packs.source, open);
   const dir = sourceDir(config);
   const have = new Map((await fs.list(dir)).map((p) => [packPathKey(p), p]));
   const report: ConnectReport = { added: [], addedRows: 0, changed: [], kept: [], imported: undefined };
@@ -166,6 +174,77 @@ export async function connectPacks(fs: ProjectFs, project: Project, packs: Packs
     }
   }
   return { project: next, report };
+}
+
+/**
+ * Several packs of one original in the order the game uses: a pack whose name sorts first wins, so
+ * it comes last here. The game's own packs come first.
+ */
+export function packOrder(places: readonly string[]): string[] {
+  const key = (p: string) => packFileName(p).toLowerCase();
+  return [...places].sort((a, b) => Number(b.startsWith('data:')) - Number(a.startsWith('data:')) || (key(a) < key(b) ? 1 : -1));
+}
+
+/** The folders of the text files in these packs, as project.yaml lists them. */
+async function foldersOf(places: readonly string[], open: OpenPack): Promise<FolderConfig[]> {
+  const paths: string[] = [];
+  for (const place of places) for (const f of (await readPackIndex(await open(place))).files) if (isLocPath(f.path) || luaAdapter.detect(f.path)) paths.push(projectPath(f.path));
+  return detectFolders(paths);
+}
+
+export interface ModProjectOptions extends Omit<NewProjectOptions, 'folders' | 'base'> {
+  packs: PacksConfig;
+}
+
+/** Checks a new project made from mods; the folders are read from the packs. */
+export async function planModProject(o: ModProjectOptions, open: OpenPack): Promise<{ options: NewProjectOptions; problems: CoreMessage[] }> {
+  const options: NewProjectOptions = { ...o, base: undefined, folders: await foldersOf(o.packs.source, open) };
+  return { options, problems: validateNewProject(options) };
+}
+
+/**
+ * Fills an empty folder with a new project made from installed mods: the original's text, the
+ * references, and the existing translation with its other files.
+ */
+export async function createModProject(fs: ProjectFs, options: NewProjectOptions, packs: PacksConfig, open: OpenPack): Promise<{ project: Project; report: ConnectReport }> {
+  const files = new Map<string, Uint8Array>();
+  const add = async (dir: string, places: readonly string[]) => {
+    for (const f of (await textOfPacks(options, places, open)).values()) if (f.rows > 0) files.set(joinPath(dir, f.path), f.bytes);
+  };
+  await add(`sources/${options.source}`, packs.source);
+  if (files.size === 0) throw new CoreError('mod.noText', {}, 'the chosen packs hold no text');
+  for (const [id, places] of Object.entries(packs.references)) await add(refDir(id), places);
+  for (const [path, bytes] of files) await fs.write(path, bytes);
+  const enc = new TextEncoder();
+  for (const [path, text] of Object.entries(NEW_PROJECT_FILES)) await fs.write(path, enc.encode(text));
+  await fs.write('project.yaml', enc.encode(newProjectYaml(options)));
+  return connectPacks(fs, await loadProject(fs), packs, open);
+}
+
+/** Takes the installed version of the original (§10 update) and of the references into the project. */
+export async function updateFromPacks(fs: ProjectFs, project: Project, open: OpenPack): Promise<{ project: Project; report: UpdateReport }> {
+  const { config } = project;
+  const { packs } = config;
+  if (!packs) throw new CoreError('mod.notConnected', {}, 'the project has no packs');
+  const have = new Map((await fs.list(sourceDir(config))).map((p) => [packPathKey(p), p]));
+  const files = new Map<string, Uint8Array>();
+  for (const [key, f] of await textOfPacks(config, packs.source, open)) {
+    if (f.rows > 0 || have.has(key)) files.set(have.get(key) ?? f.path, f.bytes);
+  }
+  if (files.size === 0) throw new CoreError('mod.noText', {}, 'the chosen packs hold no text');
+  const refs: { dir: string; files: Map<string, Uint8Array> }[] = [];
+  for (const [id, places] of Object.entries(packs.references)) {
+    const text = [...(await textOfPacks(config, places, open)).values()].filter((f) => f.rows > 0);
+    if (text.length > 0) refs.push({ dir: refDir(id), files: new Map(text.map((f) => [f.path, f.bytes])) });
+  }
+  // Everything is read; now write. The references go first, so the project loads with them.
+  for (const ref of refs) {
+    const keep = new Set([...ref.files.keys()].map(packPathKey));
+    for (const [path, bytes] of ref.files) await fs.write(joinPath(ref.dir, path), bytes);
+    for (const p of await fs.list(ref.dir)) if (!keep.has(packPathKey(p))) await fs.remove(joinPath(ref.dir, p));
+  }
+  const next: ReadFs = { list: async () => [...files.keys()], read: async (p) => files.get(p)! };
+  return updateSource(fs, project, next);
 }
 
 export interface BuildSummary {

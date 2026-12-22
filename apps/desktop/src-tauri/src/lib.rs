@@ -190,12 +190,18 @@ fn steam_dir() -> Option<PathBuf> {
     }
 }
 
-/// The library folders named in Steam's libraryfolders.vdf (`"path"  "D:\\Games"`).
-fn library_paths(vdf: &str) -> Vec<PathBuf> {
-    vdf.lines()
-        .filter_map(|l| l.trim().strip_prefix("\"path\"")?.trim().strip_prefix('"')?.strip_suffix('"'))
-        .map(|p| PathBuf::from(p.replace("\\\\", "\\")))
+/// Every value of a key in Valve's text format, such as `"path"  "D:\\Games"`.
+fn vdf_values(text: &str, key: &str) -> Vec<String> {
+    let quoted = format!("\"{key}\"");
+    text.lines()
+        .filter_map(|l| l.trim().strip_prefix(quoted.as_str())?.trim().strip_prefix('"')?.strip_suffix('"'))
+        .map(|v| v.replace("\\\\", "\\"))
         .collect()
+}
+
+/// The library folders named in Steam's libraryfolders.vdf.
+fn library_paths(vdf: &str) -> Vec<PathBuf> {
+    vdf_values(vdf, "path").into_iter().map(PathBuf::from).collect()
 }
 
 fn steam_libraries() -> Vec<PathBuf> {
@@ -243,6 +249,99 @@ fn find_pack(place: &str, libraries: &[PathBuf]) -> Result<PathBuf, String> {
 fn pack_size(place: String) -> Result<u64, String> {
     let path = find_pack(&place, &steam_libraries())?;
     fs::metadata(&path).map(|m| m.len()).map_err(|e| format!("{place}: {e}"))
+}
+
+fn files_in(dir: &Path) -> Vec<PathBuf> {
+    fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_file()).collect()
+}
+
+fn is_pack(p: &Path) -> bool {
+    p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pack"))
+}
+
+/// The Steam manifests of the installed games that keep their files in packs.
+fn games_with_packs(libraries: &[PathBuf]) -> Vec<String> {
+    let mut out = Vec::new();
+    for lib in libraries {
+        let apps = lib.join("steamapps");
+        for file in files_in(&apps) {
+            let name = file.file_name().unwrap_or_default().to_string_lossy().to_string();
+            if !(name.starts_with("appmanifest_") && name.ends_with(".acf")) {
+                continue;
+            }
+            let Ok(text) = fs::read_to_string(&file) else { continue };
+            let Some(folder) = vdf_values(&text, "installdir").into_iter().next() else { continue };
+            let Ok(dir) = join_safe(apps.join("common"), &folder) else { continue };
+            if !out.contains(&text) && files_in(&dir.join("data")).iter().any(|p| is_pack(p)) {
+                out.push(text);
+            }
+        }
+    }
+    out
+}
+
+#[derive(serde::Serialize)]
+struct InstalledPack {
+    place: String,
+    size: u64,
+    modified: u64,
+}
+
+#[derive(serde::Serialize)]
+struct InstalledPacks {
+    /// Steam's appworkshop_<id>.acf: when each item was updated.
+    workshop: String,
+    /// The game launcher's list of mods with their titles.
+    launcher: Vec<String>,
+    packs: Vec<InstalledPack>,
+}
+
+fn pack_entry(kind: &str, folder: &str, path: &Path) -> Option<InstalledPack> {
+    let meta = fs::metadata(path).ok()?;
+    let modified = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+    Some(InstalledPack { place: format!("{kind}:{folder}/{}", path.file_name()?.to_string_lossy()), size: meta.len(), modified })
+}
+
+/// The packs of one game: those in its data folder and those of its Workshop items.
+fn packs_of(libraries: &[PathBuf], app_id: &str, folder: &str) -> Result<InstalledPacks, String> {
+    if app_id.is_empty() || !app_id.chars().all(|c| c.is_ascii_digit()) {
+        return Err(format!("not a Steam app id: {app_id}"));
+    }
+    let mut out = InstalledPacks { workshop: String::new(), launcher: Vec::new(), packs: Vec::new() };
+    for lib in libraries {
+        let apps = lib.join("steamapps");
+        if out.workshop.is_empty() {
+            out.workshop = fs::read_to_string(apps.join(format!("workshop/appworkshop_{app_id}.acf"))).unwrap_or_default();
+        }
+        let data = join_safe(apps.join("common"), folder)?.join("data");
+        out.packs.extend(files_in(&data).iter().filter(|p| is_pack(p)).filter_map(|p| pack_entry("data", folder, p)));
+        for item in fs::read_dir(apps.join("workshop/content").join(app_id)).into_iter().flatten().flatten() {
+            let id = item.file_name().to_string_lossy().to_string();
+            out.packs.extend(files_in(&item.path()).iter().filter(|p| is_pack(p)).filter_map(|p| pack_entry("workshop", &id, p)));
+        }
+    }
+    // The main library is also named in libraryfolders.vdf, so it is seen twice.
+    out.packs.sort_by(|a, b| a.place.cmp(&b.place));
+    out.packs.dedup_by(|a, b| a.place == b.place);
+    Ok(out)
+}
+
+#[tauri::command(async)]
+fn steam_games() -> Vec<String> {
+    games_with_packs(&steam_libraries())
+}
+
+#[tauri::command(async)]
+fn steam_packs(app_id: String, folder: String) -> Result<InstalledPacks, String> {
+    let mut out = packs_of(&steam_libraries(), &app_id, &folder)?;
+    if let Some(data) = std::env::var_os("APPDATA") {
+        out.launcher = files_in(&PathBuf::from(data).join("The Creative Assembly/Launcher"))
+            .iter()
+            .filter(|p| p.to_string_lossy().ends_with("-moddata.dat"))
+            .filter_map(|p| fs::read_to_string(p).ok())
+            .collect();
+    }
+    Ok(out)
 }
 
 fn read_range(path: &Path, offset: u64, length: u64) -> std::io::Result<Vec<u8>> {
@@ -544,6 +643,45 @@ mod tests {
         fs::remove_dir_all(&base).unwrap();
     }
 
+    /// Reads this computer's own Steam: `cargo test --lib -- --ignored --nocapture real_steam`.
+    #[test]
+    #[ignore]
+    fn real_steam_is_found() {
+        let games = steam_games();
+        assert!(!games.is_empty());
+        for g in &games {
+            let one = |k| vdf_values(g, k).into_iter().next().unwrap();
+            let found = steam_packs(one("appid"), one("installdir")).unwrap();
+            println!("{}: {} packs, {} launcher lists", one("name"), found.packs.len(), found.launcher.len());
+            assert!(found.packs.iter().all(|p| pack_size(p.place.clone()).is_ok_and(|s| s == p.size)));
+        }
+    }
+
+    #[test]
+    fn installed_games_and_their_packs_are_listed() {
+        let base = std::env::temp_dir().join(format!("tw-steam-{}", std::process::id()));
+        let apps = base.join("steamapps");
+        for dir in ["workshop/content/325610/42", "common/Some Game/data", "common/Other/data"] {
+            fs::create_dir_all(apps.join(dir)).unwrap();
+        }
+        let manifest = "\"AppState\"\n{\n\t\"installdir\"\t\t\"Some Game\"\n}\n";
+        fs::write(apps.join("appmanifest_325610.acf"), manifest).unwrap();
+        fs::write(apps.join("appmanifest_1.acf"), manifest.replace("Some Game", "Other")).unwrap();
+        fs::write(apps.join("workshop/appworkshop_325610.acf"), "acf").unwrap();
+        fs::write(apps.join("workshop/content/325610/42/mod.pack"), b"123").unwrap();
+        fs::write(apps.join("workshop/content/325610/42/mod.png"), b"x").unwrap();
+        fs::write(apps.join("common/Some Game/data/data.pack"), b"1").unwrap();
+        let libs = [base.clone(), base.clone()];
+        assert_eq!(games_with_packs(&libs), vec![manifest.to_string()]);
+        let found = packs_of(&libs, "325610", "Some Game").unwrap();
+        assert_eq!(found.workshop, "acf");
+        let list: Vec<_> = found.packs.iter().map(|p| (p.place.as_str(), p.size)).collect();
+        assert_eq!(list, vec![("data:Some Game/data.pack", 1), ("workshop:42/mod.pack", 3)]);
+        assert!(packs_of(&libs, "../1", "Some Game").is_err());
+        assert!(packs_of(&libs, "325610", "../Some Game").is_err());
+        fs::remove_dir_all(&base).unwrap();
+    }
+
     #[test]
     fn steam_library_folders_are_read() {
         let vdf = "\"libraryfolders\"\n{\n\t\"0\"\n\t{\n\t\t\"path\"\t\t\"D:\\\\Steam Library\"\n\t\t\"label\"\t\t\"\"\n\t}\n}\n";
@@ -665,6 +803,8 @@ pub fn run() {
             list_external,
             read_external,
             pack_size,
+            steam_games,
+            steam_packs,
             pack_read,
             latest_release
         ])

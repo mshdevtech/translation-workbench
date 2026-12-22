@@ -50,8 +50,7 @@ function listIn(base: string): string[] {
 /** Steam's folder: $TW_STEAM_DIR, from the environment or .env.web.local. */
 let steamDir = 'C:/Program Files (x86)/Steam';
 
-/** Dev twin of find_pack in lib.rs: an installed pack by its place in project.yaml. */
-function findPack(place: string): string {
+function steamLibraries(): string[] {
   const steam = steamDir;
   let vdf = '';
   try {
@@ -59,12 +58,53 @@ function findPack(place: string): string {
   } catch {
     /* only the main folder then */
   }
-  const libraries = [steam, ...[...vdf.matchAll(/"path"\s+"([^"]+)"/g)].map((m) => m[1]!.replaceAll('\\\\', '\\'))];
+  return [steam, ...[...vdf.matchAll(/"path"\s+"([^"]+)"/g)].map((m) => m[1]!.replaceAll('\\\\', '\\'))];
+}
+
+const filesIn = (dir: string): string[] => (fs.existsSync(dir) ? fs.readdirSync(dir).map((f) => path.join(dir, f)).filter((p) => fs.statSync(p).isFile()) : []);
+const isPack = (p: string) => /\.pack$/i.test(p);
+const readText = (p: string) => (fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : '');
+
+/** Dev twins of steam_games and steam_packs in lib.rs. */
+function steamGames(): string[] {
+  const all = steamLibraries().flatMap((lib) =>
+    filesIn(path.join(lib, 'steamapps'))
+      .filter((p) => /appmanifest_\d+\.acf$/.test(p))
+      .map(readText)
+      .filter((m) => filesIn(path.join(lib, 'steamapps/common', /"installdir"\s+"([^"]+)"/.exec(m)?.[1] ?? '?', 'data')).some(isPack)),
+  );
+  return [...new Set(all)];
+}
+
+function steamPacks(appId: string, folder: string) {
+  if (!/^\d+$/.test(appId) || /[\\/]|\.\./.test(folder)) throw new Error('not a game');
+  const packs = new Map<string, { place: string; size: number; modified: number }>();
+  let workshop = '';
+  const add = (kind: string, dir: string, files: string[]) => {
+    for (const p of files.filter(isPack)) {
+      const s = fs.statSync(p);
+      const place = `${kind}:${dir}/${path.basename(p)}`;
+      packs.set(place, { place, size: s.size, modified: Math.floor(s.mtimeMs / 1000) });
+    }
+  };
+  for (const lib of steamLibraries()) {
+    const apps = path.join(lib, 'steamapps');
+    workshop ||= readText(path.join(apps, `workshop/appworkshop_${appId}.acf`));
+    add('data', folder, filesIn(path.join(apps, 'common', folder, 'data')));
+    const content = path.join(apps, 'workshop/content', appId);
+    if (fs.existsSync(content)) for (const id of fs.readdirSync(content)) add('workshop', id, filesIn(path.join(content, id)));
+  }
+  const launcher = filesIn(path.join(process.env.APPDATA ?? '', 'The Creative Assembly/Launcher')).filter((p) => p.endsWith('-moddata.dat')).map(readText);
+  return { workshop, launcher, packs: [...packs.values()] };
+}
+
+/** Dev twin of find_pack in lib.rs: an installed pack by its place in project.yaml. */
+function findPack(place: string): string {
   const [, kind, rest] = /^(workshop|data|file):(.+\.pack)$/i.exec(place) ?? [];
   const candidates: string[] = [];
   if (kind === 'file' && path.isAbsolute(rest!)) candidates.push(rest!);
   else if (rest && !rest.split(/[\\/]/).includes('..')) {
-    for (const lib of libraries) {
+    for (const lib of steamLibraries()) {
       if (kind === 'data') candidates.push(path.join(lib, 'steamapps/common', rest.replace('/', '/data/')));
       const content = path.join(lib, 'steamapps/workshop/content');
       if (kind === 'workshop' && fs.existsSync(content)) candidates.push(...fs.readdirSync(content).map((game) => path.join(content, game, rest)));
@@ -123,6 +163,11 @@ export function devFs(): Plugin {
               external = dir;
               res.setHeader('content-type', 'application/json');
               return res.end(JSON.stringify({ root: external }));
+            }
+            if (url.pathname === '/steam-games' || url.pathname === '/steam-packs') {
+              const found = url.pathname === '/steam-games' ? steamGames() : steamPacks(url.searchParams.get('app') ?? '', url.searchParams.get('folder') ?? '');
+              res.setHeader('content-type', 'application/json');
+              return res.end(JSON.stringify(found));
             }
             if (url.pathname === '/pack-size') {
               res.setHeader('content-type', 'application/json');

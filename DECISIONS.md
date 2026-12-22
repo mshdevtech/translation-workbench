@@ -5,6 +5,18 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 
 ---
 
+## 2026-12-22 · M9 step 3: choosing installed mods from a list
+
+**Status: decided** (owner request: a translator should not need to know where pack files are).
+
+- **Everything comes from files on the computer, no network.** Games: Steam's `appmanifest_*.acf` whose `data` folder holds packs. Mods: the Workshop folder and the game's `data` folder. Update dates: `appworkshop_<id>.acf`, which also tells when a newer version is not downloaded yet. Titles: the game launcher's `*-moddata.dat`; the file name when it does not know a mod.
+- **Hidden by default:** packs without text and the game's own packs. The owner's mod needs only its own two packs: they cover 209 of the 218 text files of the published translation; the other nine are kept as they are.
+- **Suggestions.** With a translation or reference chosen, the app suggests the mods that hold the files it translates (at least 5 % each); otherwise mods whose title starts with the same three words. Nothing is chosen without a click.
+- **Load order** is worked out, not asked: the game's packs first, then by name, since the game lets the pack whose name sorts first win.
+- **Updates.** `.cache/state.json` remembers the update date of each pack the project took. A newer installed one is shown on Home and at "Build mod"; "Take the installed version" is the ordinary §10 update with the packs as the new source, and replaces the references that `packs.references` names.
+- **A new project from a published translation cannot tell which English lines changed before it was made**, because Steam keeps only the newest version. Measured on the owner's mod: 955 rows fewer than in the existing project, which has the older English. The form says so and points to the existing project.
+- **Not supported:** encrypted packs and the PFH5 format of later games; they are listed as unreadable.
+
 ## 2026-12-22 · M9 step 2: "Build mod" for an existing project
 
 **Status: decided** (within SPEC §4 "Mods"; places are written as `data:<game folder>/<pack>` and `workshop:<item id>/<pack>`).

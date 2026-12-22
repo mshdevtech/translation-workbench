@@ -23,6 +23,8 @@ export interface Translator {
   /** A date and time in the interface language. */
   date(value: Date): string;
   time(value: Date): string;
+  /** A date without the time. */
+  day(value: Date): string;
 }
 
 export function createTranslator(lang: Lang, catalogs: Partial<Record<Lang, Catalog>>): Translator {
@@ -31,6 +33,7 @@ export function createTranslator(lang: Lang, catalogs: Partial<Record<Lang, Cata
   const plurals = new Intl.PluralRules(lang);
   const numbers = new Intl.NumberFormat(lang);
   const dates = new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeStyle: 'short' });
+  const days = new Intl.DateTimeFormat(lang, { dateStyle: 'medium' });
   const times = new Intl.DateTimeFormat(lang, { timeStyle: 'medium' });
   const fill = (text: string, params: Params) =>
     text.replace(/\{(\w+)\}/g, (m, name: string) => {
@@ -53,6 +56,7 @@ export function createTranslator(lang: Lang, catalogs: Partial<Record<Lang, Cata
     n: (value) => numbers.format(value),
     date: (value) => dates.format(value),
     time: (value) => times.format(value),
+    day: (value) => days.format(value),
   };
 }
 

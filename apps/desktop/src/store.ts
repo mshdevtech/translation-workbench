@@ -12,6 +12,11 @@ import {
   buildTm,
   connectPacks,
   type ConnectReport,
+  createModProject,
+  type InstalledMod,
+  type ModProjectOptions,
+  planModProject,
+  updateFromPacks,
   packPlace,
   type PacksConfig,
   copyTranslatable,
@@ -61,6 +66,8 @@ import {
 import { create } from 'zustand';
 import type { StepId } from './logic/checklist.ts';
 import { isNumber, loadPref, savePref } from './logic/prefs.ts';
+import { packStates, takenDates } from './logic/mods.ts';
+import { allInstalled } from './mods.ts';
 import { EMPTY_STATE, parseState, type ProjectState, serializeState, STATE_PATH, type StepMark } from './logic/projectState.ts';
 import { popStep, pushStep, type UndoStep } from './logic/undo.ts';
 import { backend } from './backend.ts';
@@ -234,18 +241,25 @@ interface State {
    * form's problems instead when there are any (nothing is created then).
    */
   createNew(input: NewProjectInput, progress: (p: NewProjectProgress) => void): Promise<CoreMessage[]>;
+  /** New project from installed mods (M9 step 3); returns the problems, like createNew. */
+  createFromMods(folder: string, options: ModProjectOptions): Promise<CoreMessage[]>;
   pickAndOpen(): Promise<void>;
   select(path: string): void;
   changed(path: string): void;
   flush(): Promise<void>;
   runExport(): Promise<void>;
   /** Mods in, mod out (M9): connect the project to its packs, and build the translation mod. */
-  modBusy?: 'connect' | 'build' | undefined;
+  modBusy?: 'connect' | 'build' | 'update' | undefined;
   connected?: ConnectReport | undefined;
   built?: (BuildSummary & { at: Date }) | undefined;
   modError?: CoreMessage | undefined;
   runConnect(packs: PacksConfig): Promise<boolean>;
   runBuild(): Promise<void>;
+  /** Installed mods with their dates, once a project with packs is open. */
+  installed?: InstalledMod[] | undefined;
+  updateError?: CoreMessage | undefined;
+  /** Takes the installed version of the original and the references into the project (§10). */
+  runModUpdate(): Promise<void>;
 }
 
 const AUTOSAVE_MS = 600;
@@ -282,9 +296,27 @@ export const useStore = create<State>((set, get) => ({
     return get().qa?.issues.get(qaKey(file, key)) ?? NO_ISSUES;
   },
 
+  async createFromMods(folder, options) {
+    const openPack = (place: string) => backend.openPack(place);
+    try {
+      const plan = await planModProject(options, openPack);
+      if (plan.problems.length > 0) return plan.problems;
+      const { fs } = await backend.createProject(folder);
+      const { report } = await createModProject(fs, plan.options, options.packs, openPack);
+      const installed = await allInstalled();
+      await get().open(folder);
+      if (get().phase !== 'ready') return [];
+      set({ connected: report, installed });
+      await get().saveState({ ...get().projectState, packs: takenDates(options.packs, installed) });
+      return [];
+    } catch (e) {
+      return messages(e);
+    }
+  },
+
   async open(path) {
     tmCache = undefined;
-    set({ phase: 'loading', errors: [], project: undefined, selected: undefined, exported: undefined, prepared: undefined, connected: undefined, built: undefined, modError: undefined });
+    set({ phase: 'loading', errors: [], project: undefined, selected: undefined, exported: undefined, prepared: undefined, connected: undefined, built: undefined, modError: undefined, updateError: undefined, installed: undefined });
     try {
       const { root, fs } = await backend.open(path);
       const t0 = performance.now();
@@ -297,6 +329,8 @@ export const useStore = create<State>((set, get) => ({
       }
       const projectState = await loadState(fs, root);
       set({ phase: 'ready', root, fs, project, projectState, qa: computeQa(project), loadMs, undoStack: [], lastFix: undefined, selected: project.files[0]?.path, dirty: new Set(), save: 'saved' });
+      // In the background: the project is usable before Steam's files are read.
+      if (project.config.packs) void allInstalled().then((installed) => get().fs === fs && set({ installed }));
     } catch (e) {
       set({ phase: 'error', errors: messages(e) });
     }
@@ -556,7 +590,7 @@ export const useStore = create<State>((set, get) => ({
     set({
       phase: 'start', project: undefined, qa: undefined, fs: undefined, root: undefined, selected: undefined, dirty: new Set(), save: 'saved',
       exported: undefined, exportError: undefined, lastRun: undefined, lastFix: undefined, undoStack: [], runError: undefined, errors: [], prepared: undefined,
-      connected: undefined, built: undefined, modError: undefined,
+      connected: undefined, built: undefined, modError: undefined, updateError: undefined, installed: undefined,
     });
   },
 
@@ -587,6 +621,12 @@ export const useStore = create<State>((set, get) => ({
       const r = await connectPacks(fs, project, places, (place) => backend.openPack(place));
       await withDrafts(fs, r.project);
       set({ project: r.project, qa: computeQa(r.project), connected: r.report, version: get().version + 1, undoStack: [], lastFix: undefined });
+      // A project whose files differ from the installed mod does not have that version yet.
+      const installed = await allInstalled();
+      const dates = takenDates(places, installed);
+      if (r.report.changed.length > 0) for (const p of places.source) if (p in dates) dates[p] = 0;
+      set({ installed });
+      await get().saveState({ ...get().projectState, packs: dates });
       return true;
     } catch (e) {
       set({ modError: messages(e)[0] });
@@ -607,6 +647,26 @@ export const useStore = create<State>((set, get) => ({
       await get().saveState({ ...get().projectState, exportedAt: Date.now() });
     } catch (e) {
       set({ modError: messages(e)[0], built: undefined });
+    } finally {
+      set({ modBusy: undefined });
+    }
+  },
+
+  async runModUpdate() {
+    const { project, fs } = get();
+    const packs = project?.config.packs;
+    if (!project || !fs || !packs || get().modBusy || get().running) return;
+    set({ modBusy: 'update', updateError: undefined });
+    try {
+      await get().flush();
+      const r = await updateFromPacks(fs, project, (place) => backend.openPack(place));
+      await withDrafts(fs, r.project);
+      const installed = await allInstalled();
+      const from = packStates(packs, {}, installed).map((s) => s.title).join(', ');
+      set({ project: r.project, qa: computeQa(r.project), lastRun: { kind: 'update', report: r.report, from }, installed, version: get().version + 1, undoStack: [], lastFix: undefined, connected: undefined, built: undefined });
+      await get().saveState({ ...get().projectState, packs: takenDates(packs, installed) });
+    } catch (e) {
+      set({ updateError: messages(e)[0] });
     } finally {
       set({ modBusy: undefined });
     }

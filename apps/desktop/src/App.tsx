@@ -62,7 +62,7 @@ function Start() {
   }, [startNew]);
   return (
     <main className="flex h-full justify-center overflow-y-auto bg-slate-50 p-4">
-      <div className={`my-auto h-fit w-full ${creating ? 'max-w-2xl' : 'max-w-lg'} rounded-xl bg-white p-6 shadow-sm ring-1 ring-slate-200`}>
+      <div className={`my-auto h-fit w-full ${creating ? 'max-w-4xl' : 'max-w-lg'} rounded-xl bg-white p-6 shadow-sm ring-1 ring-slate-200`}>
         <div className="flex items-start justify-between gap-3">
           <h1 className="text-lg font-semibold text-slate-900">{t('app.name')}</h1>
           <span className="flex items-center gap-2">

@@ -5,6 +5,10 @@ import {
   buildPack,
   bytesSource,
   connectPacks,
+  createModProject,
+  planModProject,
+  packOrder,
+  updateFromPacks,
   editTarget,
   loadProject,
   messageOf,
@@ -171,6 +175,48 @@ describe('connectPacks', () => {
     fs.writes = [];
     await expect(connectPacks(fs, project, { ...CONFIG, target: 'workshop:9/none.pack' }, open)).rejects.toThrow(/no pack/);
     expect(fs.writes).toEqual([]);
+  });
+});
+
+describe('a project made from installed mods', () => {
+  const RU = 'workshop:4/ru.pack';
+  const all: OpenPack = async (place) => (place === RU ? bytesSource(pack({ 'text/localisation.loc': table({ u1: 'Рыцарь', b: 'новое' }) })) : open(place));
+  const options = { game: 'mk', source: 'en', target: 'uk', references: [{ id: 'ru', lang: 'ru' }], emptyPolicy: 'fill-source' as const, packs: { ...CONFIG, references: { ru: [RU] } } };
+
+  it('is filled from the packs alone', async () => {
+    const fs = new MemFs();
+    const plan = await planModProject(options, all);
+    expect(plan.problems).toEqual([]);
+    expect(fs.writes).toEqual([]);
+    const { project: p, report } = await createModProject(fs, plan.options, options.packs, all);
+    expect(p.files.map((f) => f.path)).toEqual(['text/db/both.loc.tsv', 'text/db/scripts.loc.tsv', 'text/db/units.loc.tsv']);
+    expect(unit(p, 'text/db/units.loc.tsv', 'u1')).toMatchObject({ target: 'Лицар', refs: { ru: 'Рыцарь' }, status: 'inherited' });
+    expect(p.config.packs).toEqual(options.packs);
+    expect(report.kept).toEqual(['campaign_maps/map.png', 'font/a.cuf', 'text/db/gone.loc']);
+    expect((await buildMod(fs, p, 1)).path).toBe('export/Ukr.pack');
+  });
+
+  it('needs text in the chosen packs, and a filled form', async () => {
+    const plan = await planModProject({ ...options, target: 'en', packs: { source: ['workshop:5/x.pack'], references: {} } }, async () => bytesSource(pack({ 'ui/a.png': enc('x') })));
+    expect(plan.problems.map((m) => m.code)).toEqual(['newProject.sameLanguage', 'newProject.noFiles']);
+  });
+
+  it('puts the pack the game prefers last', () => {
+    expect(packOrder(['workshop:2/1-scripts.pack', 'workshop:1/1212base.pack', 'data:Game/local_en.pack'])).toEqual(['data:Game/local_en.pack', 'workshop:1/1212base.pack', 'workshop:2/1-scripts.pack']);
+  });
+
+  it('takes a new version of the original: changed rows go to review, the rest stays', async () => {
+    const fs = new MemFs();
+    const { project: p } = await createModProject(fs, (await planModProject(options, all)).options, options.packs, all);
+    const newer: OpenPack = async (place) =>
+      place === PLACES.main ? bytesSource(pack({ 'text/db/units.loc': table({ u1: 'Heavy knight', u2: 'Archer', u3: 'Monk' }), 'text/db/scripts.loc': table({ s: 'Hello there' }) }))
+      : place === RU ? bytesSource(pack({ 'text/new.loc': table({ u1: 'Тяжёлый рыцарь' }) }))
+      : open(place);
+    const { project: q, report } = await updateFromPacks(fs, p, newer);
+    expect(report).toMatchObject({ changed: 1, added: 1, removed: 0 });
+    expect(unit(q, 'text/db/units.loc.tsv', 'u1')).toMatchObject({ source: 'Heavy knight', prevSource: 'Knight', target: 'Лицар', status: 'needs-review', refs: { ru: 'Тяжёлый рыцарь' } });
+    expect(unit(q, 'text/db/scripts.loc.tsv', 's').status).toBe('inherited');
+    expect(await fs.list('refs/ru')).toEqual(['text/new.loc.tsv']);
   });
 });
 

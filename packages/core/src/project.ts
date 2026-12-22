@@ -132,7 +132,7 @@ async function readGlossaryAndStyle(fs: ReadFs, warnings: CoreMessage[]): Promis
 const ADAPTERS: Record<string, Adapter> = { 'tw-loc-tsv': twLocTsv as Adapter, lua: luaAdapter as Adapter };
 
 /** The adapter for a path relative to a language folder, from the `folders` config. */
-export function adapterFor(config: ProjectConfig, path: string): Adapter | undefined {
+export function adapterFor(config: Pick<ProjectConfig, 'folders'>, path: string): Adapter | undefined {
   for (const f of config.folders) {
     if (path === f.path || path.startsWith(`${f.path}/`)) {
       const a = ADAPTERS[f.adapter];
