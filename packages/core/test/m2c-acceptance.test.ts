@@ -56,7 +56,7 @@ function planted(): { fs: MemFs; expectedHits: number; wordFiles: string[] } {
           'A tribe without a chief',
           "[[col:yellow]]Chief[[/col]] speaks with the CHIEFTAIN.\\nChiefs confer||chieftains' rule",
           "%n chief's word, and the chieftain's honour",
-          'mischief chiefdom [[url:chief]]x[[/url]] <chiefs> %dchief',
+          'mischief chiefdom [[url:chief]]x[[/url]] <color=chiefs> %dchief',
         ]
       : ['Nothing here', 'Nothing at all', 'Nothing again', 'Chiefdoms only'];
     files[`work/xx/text/db/${name}.work.tsv`] = [
@@ -111,7 +111,7 @@ describe('M2c acceptance: planted project', () => {
     expect(t01.get('t01_c')).toMatchObject({
       target: "%n warlord's word, and the warlord's honour", status: 'needs-review', prevSource: 'Old text', flags: ['key-renamed:old_t01', 'bulk-replace'],
     });
-    expect(t01.get('t01_trap')!.target).toBe('mischief chiefdom [[url:chief]]x[[/url]] <chiefs> %dwarlord');
+    expect(t01.get('t01_trap')!.target).toBe('mischief chiefdom [[url:chief]]x[[/url]] <color=chiefs> %dwarlord');
     expect(t01.get('chief_key')!.target).toBe('the warlord in the key row');
 
     const log = await readReplaceLog(mem);

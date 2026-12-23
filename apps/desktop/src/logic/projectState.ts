@@ -12,6 +12,10 @@ export interface ProjectState {
   /** When autoprepare last ran (ms since epoch), even if it changed nothing. */
   preparedAt?: number | undefined;
   exportedAt?: number | undefined;
+  /** Update dates of the mod versions the project has, by pack place (M9 step 3). */
+  packs?: Record<string, number> | undefined;
+  /** The pack last put into the game from here (M9 step 4). */
+  installed?: { place: string; size: number; modified: number } | undefined;
   marks: Partial<Record<StepId, StepMark>>;
 }
 
@@ -34,14 +38,20 @@ export function parseState(text: string | undefined): ProjectState {
         if ((STEPS as readonly string[]).includes(k) && MARKABLE.has(k as StepId) && (x === 'done' || x === 'skip')) marks[k as StepId] = x;
       }
     }
-    return { preparedAt: num(v.preparedAt), exportedAt: num(v.exportedAt), marks };
+    const state: ProjectState = { preparedAt: num(v.preparedAt), exportedAt: num(v.exportedAt), marks };
+    if (v.packs && typeof v.packs === 'object') {
+      state.packs = Object.fromEntries(Object.entries(v.packs as Record<string, unknown>).filter((e): e is [string, number] => typeof e[1] === 'number' && e[1] >= 0));
+    }
+    const i = v.installed as Record<string, unknown> | undefined;
+    if (i && typeof i.place === 'string' && num(i.size) && num(i.modified)) state.installed = { place: i.place, size: num(i.size)!, modified: num(i.modified)! };
+    return state;
   } catch {
     return { marks: {} };
   }
 }
 
 export function serializeState(s: ProjectState): string {
-  return `${JSON.stringify({ preparedAt: s.preparedAt, exportedAt: s.exportedAt, marks: s.marks }, null, 2)}\n`;
+  return `${JSON.stringify({ preparedAt: s.preparedAt, exportedAt: s.exportedAt, packs: s.packs, installed: s.installed, marks: s.marks }, null, 2)}\n`;
 }
 
 /** The checklist with the user's marks applied: a mark wins over the computed state. */

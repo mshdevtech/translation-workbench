@@ -14,13 +14,11 @@
 //  - Strings holding a real line break or tab are left out (a work file cannot store them).
 // The row text is the string's content as written, escapes included (`\n` stays two
 // characters, like in .loc files), so markup and QA work the same way for both formats.
-//
-// Parsing: Lua 5.2 grammar (the Lua 5.1 mode of luaparse rejects `break;`, which Lua 5.1 accepts),
-// on a copy where escapes that Lua 5.2 refuses (such as `\п`, a Cyrillic letter typed for `\n`)
-// are blanked, same length; positions always refer to the original bytes.
-/// <reference path="../luaparse.d.ts" />
-import luaparse from 'luaparse';
+//  - one comparison is a row: with text read from the screen (`x:GetStateText() == "Accept"`),
+//    keyed `Check=#1`, because it must say what the game says (scripts.ts).
+// Which of these rows a project lists is decided over all its scripts together (luaflow.ts).
 import { type Adapter, FormatError } from '../adapter.ts';
+import { isNode, putsOnScreen, readsScreen, luaCode, type LuaNode, parseLua } from '../luasyntax.ts';
 import type { SourceRow } from '../model.ts';
 import { blankMarkup } from '../replace.ts';
 
@@ -33,6 +31,8 @@ interface Span {
   /** `=` count of a long bracket, `[==[ … ]==]`. */
   level: number;
   text: string;
+  /** Compared with text on the screen. */
+  screen: boolean;
 }
 
 export interface LuaEnvelope {
@@ -41,39 +41,6 @@ export interface LuaEnvelope {
 }
 
 type Role = 'value' | 'code' | 'arg' | 'skip';
-interface LuaNode {
-  type: string;
-  range: [number, number];
-  [k: string]: unknown;
-}
-
-const isNode = (v: unknown): v is LuaNode => typeof v === 'object' && v !== null && typeof (v as LuaNode).type === 'string';
-
-/** Bytes to a string with one character per byte, so string positions are byte offsets. */
-function bytesToLatin1(bytes: Uint8Array): string {
-  let out = '';
-  for (let i = 0; i < bytes.length; i += 8192) out += String.fromCharCode(...bytes.subarray(i, i + 8192));
-  return out;
-}
-
-/** Blanks backslashes Lua 5.2 refuses as escapes, same length, for the parser only. */
-function parseable(code: string): string {
-  const chars = code.split('');
-  for (let i = 0; i < chars.length; i++) {
-    if (chars[i] !== '\\') continue;
-    const next = chars[i + 1] ?? '';
-    if (/[abfnrtv"'\\\n\r0-9]/.test(next) || (next === 'x' && /^[0-9A-Fa-f]{2}$/.test(code.slice(i + 2, i + 4)))) {
-      i++;
-      continue;
-    }
-    if (next === 'z') {
-      i++;
-      continue;
-    }
-    chars[i] = ' ';
-  }
-  return chars.join('');
-}
 
 /** Markup and escapes removed: what is left must hold a letter to be text. */
 const words = (raw: string) => blankMarkup(raw).replace(/\\(?:x[0-9A-Fa-f]{2}|[0-9]{1,3}|.)/g, ' ');
@@ -93,15 +60,27 @@ function isText(raw: string, role: Role): boolean {
   return !identifierLike(raw, role === 'value');
 }
 
+/**
+ * Text that `isText` takes for a code name: "[[/rgba]]\\n\\nEffects:", "County/Duchy", and one word
+ * put straight on the screen. In code these are numbered apart (`Check+#1`), so that finding them
+ * does not move the numbers existing work is stored under.
+ */
+function isHiddenText(raw: string, role: Role, onScreen: boolean): boolean {
+  if (role === 'skip' || (role === 'arg' && !onScreen) || /[\n\r\t]/.test(raw)) return false;
+  const plain = words(raw).replaceAll('\u0001', ' ').trim();
+  if (!/\p{L}{2}/u.test(plain)) return false;
+  return /^\p{Lu}\p{Ll}+\/\p{Lu}\p{Ll}+$/u.test(plain) || ((onScreen || plain !== raw) && /^\p{Lu}\p{Ll}+:?$/u.test(plain));
+}
+
 export const luaAdapter: Adapter<LuaEnvelope> = {
   id: 'lua',
   detect: (path) => path.toLowerCase().endsWith('.lua'),
 
   read(bytes) {
-    const code = bytesToLatin1(bytes);
-    let ast: unknown;
+    const code = luaCode(bytes);
+    let ast: LuaNode;
     try {
-      ast = luaparse.parse(parseable(code), { ranges: true, luaVersion: '5.2', encodingMode: 'pseudo-latin1', comments: false, scope: false });
+      ast = parseLua(code);
     } catch (e) {
       const err = e as { message?: string; line?: number };
       throw new FormatError('format.luaSyntax', { detail: String(err.message ?? e) }, `Lua syntax: ${String(err.message ?? e)}`, err.line);
@@ -109,15 +88,18 @@ export const luaAdapter: Adapter<LuaEnvelope> = {
     const decoder = new TextDecoder();
     const found: (Omit<Span, 'key'> & { path: string | undefined; scope: string })[] = [];
 
-    const literal = (n: LuaNode, role: Role, scope: string, path: string | undefined) => {
+    const literal = (n: LuaNode, role: Role, scope: string, path: string | undefined, screen = false, onScreen = false) => {
       const [s, e] = n.range;
       const long = /^\[(=*)\[/.exec(code.slice(s, s + 64));
       const open = long ? long[0].length : 1;
       const start = s + open;
       const end = e - open;
       const raw = decoder.decode(bytes.subarray(start, end));
-      if (!isText(raw, role)) return;
-      found.push({ start, end, delim: long ? 'long' : (code[s] as '"' | "'"), level: long ? long[1]!.length : 0, text: raw, path, scope });
+      if (!isText(raw, role)) {
+        if (!isHiddenText(raw, role, onScreen)) return;
+        scope += '+';
+      }
+      found.push({ start, end, delim: long ? 'long' : (code[s] as '"' | "'"), level: long ? long[1]!.length : 0, text: raw, path, scope, screen });
     };
 
     const pathOf = (n: unknown): string | undefined => {
@@ -200,10 +182,20 @@ export const luaAdapter: Adapter<LuaEnvelope> = {
         case 'StringCallExpression':
         case 'TableCallExpression':
           visit(n.base, 'skip', scope);
+          if (n.type === 'CallExpression' && putsOnScreen(n.base as LuaNode)) {
+            const [first, ...rest] = n.arguments as LuaNode[];
+            if (first?.type === 'StringLiteral') literal(first, 'arg', scope, undefined, false, true);
+            else visit(first, 'arg', scope);
+            return visit(rest, 'arg', scope);
+          }
           if (n.type === 'TableCallExpression') return table(n.arguments as LuaNode, scope, undefined);
           return visit(n.type === 'StringCallExpression' ? n.argument : n.arguments, 'arg', scope);
-        case 'BinaryExpression':
+        case 'BinaryExpression': {
+          const [l, r] = [n.left as LuaNode, n.right as LuaNode];
+          const text = l.type === 'StringLiteral' && readsScreen(r) ? l : r.type === 'StringLiteral' && readsScreen(l) ? r : undefined;
+          if (text && (n.operator === '==' || n.operator === '~=')) return literal(text, 'code', `${scope}=`, undefined, true);
           return visit([n.left, n.right], n.operator === '..' ? 'code' : 'skip', scope);
+        }
         case 'IndexExpression':
           visit(n.base, role, scope);
           return visit(n.index, 'skip', scope);

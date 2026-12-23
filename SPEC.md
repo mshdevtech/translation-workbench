@@ -8,7 +8,9 @@ A free desktop app that lets one translator translate game text into a new langu
 
 Two use cases share one pipeline. **Adapting** starts from one or more existing translations (bases), which are imported, reviewed and corrected; it is the simpler case. **Translating into a new language** has no base, so drafts come from the translation memory and, on request, from DeepL, and a human edits and reviews them. When the source changes, the app finds which rows changed and which can stay (section 10).
 
-**Non-goals.** Not a pack tool (RPFM unpacks and packs outside the app). Not a one-click automatic translator: machine output is only a draft that a human reviews. No server, no accounts, no hosting in v1.
+**Mods in, mod out (M9).** For Total War games the translator picks installed mods, not files: the original (the game or a mod, which may be several packs), any reference translations and, if there is one, the existing translation mod. The app takes the text out, and after translation builds one pack that is ready to install.
+
+**Non-goals.** Not a general pack editor: the app reads and writes only what a translation needs, and never changes an installed mod (RPFM stays the tool for everything else). Not a one-click automatic translator: machine output is only a draft that a human reviews. No server, no accounts, no hosting in v1.
 
 **Hard constraints**
 
@@ -94,7 +96,8 @@ project/
   work/<target>/      one work file per source file
   glossary.tsv        source, target, note
   style.yaml          QA toggles, quote and dash style, forbidden words
-  export/             game-format output, ready for RPFM
+  pack/               files of the translation mod that the app does not translate (fonts, images), kept as they are
+  export/             game-format output, and the built mod (.pack)
   .cache/             derived index, DeepL cache, ledger (git-ignored)
 ```
 
@@ -117,6 +120,20 @@ bases:
 
 **Bases and the translation memory:** `tm: true` on a base makes its translations part of the TM, with origin `base:<name>`, while its rows keep the status `inherited`. The default is `false`.
 
+**Mods (M9):** `packs` in `project.yaml` names the packs a project was made from. A place is `data:<game folder>/<pack>` (a game's `data` folder in Steam), `workshop:<item id>/<pack>` or `file:<path>`, so the project works on another computer. `sources/`, `refs/` and `bases/` keep the layout above and are filled from these packs.
+
+```yaml
+packs:
+  source: ["workshop:1429109380/1212compbuild_v2.pack", "workshop:1934544571/1-1212scripts.pack"]
+  references: { ru: ["workshop:2197042366/mk1212_russian.pack"] }
+  target: "workshop:3514900256/MK1212AD_Ukrainization.pack"
+```
+
+- **Several source packs** act as in the game: a later pack replaces a file of the same path.
+- **Continuing a translation** (`target` is set): every file of that pack that the app does not translate goes to `pack/` once and into every build. A translated file is always built from the current source.
+- **From scratch** (no `target`): the build holds only the translated files. The translator can add fonts or images later by putting them in `pack/` under their path in the mod.
+- **A file without any translated row** is left out of the build, so the game uses the original's own file.
+
 **Combined reference file:** its keys are mapped to files through an index built from the source set. Keys missing from the source set are flagged.
 
 ## 5. Adapters and file formats
@@ -132,7 +149,7 @@ Adapter { id, detect(path), read(file) -> { envelope, rows }, write(envelope, ro
 | `tw-loc-tsv` | M1 | Total War loc tables, details below |
 | `csv-generic` | M6 | Column mapping dialog, language suggestions from content |
 | `po` | M6 | Standard GNU PO |
-| `lua` | M6 | Text-like strings anywhere: table values and list items (keyed by path, such as `TABLE.key` or `LIST[3]`), and strings in code (keyed by the enclosing function and their order, such as `Check#4`). Never keys, indexes, comparisons or code names. Use a real Lua parser and write back by byte offsets, never regex rewrite. Keep comments and `PLACEHOLDER` values |
+| `lua` | M6 | Text-like strings anywhere: table values and list items (keyed by path, such as `TABLE.key` or `LIST[3]`), and strings in code (keyed by the enclosing function and their order, such as `Check#4`). Never keys, indexes, comparisons or code names. **A project lists only the strings that reach the screen** (M9): they are followed through all scripts of the mod to the calls that show text; a string the code compares or looks up by is never listed or changed; a string that already has a translation stays listed. A comparison with text read from the screen gets the translation of that game text when the mod is built. Strings of two versions of a script are paired by the code around them, and a reference that repeats the original shows no text. Use a real Lua parser and write back by byte offsets, never regex rewrite. Keep comments and `PLACEHOLDER` values |
 | `skyrim` | M6 | Via xTranslator XML first. STRINGS and ESP later |
 
 **`tw-loc-tsv`, measured on the reference mod**
@@ -141,9 +158,16 @@ Adapter { id, detect(path), read(file) -> { envelope, rows }, write(envelope, ro
 - Line 2 is metadata: `#Loc;1;text/db/<name>.loc` plus two empty columns. Preserve it exactly.
 - UTF-8 without BOM (checked on all 188 files), no quoting. Parse in no-quote mode.
 - Line endings are LF in the repository, but a checkout with `core.autocrlf=true` turns them into CRLF. The envelope records the line ending it read, and `write` reproduces it.
-- Line breaks inside text are the literal characters `\n`.
+- Line breaks inside text are written by RPFM as two backslashes and `n` (`\\n` in the file); a hand-made `\n` with one backslash also occurs. Building a mod turns both into a line break (M9).
 - Markup to protect: `[[col:...]]...[[/col]]`, `[[url:...]]...[[/url]]`, `%n`, `%d`, `<p>`, and `||` as a title and description separator.
 - `PLACEHOLDER` marks strings that must not be translated.
+
+**Packs and binary loc tables (M9), measured on Attila and its Workshop mods**
+
+- **Pack:** `PFH4`, little-endian: a 28-byte header, the pack's dependencies, an index of size and path per file, then the files' bytes in index order. Every pack of the game is sorted by lower-case path; built packs are sorted the same way. Encrypted packs and other versions (such as `PFH5`) are refused with a clear message.
+- **Loc table:** `FF FE`, `LOC`, a zero byte, version 1, the row count, then per row the key and the text (UTF-16LE with a 16-bit length) and one true/false byte, which is the `tooltip` column.
+- A pack may hold gigabytes: only its index and the text files are read.
+- The round-trip requirement below also holds for packs and binary loc tables.
 
 **Round-trip requirement:** reading then writing any fixture file without edits yields identical bytes. This holds for both LF and CRLF copies. It runs in CI on a sample of the reference repository, in both line-ending forms.
 
@@ -217,7 +241,7 @@ Two views over one data model: Files for per-file work, Global queue for cross-f
 **Navigation and layout** (M7)
 
 - **Menu bar** File, Edit, Translate, Check, View, Help. Every command is in a menu with its shortcut shown; the toolbar keeps only QA (with counts), Find and replace, DeepL and Export.
-- **Left navigation** for the views: Home, Translate, Lua scripts (Translate with the Lua file list), Global queue, QA, Glossary, then Autoprepare, DeepL, Find and replace, then Export and Settings. A breadcrumb (project › view › file or filter) shows where you are. Back and Forward (Alt+Left, Alt+Right) walk the history of views and filters. Ctrl+1 to Ctrl+6 open the main views. Alt+Down and Alt+Up jump to the next or previous row with a QA finding or a flag (keep-as-is does not count), wrapping round.
+- **Left navigation** for the views: Home, Game mods (M9: which installed mods are the original, the translation to continue and the references), Translate, Lua scripts (Translate with the Lua file list), Global queue, QA, Glossary, then Autoprepare, DeepL, Find and replace, then Export and Settings. A breadcrumb (project › view › file or filter) shows where you are. Back and Forward (Alt+Left, Alt+Right) walk the history of views and filters. Ctrl+1 to Ctrl+6 open the main views. Alt+Down and Alt+Up jump to the next or previous row with a QA finding or a flag (keep-as-is does not count), wrapping round.
 - **Home** is the project's start page: a collapsible checklist of seven steps (import sources, import base, autoprepare, review suggestions, translate, QA, export). Each step's state (to do, done, needs attention, not needed) is computed from the project, with one button that opens the right place.
 - **File list:** a header explains it; a switch chooses **Text tables** or **Lua scripts** with counts; by default only files that need work are listed, with translated/total; a filter (Needs work, Has flags, All files), a search, and empty files (0/0) only on request.
 - **Columns:** one column set is shared by the Translate grid, the Global queue and the QA view, so references and bases appear in all of them. Columns are shown or hidden with a Columns button or by right-clicking a header, remembered per project and per view; the target is always shown.
@@ -228,7 +252,8 @@ Two views over one data model: Files for per-file work, Global queue for cross-f
 
 - **Help popups:** one shared tooltip for the whole app, grid cells included. It opens after about 700 ms, never over the element under the pointer (below it, else above, else beside it, with a gap), stays inside the window and wraps at about 320 px. Obvious menu items, toolbar buttons and navigation entries have no popup; their help text stays available to screen readers. A truncated cell shows its full text in a compact scrollable popup (about 360 px wide).
 - **Wrap text:** per column in the column menu, or for all columns; remembered per project and view. Rows grow to fit; heights are measured only for rows on screen.
-- **Cell editor:** the translation opens in a popup under the cell with the original and every reference that has text above the box. Enter saves and moves on, Shift+Enter starts a new line, Esc or a click outside cancels. Cancel is left of Save. The same editor serves text tables and Lua scripts.
+- **Cell editor:** the translation opens in a popup under the cell with the original and every reference that has text above the box. Enter saves and moves on, Ctrl+Enter also marks the row reviewed, Shift+Enter starts a new line, Esc or a click outside cancels. Cancel is left of Save. The same editor serves text tables and Lua scripts. It shows the row's key and file, and what changed in the original when the previous text is known. Buttons put the original or a reference in the box, and apply the row's safe fixes to it; nothing is written before Save.
+- **Places of problems:** the grid, its tooltips, the diff view and the cell editor mark where a finding sits: missing codes in the original, extra or wrong ones in the translation. In the editor the marks follow the typing, and hovering a mark or the legend says what is wrong.
 - **Row menu** (right click): copy cell, row(s) as tab-separated text, key, original or a reference; paste the original or a reference into the translation (free); Translate from… (DeepL, below); the safe fixes; Mark reviewed; Reset row. Ctrl+C copies a dragged or Shift+clicked cell range, else the selected rows, else the cell. Every change to a translation, from the editor, the menu, fixes, drafts or bulk actions, is one step of a single undo list (Ctrl+Z, up to 100 steps per session).
 - **Translate from…:** for untranslated rows, from the row menu or a small button in an empty target cell. Input is the original or any reference the row has. It uses the DeepL module with its cache, caps and ledger; more than one row, or more than 200 billable characters, shows the cost and asks first. The result is a machine draft in the target. DeepL is never called without that click.
 - **Fix all…** (Check menu, QA view, row menu): a preview of every safe fix in the project, list or file, with a checkbox per row and per rule, counts, Select all and Select none; Apply selected is one undo step.
@@ -251,23 +276,26 @@ Two views over one data model: Files for per-file work, Global queue for cross-f
 
 ## 9. QA rules
 
-QA runs only on rows whose status is not `untranslated`, and an error blocks export while a warning does not.
+QA runs only on rows whose status is not `untranslated`, and an error blocks export while a warning does not. Only damaged codes are errors; mistakes of the language and style are advice.
 
 | Rule | Severity |
 | --- | --- |
-| Tag and placeholder counts and order differ from source (`%n`, `%d`, `[[...]]`, `<...>`, `\|\|`); `%-` before a word (`Left%-click`) is an escaped hyphen, not a placeholder | error |
+| A tag that is not closed, closed twice or cut (`[[...]]`, `<b>`), unless the original has the same | error |
+| Number or order of values (`%n`, `%d`), or number of `\|\|`, differs from source; `%-` before a word (`Left%-click`) is an escaped hyphen, not a value | error |
+| Whole tags differ or are in another order (another colour, a link left out), or the sign of a value (`%+n`). In `<Empty>` or `<TAB>` the word is text to translate | warning |
 | Number of line breaks (`\n`) differs from source | warning |
-| Empty target on a row marked translated | error |
+| Empty target on a row marked translated | warning |
 | Target equals source on a row marked translated | warning |
 | Leading, trailing or double spaces | warning |
 | Length above the configured ratio of source | warning |
-| Forbidden word from `style.yaml` | error |
+| Forbidden word from `style.yaml` | warning, listed first |
 | Glossary term missing in target | warning |
-| Quote, dash, ellipsis or apostrophe style differs from `style.yaml` | warning |
+| A script searches the text on the screen for one of its own texts, and the translations differ (`script-text`) | warning |
+| Quote, dash, ellipsis or apostrophe style differs from `style.yaml` (dash: only when the original has a long dash) | warning |
 
-**Accepted findings.** The user can accept any finding except an empty target, from the QA panel or the row menu (one row or the selection, all rules or one). An accepted finding does not count and does not block export. It is stored in the work file as the flag `qa-ok:<rule>:<hash>`, where the hash covers what the rule found and the source text, so a changed source or a different finding asks again. Accepted findings have their own filter and can be taken back.
+**Accepted findings.** The user can accept any finding except an empty target, from the QA panel or the row menu (one row or the selection, all rules or one). An accepted finding does not count and does not block export. It is stored in the work file as the flag `qa-ok:<rule>:<hash>`, where the hash covers what the rule found and the source text, so a changed source or a different finding asks again. Accepted findings have their own filter and can be taken back. Marking a row reviewed accepts its warnings, never its errors; for several rows the app first says how many.
 
-**Language packs.** Rules specific to a target language load as a pack. The Ukrainian pack checks apostrophe form, flags Russian-only letters (ы, э, ъ, ё) as errors, flags Latin letters mixed into Cyrillic words, and applies the user's own forbidden-word list. Other languages use the universal rules or ship their own pack.
+**Language packs.** Rules specific to a target language load as a pack. The Ukrainian pack checks apostrophe form, flags Russian-only letters (ы, э, ъ, ё) and Latin letters mixed into Cyrillic words (warnings, listed first), and applies the user's own forbidden-word list. Other languages use the universal rules or ship their own pack.
 
 **Baseline from real data.** In the user's earlier translation, placeholder mistakes were rare: `%n` in 2 of 2,882 rows, `[[...]]` in 14 of 633, `||` in 11 of 644. QA still catches real cases, for example `%n` turned into `%+n`.
 
@@ -302,7 +330,7 @@ A new source version sends only changed and new rows back to the queue; teamwork
 
 ## 11. Milestones
 
-Eleven milestones in order; each ends with an acceptance check that must pass before the next starts.
+Twelve milestones in order; each ends with an acceptance check that must pass before the next starts.
 
 | Milestone | Deliverable | Acceptance |
 | --- | --- | --- |
@@ -316,6 +344,7 @@ Eleven milestones in order; each ends with an acceptance check that must pass be
 | M3b Interface language and help | All interface text moved into message catalogs (English and Ukrainian), a language switch, a help popup on every control, and an automated check that no user-visible string is left in the code | Switching to Ukrainian changes all visible text; every control has a help popup; a missing key falls back to English; the automated check passes |
 | M4 QA, glossary, Global queue | Rule engine with the Ukrainian pack, glossary highlighting, cross-file queue, glossary-driven bulk replace (builds on M2c) | Planted-error fixtures are all detected; export is blocked on errors |
 | M5 DeepL | Dry run, caps, cache, ledger, sample mode, accept-into-target | Estimated characters compared with reported usage on a 100-row sample and the difference recorded; a cap stops a run; a repeated run costs nothing |
+| M9 Mods in, mod out | In this order: (1) pack and binary loc reading and writing in core; (2) "Build mod" for an existing project, with the missing source packs added to it; (3) a new-project screen that finds the game and its mods through Steam; (4) notice changed packs, show what is new and changed, and "Install" after asking. Started before M6 on the owner's request | (1) Every loc table of the reference packs and the whole Ukrainian pack are rebuilt byte for byte, and RPFM opens a built pack. (2) The built mod shows the translation in the game and keeps every untranslated file of the old one. (3) A project is made from installed mods without touching a file by hand. (4) A changed source pack shows exactly its new and changed rows |
 | M6 More formats | `csv-generic`, `po`, `lua`, `skyrim` adapters one at a time; TM export and import as TMX or TSV (section 6) | Each new adapter passes the round-trip test; a TM exported and imported again is identical |
 
 ## 12. Reference facts, unverified items, open questions

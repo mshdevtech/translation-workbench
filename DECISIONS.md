@@ -5,6 +5,110 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 
 ---
 
+## 2026-12-23 · M9 step 4: install into the game; texts a script searches for
+
+**Status: decided** (owner asked for both in the 0.4.0 release).
+
+- **"Build and install…"** always builds first, so an old build is never installed. It asks, then copies the pack into the `data` folder of the game the original comes from.
+- **Name.** A translation continued from the Workshop is installed as `<name>_test.pack`, because the published mod with the same file name may be installed too.
+- **What it may write.** Only `export/*.pack` of the open project, only into `data`, never over a pack in the game's `manifest.txt`. Without that list nothing is written. A file that this project did not install is renamed to `<name>.pack.backup-<time>`, which the game does not load.
+- **Not done:** turning the mod on in the launcher. Its list belongs to the launcher.
+- **`script-text`.** `string.find` and `string.match` on text read from the screen are followed to the texts they search for. A table with the game's ids as keys is linked to the row with that id, the on-screen name if there are several; other texts to game texts that start with them. In the owner's project all linked rows match (184 region names, 47 crusade texts, the spy action).
+- **Searched texts are always listed for translation,** also when no script shows them. A project made from nothing used to leave them out, so the script searched for the English words.
+- **Not covered:** words a script replaces in a text (`number`, `faction1`). `number` is also an ordinary word, so a check would mostly be wrong.
+
+## 2026-12-23 · "Reviewed" accepts warnings, not errors
+
+**Status: decided** (owner's choice between this and keeping the two apart).
+
+- **Why:** a person who marks a row reviewed has read it, so accepting each piece of advice as well was double work. A damaged code is easy to miss while reading, so errors still need their own accept.
+- **Everywhere a row becomes reviewed by hand:** the editor, the status cell, the row menu, the Reviewed button, Accept in the diff view and Accept all shown. An import with status "reviewed" does not accept anything, because nobody read those rows.
+- **Several rows at once** ask first, with the number of warnings, of language mistakes among them, and of rows whose errors stay.
+- **Rows reviewed earlier** keep showing their warnings; ticking them and pressing Reviewed accepts those too.
+
+## 2026-12-23 · Only damaged codes block export
+
+**Status: decided** (owner request: a wrong letter or a style mistake cannot break the file, so it must not stop the build).
+
+- **Errors now:** `tag-broken` (open, closed twice or cut, unless the original is the same), `placeholder-count` (`%n`, `%d`, `||`) and `placeholder-order`. How the game treats these cases was not tested; they block to be safe, and can be accepted.
+- **Warnings now:** other colour, other link or a pair left out (`markup-count`, `markup-order`), the sign in `%+n`, forbidden words, Russian and mixed letters, an empty target.
+- **Language mistakes** (`language: true` on a rule) have their own filter and come first among the warnings, or a few dozen of them would be lost among thousands of typography notes.
+- **`<Empty>`, `<TAB>`, `<Esc>`** are the only `<...>` in MK1212 and are text. Only their brackets are codes now, so the word can be translated, replaced and sent to DeepL. Known HTML tags, `</...>` and `<color=...>` stay whole.
+- **Accepted findings hold.** Flags made with the older single markup rule also cover the new rules, while the row's codes stay the same.
+- **The Export page** says how many warnings are left, next to the button, and does not stop.
+
+## 2026-12-22 · Findings show their place; the dash rule follows the original
+
+**Status: decided** (owner request).
+
+- **Dash.** The rule speaks only when the original has a long dash (– — ―, not a range of numbers). On MK1212 it gave 4,857 warnings, 3,357 of them on rows whose original has no dash at all.
+- **Marks.** `issueMarks` in core gives the ranges. Codes of both texts are lined up in order, so the pair that is really missing is marked. Findings without a place (length, glossary, same as the original) have no marks; accepted findings are not marked.
+- **In the editor's text box** the marks lie under the box, because a text box cannot colour its own text.
+- **Changes of the original** are shown in the editor from `prevSource`. For text taken from a published mod the old original is unknown, so only markup differences can be shown.
+
+## 2026-12-22 · M9: scripts list only what the player sees
+
+**Status: decided** (owner request after a test in the game; changes the `lua` row of SPEC §5).
+
+- **What went wrong in the game.** The population panel was empty. `mechanics_population_ui.lua` runs only if `GetStateText() == "Population of"`, and that game text is translated ("Населення м."). Comparisons were never rows, so the built script kept the English one and did nothing. The published mod had the comparison translated by hand.
+- **Comparisons with the screen follow the game text by themselves.** On build and export the literal becomes the translation of the row with the same original text (the most used one, if there are several). It is listed only when no row of the project has that text. Checked in the pack built from a new project: all four comparisons hold the translated text. Not yet checked in the game.
+- **Only strings that reach the screen are listed.** `luaflow.ts` follows strings to `SetStateText` and `SetTooltipText` through variables, table fields, `..`, arguments, results, loops and modules, over all scripts together. A mod without such calls is listed in full, because there is nothing to judge by. Measured on MK1212: of 12,820 strings that a published Russian or Ukrainian translation had changed, 12,594 are found to be shown; the other 226 are never used by a script, only logged, or used as code. Strings without a translation: 833 before, 215 now.
+- **Strings the code decides by are protected** (121): compared with a string of the code, or used to look up a key. Example: `POPE_LIST[1].id = "Innocentius III"` is taken apart to count popes, so translating it breaks the numbering. These are written as in the original even if the published translation changed them.
+- **No translated work is dropped:** a string that is not shown but has a translation stays listed.
+- **Pairing by code, not by number.** `Check#4` or `LIST[3]` in a script made from another version is lined up by the code around the string and its colour codes; what cannot be told apart is left empty. It replaces the pairing by counts (`alignToSource`) and is used for references, the base and source updates. All order keys of the Russian mod are paired; six of the Ukrainian one are left out.
+- **References.** A script's key counts only in that script: `main#1` of one file used to show up as the reference of another. A reference equal to the original is not shown.
+- **Row numbers did not change,** so stored work keeps its keys. Text that used to be missed ("Faction", "County/Duchy", "[[/rgba]]\\n\\nEffects:") is numbered apart (`Check+#1`).
+- **All scripts of the original are copied to `sources/`,** also those without text, because they may be the ones that show it.
+- **Work from another project folder.** "Take translations from another project" on the Game mods page takes edited, accepted and machine rows, inherited rows where the new project has none, and the DeepL cache. A changed original goes to review.
+
+## 2026-12-22 · M9 step 3: a "Game mods" page with three steps
+
+**Status: decided** (owner feedback: the roles were unclear, submods got in through the suggestion, and Export was the wrong place). Replaces the role list and the name-based suggestion of the entry below.
+
+- **Own page, right under Home.** Choosing mods is the start of the work; Export keeps only "Build mod". The new-project form uses the same three steps.
+- **One question per step:** 1 Original, 2 Translation you continue (one, or none), 3 References. A mod chosen in one step is not offered in the others, and mods that look like a translation are not offered as an original. One that is chosen anyway gets a warning.
+- **Grouping.** Three words that start the titles of two or more mods name a group; the initials count too (MK1212). A main part holds at least 25 % of the text files of the group's largest pack and is not called a submod. The rest are add-ons, folded away. Translations are known by words in the title or file name. These are hints for sorting only.
+- **Suggestions compare files, never names:** they name originals whose text the chosen translation holds.
+- **References of an existing project** can come from an installed mod. The project's reference of that language is used and its text replaced (the page says so first); a new language is added to `languages.reference`.
+- **Changing the choice** does not remove files by itself. Source files from none of the chosen mods are counted, and "Keep only the chosen mods" takes them out as a source update does, so their translations go to `work/_obsolete/`.
+- **Checked on a copy of the owner's project** in which the Russian mod had been imported as an original: 123,820 stray rows removed, 92,956 of 92,956 translations unchanged.
+
+## 2026-12-22 · M9 step 3: choosing installed mods from a list
+
+**Status: decided** (owner request: a translator should not need to know where pack files are).
+
+- **Everything comes from files on the computer, no network.** Games: Steam's `appmanifest_*.acf` whose `data` folder holds packs. Mods: the Workshop folder and the game's `data` folder. Update dates: `appworkshop_<id>.acf`, which also tells when a newer version is not downloaded yet. Titles: the game launcher's `*-moddata.dat`; the file name when it does not know a mod.
+- **Hidden by default:** packs without text and the game's own packs. The owner's mod needs only its own two packs: they cover 209 of the 218 text files of the published translation; the other nine are kept as they are.
+- **Suggestions.** With a translation or reference chosen, the app suggests the mods that hold the files it translates (at least 5 % each); otherwise mods whose title starts with the same three words. Nothing is chosen without a click.
+- **Load order** is worked out, not asked: the game's packs first, then by name, since the game lets the pack whose name sorts first win.
+- **Updates.** `.cache/state.json` remembers the update date of each pack the project took. A newer installed one is shown on Home and at "Build mod"; "Take the installed version" is the ordinary §10 update with the packs as the new source, and replaces the references that `packs.references` names.
+- **A new project from a published translation cannot tell which English lines changed before it was made**, because Steam keeps only the newest version. Measured on the owner's mod: 955 rows fewer than in the existing project, which has the older English. The form says so and points to the existing project.
+- **Not supported:** encrypted packs and the PFH5 format of later games; they are listed as unreadable.
+
+## 2026-12-22 · M9 step 2: "Build mod" for an existing project
+
+**Status: decided** (within SPEC §4 "Mods"; places are written as `data:<game folder>/<pack>` and `workshop:<item id>/<pack>`).
+
+- **Connecting never changes what is there.** Missing source files are added and filled by the ordinary first import (so rows whose English changed since the base's version go to review). Files that differ from the installed mod are only counted: that is a source update. All packs are read before anything is written.
+- **Kept files.** Everything in the old mod without a source file in the project goes to `pack/`, also loc tables without an English original. Files already in `pack/` are not overwritten.
+- **Left out of the build:** files without a translated row (the original's own file is then used), and source files without rows are not added to the project.
+- **Line breaks.** A lone `\n` in a translated row becomes a real line break unless the source row has one too.
+- **QA errors block the build**, as they block the export. The owner's published mod brings 92; they can be fixed, or accepted for the whole selection.
+- **Shell.** Two read-only commands (`pack_size`, `pack_read`), only for `.pack` files, found through Steam's registry key and `libraryfolders.vdf`. `winreg` was already a dependency of Tauri.
+- **Checked on a copy of the owner's project** with `local_en`, `1212compbuild_v2` and `1-1212scripts`: 153 files and 81,583 rows added, 79,532 rows filled, 695 for review; 176 of 176 existing work files unchanged; map, fonts and the other kept files byte-identical in the built pack; 905 old rows dropped, all without a key in the current English. RPFM lists the built pack. Not tried in the game yet.
+
+## 2026-12-22 · M9 step 1: packs in, pack out
+
+**Status: decided** (owner's request and design approval; SPEC §1, §4, §5 and §11 changed).
+
+- **Why.** The translator should pick mods, not files. MK1212 keeps its English in two packs; the owner's project had only the 19 tables of `1-1212scripts.pack`, not the 162 of `1212compbuild_v2.pack`, so 169 Ukrainian tables had no source and were left out of the export.
+- **Measured** (text tables only, published Ukrainian mod against the installed MK1212): 77,700 rows up to date, 181 with changed English, 2,973 without Ukrainian, about 900 no longer used.
+- **No RPFM dependency.** Both formats are small and are read and written in core. RPFM is used only as an independent check during development.
+- **Keep everything else.** The owner's mod holds a hand-made map image and fonts taken from the Russian translation. All files the app does not translate are kept in `pack/`. A mod made from scratch holds only translated files.
+- **Line breaks.** RPFM writes a line break in TSV as two backslashes and `n`. The app keeps that form, so source hashes of existing projects do not change. One backslash and `n`, which the app's editor writes for a new line, stays literal in RPFM; three rows of the published mod have this fault. The build (step 2) turns both into a line break.
+- **Order.** All 17 plain packs of the game and 64 of the 71 mod packs of this format are sorted by lower-case path; built packs are too.
+- **Checked.** Five installed packs (the game's English, the MK1212 scripts, the Russian mod and both Ukrainian mods) are rebuilt byte for byte, with every loc table taken through TSV and back (`pack.corpus.test.ts`, skipped where the game is not installed). RPFM 4.7.4 lists all files of an updated and a from-scratch pack built by core, and extracts the same TSV. Not tried in the game yet.
+
 ## 2026-12-22 · After M8: accepted QA findings, Reviewed button, DeepL in the editor
 
 **Status: decided** (owner's request; SPEC §8 and §9 changed, §3 to §5 unchanged).

@@ -82,9 +82,10 @@ Keep the project folder in Git if you work with others: the work files are made 
 4. **Machine drafts (optional, costs DeepL characters):** **DeepL…** first shows what a run would cost.
    Drafts appear in their own column; take one with **Ctrl+Enter**, or tick rows and press **Accept drafts**.
 5. **Check:** the **QA** button in the header counts problems in the whole project.
-   Red errors (for example broken `[[...]]` markup) block export; amber warnings are advice.
+   Red errors (a broken `[[...]]` tag, a lost `%n`) block export; amber warnings are advice, wrong letters and words first.
 6. **Review:** after the game updates, changed lines go to the **Review queue** (the **Show** filter).
 7. **Export:** writes the game files into `export/`, ready for RPFM.
+   For Total War mods chosen on the **Game mods** page, **Build and install…** makes the finished `.pack` and puts it into the game.
 
 Useful helpers: **Global queue** (lines from all files at once, with search),
 **Find and replace…** (change a word everywhere, with preview and undo), and the glossary.

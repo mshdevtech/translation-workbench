@@ -40,7 +40,7 @@ function planted() {
       `${name}_1\t${Array.from({ length: i }, (_, k) => cases[k % 3]).join(' and ')}.`,
       `${name}_2\t${i % 2 === 0 ? 'The chiefs gather.' : 'Nobody gathers.'}`,
       `${name}_3\t${i % 3 === 0 ? "The chief's banner." : 'A banner.'}`,
-      `${name}_4\t${i <= 4 ? 'Lands of the chiefdom.' : 'Lands.'} mischief [[url:chiefs]]x[[/url]] <chief>`,
+      `${name}_4\t${i <= 4 ? 'Lands of the chiefdom.' : 'Lands.'} mischief [[url:chiefs]]x[[/url]] <color=chief>`,
     ];
     expected.chief += i;
     if (i % 2 === 0) expected.chiefs++;
@@ -79,7 +79,7 @@ describe('M2d acceptance: planted English forms', () => {
     expect(result.applied).toBe(hits.length);
     const f04 = new Map(readWorkFile(await mem.read('work/xx/text/db/f04.work.tsv')).map((r) => [r.key, r.target]));
     expect(f04.get('f04_1')).toBe('warlord and Warlord and WARLORD and warlord.');
-    expect(f04.get('f04_4')).toBe('Lands of the chiefdom. mischief [[url:chiefs]]x[[/url]] <chief>');
+    expect(f04.get('f04_4')).toBe('Lands of the chiefdom. mischief [[url:chiefs]]x[[/url]] <color=chief>');
     expect(discoverForms(await loadProject(mem), 'chief').forms.map((f) => [f.form, f.count])).toEqual([['chiefdom', 4]]);
 
     // 4. One undo restores byte-identical work files.

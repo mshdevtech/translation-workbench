@@ -4213,7 +4213,7 @@ dependencies = [
 
 [[package]]
 name = "translation-workbench"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "keyring",
  "reqwest 0.12.28",
@@ -4226,6 +4226,7 @@ dependencies = [
  "tauri-plugin-process",
  "tauri-plugin-updater",
  "tauri-plugin-window-state",
+ "winreg",
 ]
 
 [[package]]

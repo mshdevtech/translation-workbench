@@ -201,20 +201,22 @@ describe('firstImport with made_from', () => {
     await expect(firstImport(fs, await loadProject(fs), 'uk')).rejects.toThrow(/already has translations/);
   });
 
-  it('does not pair order-keyed rows (Lua strings in code) where the base had other code', async () => {
+  it('pairs strings of a script by the code around them, and leaves out what it cannot pair', async () => {
     const fs = project();
-    // Scope "Check": 2 strings in the version, 3 in the base (other code): not imported.
-    // Scope "Show": 1 and 1: imported.
-    fs.files.set('versions/v1/sources/en/text/db/e.loc.tsv', new TextEncoder().encode(loc('e', ['Check#1\tFirst\ttrue', 'Check#2\tSecond\ttrue', 'Show#1\tShown\ttrue'])));
-    fs.files.set('sources/en/text/db/e.loc.tsv', new TextEncoder().encode(loc('e', ['Check#1\tFirst\ttrue', 'Check#2\tSecond\ttrue', 'Show#1\tShown\ttrue'])));
-    fs.files.set('bases/uk/text/db/e.loc.tsv', new TextEncoder().encode(loc('e', ['Check#1\tНульовий\ttrue', 'Check#2\tПерший\ttrue', 'Check#3\tДругий\ttrue', 'Show#1\tПоказано\ttrue'])));
+    const put = (p: string, text: string) => fs.files.set(p, new TextEncoder().encode(text));
+    put('project.yaml', fs.text('project.yaml').replace(/^folders:.*$/m, (l) => (l.includes('[') ? l.replace('[', '[{ path: lua, adapter: lua }, ') : `${l}\n  - { path: lua, adapter: lua }`)));
+    const show = 'function Show(u)\n  u:SetStateText("Shown");\nend\n';
+    const en = `function Check(u)\n  u:SetStateText("First");\n  if a then u:SetTooltipText("Second") end\nend\n${show}`;
+    put('versions/v1/sources/en/lua/e.lua', en);
+    put('sources/en/lua/e.lua', en);
+    put('bases/uk/lua/e.lua', `function Check(u)\n  old_call(b, "Нульовий рядок", c, d, e, f);\n  u:SetStateText("Перший");\n  if a then u:SetTooltipText("Другий") end\nend\n${show.replace('Shown', 'Показано')}`);
     const { project: p, report } = await firstImport(fs, await loadProject(fs), 'uk');
-    expect(report.misaligned).toBe(3);
-    const e = p.files.find((f) => f.path === 'text/db/e.loc.tsv')!.units;
+    expect(report.misaligned).toBe(1);
+    const e = p.files.find((f) => f.path === 'lua/e.lua')!.units;
     expect(e.map((u) => [u.key, u.target, u.status])).toEqual([
-      ['Check#1', '', 'untranslated'],
-      ['Check#2', '', 'untranslated'],
-      ['Show#1', 'Показано', 'inherited'],
+      ['Check+#1', 'Перший', 'inherited'],
+      ['Check+#2', 'Другий', 'inherited'],
+      ['Show+#1', 'Показано', 'inherited'],
     ]);
   });
 

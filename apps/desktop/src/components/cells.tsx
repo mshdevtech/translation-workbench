@@ -1,7 +1,8 @@
-import { type Glossary, type GlossaryHit, type QaIssue, qaKey, type Status, type Unit } from '@tw/core';
+import { type Glossary, type GlossaryHit, issueMarks, type Mark, type QaIssue, qaKey, type Status, type Unit, type UnitMarks } from '@tw/core';
 import type { CustomCellRendererProps } from 'ag-grid-react';
 import { Fragment } from 'react';
 import { Tip, useI18n } from '../i18n/index.tsx';
+import { cut } from '../logic/marks.ts';
 import { useStore } from '../store.ts';
 
 /** Game text writes line breaks as the two characters `\n`; show them as a dim ↵ glyph. */
@@ -28,30 +29,54 @@ export function TextCell(props: CustomCellRendererProps<Unit, string>) {
   return props.value ? <GameText text={props.value} /> : null;
 }
 
+/** How a QA mark looks: red for an error, amber for a warning. */
+export const markStyle = (severity: Mark['severity']) =>
+  severity === 'error' ? 'rounded-sm bg-rose-200 text-inherit outline outline-1 outline-rose-400' : 'rounded-sm bg-amber-200 text-inherit outline outline-1 outline-amber-400';
+
+const NO_MARKS: UnitMarks = { source: [], target: [] };
+/** The places of the row's findings that still count. Follows the store: QA is rechecked after an edit. */
+export function useMarks(unit: Unit | undefined): UnitMarks {
+  const issues = useStore((s) => (unit ? s.qa?.issues.get(qaKey(unit.file, unit.key)) : undefined));
+  return unit && issues ? issueMarks(unit, issues) : NO_MARKS;
+}
+/** The same outside a component (tooltips). */
+export function marksOf(unit: Unit): UnitMarks {
+  return issueMarks(unit, useStore.getState().qa?.issues.get(qaKey(unit.file, unit.key)) ?? []);
+}
+
 /**
- * Game text with glossary hits marked (§8 "Glossary hits highlighted"). In a source text the hit
- * is a source term; in a target text it is the glossary target of a term found in the source.
+ * Game text with glossary hits (§8 "Glossary hits highlighted") and QA marks (M9). In a source text
+ * a hit is a source term; in a target text it is the glossary target of a term found in the source.
  */
-export function GlossaryText({ text, hits, side, className = '' }: { text: string; hits: GlossaryHit[]; side: 'source' | 'target'; className?: string }) {
+export function GlossaryText({ text, hits, side, marks = [], className = '' }: { text: string; hits: GlossaryHit[]; side: 'source' | 'target'; marks?: readonly Mark[]; className?: string }) {
   const t = useI18n((s) => s.t);
-  if (hits.length === 0) return <GameText text={text} className={className} />;
-  const parts: React.ReactNode[] = [];
-  let at = 0;
-  hits.forEach((h, i) => {
-    if (h.start > at) parts.push(<GameText key={`p${i}`} text={text.slice(at, h.start)} />);
-    parts.push(
-      <mark
-        key={`m${i}`}
-        className={`rounded-sm px-px ${side === 'source' ? 'bg-sky-100 text-inherit underline decoration-sky-400 decoration-dotted' : 'bg-emerald-100 text-inherit'}`}
-        aria-label={t('glossary.hit', { source: h.entry.source, target: h.entry.target, note: h.entry.note || '—' })}
-      >
-        <GameText text={text.slice(h.start, h.end)} />
-      </mark>,
-    );
-    at = h.end;
-  });
-  if (at < text.length) parts.push(<GameText key="end" text={text.slice(at)} />);
-  return <span className={className}>{parts}</span>;
+  if (hits.length + marks.length === 0) return <GameText text={text} className={className} />;
+  return (
+    <span className={className}>
+      {cut(text.length, hits, marks).map(({ start, end, a: h, b: mark }) => {
+        const body = <GameText text={text.slice(start, end)} />;
+        const hit = h && (
+          <mark
+            className={`rounded-sm px-px ${side === 'source' ? 'bg-sky-100 text-inherit underline decoration-sky-400 decoration-dotted' : 'bg-emerald-100 text-inherit'}`}
+            aria-label={t('glossary.hit', { source: h.entry.source, target: h.entry.target, note: h.entry.note || '—' })}
+          >
+            {body}
+          </mark>
+        );
+        return (
+          <Fragment key={start}>
+            {mark ? (
+              <mark data-qa={mark.severity} className={markStyle(mark.severity)}>
+                {body}
+              </mark>
+            ) : (
+              (hit ?? body)
+            )}
+          </Fragment>
+        );
+      })}
+    </span>
+  );
 }
 
 /** Glossary hits of a row: source terms, and the targets of those terms found in the target. */
@@ -66,8 +91,9 @@ export const useGlossary = () => useStore((s) => s.qa?.ctx.glossary);
 
 export function SourceCell(props: CustomCellRendererProps<Unit, string>) {
   const glossary = useGlossary();
+  const marks = useMarks(props.data);
   if (!props.value || !props.data) return null;
-  return <GlossaryText text={props.value} hits={glossaryHits(glossary, props.data).source} side="source" />;
+  return <GlossaryText text={props.value} hits={glossaryHits(glossary, props.data).source} side="source" marks={marks.source} />;
 }
 
 /** What a grid passes to its cells. */
@@ -83,7 +109,8 @@ export interface CellContext {
 export function TargetCell(props: CustomCellRendererProps<Unit, string, CellContext>) {
   const t = useI18n((s) => s.t);
   const glossary = useGlossary();
-  if (props.value && props.data) return <GlossaryText text={props.value} hits={glossaryHits(glossary, props.data).target} side="target" />;
+  const marks = useMarks(props.data);
+  if (props.value && props.data) return <GlossaryText text={props.value} hits={glossaryHits(glossary, props.data).target} side="target" marks={marks.target} />;
   const open = props.context?.openTranslate;
   return (
     <span className="flex min-w-0 items-center gap-1">
@@ -153,9 +180,51 @@ export function StatusCell(props: CustomCellRendererProps<Unit, Status>) {
   return props.value ? <StatusChip status={props.value} /> : null;
 }
 
-/** The full text of a cell in its tooltip (M8 item 3): game line breaks as real ones. */
-export function FullText({ text, ghost = false }: { text: string; ghost?: boolean }) {
-  return <span className={ghost ? 'italic text-slate-500' : ''}>{text.replaceAll('\\n', '\n')}</span>;
+/** The full text of a cell in its tooltip (M8 item 3): game line breaks as real ones, QA marks (M9). */
+export function FullText({ text, ghost = false, marks = [] }: { text: string; ghost?: boolean; marks?: readonly Mark[] }) {
+  return (
+    <span className={ghost ? 'italic text-slate-500' : ''}>
+      <MarkedLines text={text} marks={marks} />
+    </span>
+  );
+}
+
+/** Every finding that covers a piece of the text, for its tooltip in the editor. */
+const issuesAt = (marks: readonly Mark[], start: number, end: number) => [...new Set(marks.filter((m) => m.start <= start && m.end >= end).map((m) => m.issue))].join(' ');
+
+/** Findings in a (dark) tooltip: what is wrong here, and what the rule is about. */
+export function IssueNotes({ issues }: { issues: readonly QaIssue[] }) {
+  const { t, m } = useI18n();
+  return (
+    <span className="block space-y-2" data-testid="issue-notes">
+      {issues.map((i, k) => (
+        <span key={k} className="block">
+          <span className={`block font-semibold ${i.severity === 'error' ? 'text-rose-300' : 'text-amber-300'}`}>
+            {t(`qa.severity.${i.severity}`)} · {t(`qa.rule.${i.rule}`)}
+          </span>
+          <span className="block break-words">{m({ code: `qa.${i.rule}`, params: i.params })}</span>
+          <span className="block text-slate-300">{t(`help.qa.rule.${i.rule}`)}</span>
+        </span>
+      ))}
+    </span>
+  );
+}
+
+/** Text with QA marks and real line breaks. A marked line break shows a ↵. */
+export function MarkedLines({ text, marks }: { text: string; marks: readonly Mark[] }) {
+  return cut(text.length, marks, []).map(({ start, end, a: mark }) => {
+    const piece = text.slice(start, end);
+    if (!mark) return <Fragment key={start}>{piece.replaceAll('\\n', '\n')}</Fragment>;
+    const isBreak = piece === '\\n';
+    return (
+      <Fragment key={start}>
+        <mark data-qa={mark.severity} data-issues={issuesAt(marks, start, end)} className={markStyle(mark.severity)}>
+          {isBreak ? '↵' : piece.replaceAll('\\n', '\n')}
+        </mark>
+        {isBreak && '\n'}
+      </Fragment>
+    );
+  });
 }
 
 /** Glossary terms found in a cell, listed under its full text in the tooltip. */
@@ -171,4 +240,25 @@ export function GlossaryList({ hits }: { hits: GlossaryHit[] }) {
       ))}
     </ul>
   );
+}
+
+/** The marks alone, to lie under a text box that holds the same text: the letters are not visible. */
+export function MarkedUnderlay({ text, marks }: { text: string; marks: readonly Mark[] }) {
+  return cut(text.length, marks, []).map(({ start, end, a: mark }) => {
+    const piece = text.slice(start, end);
+    if (!mark) return <Fragment key={start}>{piece}</Fragment>;
+    // The ↵ of a marked line break takes no room, so the lines stay under those of the box.
+    return piece === '\n' ? (
+      <Fragment key={start}>
+        <mark data-qa={mark.severity} data-issues={issuesAt(marks, start, end)} className={`${markStyle(mark.severity)} absolute`}>
+          <span className="text-slate-700">↵</span>
+        </mark>
+        {piece}
+      </Fragment>
+    ) : (
+      <mark key={start} data-qa={mark.severity} data-issues={issuesAt(marks, start, end)} className={markStyle(mark.severity)}>
+        {piece}
+      </mark>
+    );
+  });
 }

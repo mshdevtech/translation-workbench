@@ -3,7 +3,7 @@
 // the same kind of problem in the selection, file or list), Mark reviewed and Reset row. With
 // several rows selected and the clicked row among them, the row actions apply to all of them.
 // Every change is one undoable step. A bulk fix first shows each change and the count.
-import { acceptIssues, acceptRow, canAcceptIssue, editTarget, FIXABLE_RULES, fixRow, hasAcceptedIssues, planFixes, type PlannedFix, type ProjectConfig, unacceptIssues, type Unit } from '@tw/core';
+import { acceptIssues, canAcceptIssue, editTarget, FIXABLE_RULES, fixRow, hasAcceptedIssues, planFixes, type PlannedFix, type ProjectConfig, unacceptIssues, type Unit } from '@tw/core';
 import type { CellContextMenuEvent, GridApi, IRowNode } from 'ag-grid-community';
 import { useCallback, useState } from 'react';
 import { Rich, Tip, useI18n } from '../i18n/index.tsx';
@@ -23,6 +23,8 @@ export interface RowScope {
   config: ProjectConfig;
   /** Grid refresh after a change. */
   refresh: () => void;
+  /** Marks rows reviewed; asks first when that would accept warnings of several rows. */
+  review: (rows: Unit[]) => void;
   /** Extra item: open the row in its file (views over many files). */
   onOpen?: ((file: string, key: string) => void) | undefined;
   /** Fix all… for these rows (the dialog with every proposed change). */
@@ -207,7 +209,7 @@ export function useRowMenu(scope: RowScope) {
         label: many ? t('rowMenu.reviewedMany', { count }) : t('rowMenu.reviewed'),
         help: t('help.rowMenu.reviewed'),
         disabled: !rows.some((r) => r.target !== ''),
-        run: () => change('status', rows.filter((r) => r.target !== ''), acceptRow),
+        run: () => scope.review(rows.filter((r) => r.target !== '')),
       });
       items.push({
         label: many ? t('rowMenu.resetMany', { count }) : t('rowMenu.reset'),

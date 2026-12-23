@@ -221,6 +221,14 @@ export async function loadDeeplCache(fs: ReadFs): Promise<DeeplCache> {
   return new DeeplCache(jsonl<CacheEntry>(await readText(fs, CACHE_PATH)));
 }
 
+/** Adds the results stored in another project folder; returns how many were new. */
+export async function mergeDeeplCache(fs: ProjectFs, from: ReadFs): Promise<number> {
+  const have = await loadDeeplCache(fs);
+  const add = jsonl<CacheEntry>(await readText(from, CACHE_PATH)).filter((e) => have.get(e.k) === undefined);
+  await appendLines(fs, CACHE_PATH, add);
+  return add.length;
+}
+
 export type StopReason = 'cap-run' | 'cap-day' | 'cap-project' | 'account' | 'quota' | 'error';
 
 export interface LedgerEntry {

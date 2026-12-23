@@ -6,13 +6,14 @@ export function toEditor(text: string): string {
   return /\r|\n/.test(text) ? text : text.replaceAll('\\n', '\n');
 }
 
-/** What Enter does in the editor: save, a new line, or nothing special. */
-export function editorKey(e: { key: string; shiftKey: boolean; ctrlKey: boolean; altKey: boolean; metaKey: boolean; isComposing?: boolean }): 'save' | 'newline' | 'cancel' | undefined {
+/** What Enter does in the editor: save, save as reviewed (Ctrl), a new line (Shift), or nothing special. */
+export function editorKey(e: { key: string; shiftKey: boolean; ctrlKey: boolean; altKey: boolean; metaKey: boolean; isComposing?: boolean }): 'save' | 'review' | 'newline' | 'cancel' | undefined {
   if (e.isComposing) return undefined;
   if (e.key === 'Escape') return 'cancel';
   if (e.key !== 'Enter') return undefined;
   if (e.shiftKey) return 'newline';
-  if (e.altKey || e.ctrlKey || e.metaKey) return undefined;
+  if (e.altKey) return undefined;
+  if (e.ctrlKey || e.metaKey) return 'review';
   return 'save';
 }
 

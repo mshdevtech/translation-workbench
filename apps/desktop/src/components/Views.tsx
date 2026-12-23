@@ -12,6 +12,8 @@ import { MARKABLE, withMarks } from '../logic/projectState.ts';
 import { useStore } from '../store.ts';
 import { agLocaleText } from './agLocale.ts';
 import { gridTheme } from './gridTheme.ts';
+import { ModPack, WarningsNote } from './ModPack.tsx';
+import { ModUpdates } from './ModUpdates.tsx';
 import { SettingsBody } from './Settings.tsx';
 
 const STATE_STYLE: Record<Step['state'], string> = {
@@ -24,7 +26,7 @@ const STATE_STYLE: Record<Step['state'], string> = {
 const STATE_MARK: Record<Step['state'], string> = { done: '✓', todo: '○', attention: '!', skip: '–' };
 
 /** Home (item 4): the project's checklist, each step with its state and a button to do it. */
-export function HomeView({ project, onStep }: { project: Project; onStep: (id: StepId) => void }) {
+export function HomeView({ project, onStep, onMods }: { project: Project; onStep: (id: StepId) => void; onMods: () => void }) {
   const { t, n } = useI18n();
   const root = useStore((s) => s.root) ?? '';
   const qa = useStore((s) => s.qa);
@@ -55,6 +57,20 @@ export function HomeView({ project, onStep }: { project: Project; onStep: (id: S
 
   return (
     <div className="h-full overflow-y-auto bg-slate-50 p-6">
+      <div className="mx-auto mb-4 max-w-3xl empty:hidden">
+        {project.config.packs ? (
+          <ModUpdates packs={project.config.packs} quiet />
+        ) : (
+          <div className="flex items-center gap-3 rounded-xl bg-white p-4 text-sm shadow-sm ring-1 ring-slate-200">
+            <p className="min-w-0 flex-1 text-slate-700">{t('gameMods.home')}</p>
+            <Tip text={t('help.nav.mods')} align="end">
+              <button type="button" onClick={onMods} className="shrink-0 rounded-md bg-white px-3 py-1 font-medium text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50">
+                {t('gameMods.choose')}
+              </button>
+            </Tip>
+          </div>
+        )}
+      </div>
       <section className="mx-auto max-w-3xl rounded-xl bg-white p-5 shadow-sm ring-1 ring-slate-200" aria-label={t('home.checklist')}>
         <div className="flex items-center gap-2">
           <h2 className="text-base font-semibold text-slate-900">{t('home.checklist')}</h2>
@@ -218,7 +234,7 @@ export function GlossaryView({ project }: { project: Project }) {
 }
 
 /** Export: what will be written, what blocks it, and the last result. */
-export function ExportView({ project, onShowErrors }: { project: Project; onShowErrors: () => void }) {
+export function ExportView({ project, onShowErrors, onShowQa, onMods }: { project: Project; onShowErrors: () => void; onShowQa: (filter: string) => void; onMods: () => void }) {
   const { t, n, m, time } = useI18n();
   const { exporting, exported, exportError, runExport } = useStore();
   const qa = useStore((s) => s.qa);
@@ -243,6 +259,7 @@ export function ExportView({ project, onShowErrors }: { project: Project; onShow
             </Tip>
           </p>
         )}
+        {!project.config.packs && <WarningsNote onShow={onShowQa} />}
         <Tip text={t('help.header.export', { policy: project.config.emptyPolicy })}>
           <button
             type="button"
@@ -264,6 +281,8 @@ export function ExportView({ project, onShowErrors }: { project: Project; onShow
           </p>
         )}
       </section>
+      <div className="h-4" />
+      <ModPack project={project} onShowErrors={onShowErrors} onShowQa={onShowQa} onMods={onMods} />
     </div>
   );
 }

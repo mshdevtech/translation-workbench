@@ -7,7 +7,21 @@ import {
   type AutopreparePlan,
   acceptDraft,
   attachDrafts,
+  buildMod,
+  type BuildSummary,
+  type CarryReport,
+  carryWork,
   buildTm,
+  connectPacks,
+  type ConnectReport,
+  createModProject,
+  type InstalledMod,
+  type Reference,
+  type ModProjectOptions,
+  planModProject,
+  updateFromPacks,
+  packPlace,
+  type PacksConfig,
   copyTranslatable,
   detectFolders,
   NEW_PROJECT_FILES,
@@ -26,6 +40,7 @@ import {
   checkUnit,
   planAutoprepare,
   projectQaContext,
+  reviewRow,
   type QaContext,
   type QaIssue,
   qaKey,
@@ -55,9 +70,11 @@ import {
 import { create } from 'zustand';
 import type { StepId } from './logic/checklist.ts';
 import { isNumber, loadPref, savePref } from './logic/prefs.ts';
+import { packStates, takenDates } from './logic/mods.ts';
+import { allInstalled } from './mods.ts';
 import { EMPTY_STATE, parseState, type ProjectState, serializeState, STATE_PATH, type StepMark } from './logic/projectState.ts';
 import { popStep, pushStep, type UndoStep } from './logic/undo.ts';
-import { backend } from './backend.ts';
+import { backend, type InstallResult } from './backend.ts';
 
 export type SaveState = 'saved' | 'pending' | 'saving' | 'error';
 
@@ -109,6 +126,15 @@ function recheckFile(qa: QaState, path: string): QaState {
     const k = qaKey(path, u.key);
     if (list.length > 0) qa.issues.set(k, list);
     else qa.issues.delete(k);
+  }
+  // Texts a script searches for: the game rows that must hold them may be in other files.
+  if (file.sought.size > 0) {
+    for (const [k, row] of qa.ctx.links ?? []) {
+      if (!row.texts.some((x) => x.file === path)) continue;
+      const list = checkUnit(row.unit, qa.ctx);
+      if (list.length > 0) qa.issues.set(k, list);
+      else qa.issues.delete(k);
+    }
   }
   return { ...qa, summary: summarize(qa.issues.values()) };
 }
@@ -204,6 +230,8 @@ interface State {
    * they are. Returns how many rows changed.
    */
   changeRows(kind: ChangeKind, changes: readonly { file: string; unit: Unit; next: Unit }[]): number;
+  /** Marks rows reviewed and accepts their warnings; errors stay (§9). */
+  review(kind: ChangeKind, rows: readonly Unit[]): number;
   undoStack: UndoStep<RowBefore>[];
   /** Undoes the last step; returns how many rows went back. */
   undo(): number;
@@ -228,11 +256,32 @@ interface State {
    * form's problems instead when there are any (nothing is created then).
    */
   createNew(input: NewProjectInput, progress: (p: NewProjectProgress) => void): Promise<CoreMessage[]>;
+  /** New project from installed mods (M9 step 3); returns the problems, like createNew. */
+  createFromMods(folder: string, options: ModProjectOptions): Promise<CoreMessage[]>;
   pickAndOpen(): Promise<void>;
   select(path: string): void;
   changed(path: string): void;
   flush(): Promise<void>;
   runExport(): Promise<void>;
+  /** Mods in, mod out (M9): connect the project to its packs, and build the translation mod. */
+  modBusy?: 'connect' | 'build' | 'install' | 'update' | 'carry' | undefined;
+  connected?: ConnectReport | undefined;
+  built?: (BuildSummary & { at: Date }) | undefined;
+  modError?: CoreMessage | undefined;
+  runConnect(packs: PacksConfig, references: readonly Reference[]): Promise<boolean>;
+  runBuild(): Promise<void>;
+  installedMod?: (InstallResult & { at: Date }) | undefined;
+  /** Builds the mod and puts it into the game at `place` (`data:<game folder>/<name>.pack`). */
+  runInstall(place: string): Promise<void>;
+  /** Installed mods with their dates, once a project with packs is open. */
+  installed?: InstalledMod[] | undefined;
+  updateError?: CoreMessage | undefined;
+  /** Takes the installed version of the original and the references into the project (§10). */
+  runModUpdate(): Promise<void>;
+  carried?: CarryReport | undefined;
+  carryError?: CoreMessage | undefined;
+  /** Takes the work done in another project folder of the same mod. */
+  runCarry(folder: string): Promise<void>;
 }
 
 const AUTOSAVE_MS = 600;
@@ -269,9 +318,27 @@ export const useStore = create<State>((set, get) => ({
     return get().qa?.issues.get(qaKey(file, key)) ?? NO_ISSUES;
   },
 
+  async createFromMods(folder, options) {
+    const openPack = (place: string) => backend.openPack(place);
+    try {
+      const plan = await planModProject(options, openPack);
+      if (plan.problems.length > 0) return plan.problems;
+      const { fs } = await backend.createProject(folder);
+      const { report } = await createModProject(fs, plan.options, options.packs, openPack);
+      const installed = await allInstalled();
+      await get().open(folder);
+      if (get().phase !== 'ready') return [];
+      set({ connected: report, installed });
+      await get().saveState({ ...get().projectState, packs: takenDates(options.packs, installed) });
+      return [];
+    } catch (e) {
+      return messages(e);
+    }
+  },
+
   async open(path) {
     tmCache = undefined;
-    set({ phase: 'loading', errors: [], project: undefined, selected: undefined, exported: undefined, prepared: undefined });
+    set({ phase: 'loading', errors: [], project: undefined, selected: undefined, exported: undefined, prepared: undefined, connected: undefined, built: undefined, modError: undefined, updateError: undefined, installed: undefined });
     try {
       const { root, fs } = await backend.open(path);
       const t0 = performance.now();
@@ -284,6 +351,8 @@ export const useStore = create<State>((set, get) => ({
       }
       const projectState = await loadState(fs, root);
       set({ phase: 'ready', root, fs, project, projectState, qa: computeQa(project), loadMs, undoStack: [], lastFix: undefined, selected: project.files[0]?.path, dirty: new Set(), save: 'saved' });
+      // In the background: the project is usable before Steam's files are read.
+      if (project.config.packs) void allInstalled().then((installed) => get().fs === fs && set({ installed }));
     } catch (e) {
       set({ phase: 'error', errors: messages(e) });
     }
@@ -411,10 +480,14 @@ export const useStore = create<State>((set, get) => ({
   },
 
   acceptMany(rows, mode = 'review') {
-    const changes = rows
-      .filter(({ unit }) => mode !== 'unchanged-rename' || isUnchangedRename(unit))
-      .map(({ file, unit }) => ({ file, unit, next: mode === 'unchanged-rename' ? acceptUnchangedRename(unit) : acceptRow(unit) }));
+    if (mode !== 'unchanged-rename') return get().review('accept', rows.map((r) => r.unit));
+    const changes = rows.filter(({ unit }) => isUnchangedRename(unit)).map(({ file, unit }) => ({ file, unit, next: acceptUnchangedRename(unit) }));
     return get().changeRows('accept', changes);
+  },
+
+  review(kind, rows) {
+    const ctx = get().qa?.ctx;
+    return get().changeRows(kind, rows.map((unit) => ({ file: unit.file, unit, next: ctx ? reviewRow(unit, ctx) : acceptRow(unit) })));
   },
 
   changeRows(kind, changes) {
@@ -543,6 +616,7 @@ export const useStore = create<State>((set, get) => ({
     set({
       phase: 'start', project: undefined, qa: undefined, fs: undefined, root: undefined, selected: undefined, dirty: new Set(), save: 'saved',
       exported: undefined, exportError: undefined, lastRun: undefined, lastFix: undefined, undoStack: [], runError: undefined, errors: [], prepared: undefined,
+      connected: undefined, built: undefined, installedMod: undefined, modError: undefined, updateError: undefined, installed: undefined,
     });
   },
 
@@ -559,6 +633,104 @@ export const useStore = create<State>((set, get) => ({
       set({ exportError: messages(e)[0] });
     } finally {
       set({ exporting: false });
+    }
+  },
+
+  async runConnect(packs, references) {
+    const { project, fs } = get();
+    if (!project || !fs || get().modBusy) return false;
+    set({ modBusy: 'connect', modError: undefined, connected: undefined, built: undefined });
+    try {
+      await get().flush();
+      const places: PacksConfig = { source: packs.source.map(packPlace), references: packs.references };
+      if (packs.target !== undefined) places.target = packPlace(packs.target);
+      const r = await connectPacks(fs, project, places, (place) => backend.openPack(place), references);
+      await withDrafts(fs, r.project);
+      set({ project: r.project, qa: computeQa(r.project), connected: r.report, version: get().version + 1, undoStack: [], lastFix: undefined });
+      // A project whose files differ from the installed mod does not have that version yet.
+      const installed = await allInstalled();
+      const dates = takenDates(places, installed);
+      if (r.report.changed.length + r.report.extra.length > 0) for (const p of places.source) if (p in dates) dates[p] = 0;
+      set({ installed });
+      await get().saveState({ ...get().projectState, packs: dates });
+      return true;
+    } catch (e) {
+      set({ modError: messages(e)[0] });
+      return false;
+    } finally {
+      set({ modBusy: undefined });
+    }
+  },
+
+  async runBuild() {
+    const { project, fs } = get();
+    if (!project || !fs || get().modBusy) return;
+    set({ modBusy: 'build', modError: undefined, installedMod: undefined });
+    try {
+      await get().flush();
+      const summary = await buildMod(fs, project, Math.floor(Date.now() / 1000));
+      set({ built: { ...summary, at: new Date() } });
+      await get().saveState({ ...get().projectState, exportedAt: Date.now() });
+    } catch (e) {
+      set({ modError: messages(e)[0], built: undefined });
+    } finally {
+      set({ modBusy: undefined });
+    }
+  },
+
+  async runInstall(place) {
+    const { project, fs } = get();
+    if (!project || !fs || get().modBusy) return;
+    set({ installedMod: undefined });
+    await get().runBuild();
+    const built = get().built;
+    if (!built || get().modError) return;
+    set({ modBusy: 'install' });
+    try {
+      const r = await backend.installMod(built.path, place, get().projectState.installed);
+      set({ installedMod: { ...r, at: new Date() } });
+      await get().saveState({ ...get().projectState, installed: { place, size: r.size, modified: r.modified } });
+    } catch (e) {
+      set({ modError: messages(e)[0] });
+    } finally {
+      set({ modBusy: undefined });
+    }
+  },
+
+  async runModUpdate() {
+    const { project, fs } = get();
+    const packs = project?.config.packs;
+    if (!project || !fs || !packs || get().modBusy || get().running) return;
+    set({ modBusy: 'update', updateError: undefined });
+    try {
+      await get().flush();
+      const r = await updateFromPacks(fs, project, (place) => backend.openPack(place));
+      await withDrafts(fs, r.project);
+      const installed = await allInstalled();
+      const from = packStates(packs, {}, installed).map((s) => s.title).join(', ');
+      set({ project: r.project, qa: computeQa(r.project), lastRun: { kind: 'update', report: r.report, from }, installed, version: get().version + 1, undoStack: [], lastFix: undefined, connected: undefined, built: undefined });
+      await get().saveState({ ...get().projectState, packs: takenDates(packs, installed) });
+    } catch (e) {
+      set({ updateError: messages(e)[0] });
+    } finally {
+      set({ modBusy: undefined });
+    }
+  },
+
+  async runCarry(folder) {
+    const { project, fs } = get();
+    if (!project || !fs || get().modBusy || get().running) return;
+    set({ modBusy: 'carry', carryError: undefined, carried: undefined });
+    try {
+      await get().flush();
+      const { fs: from } = await backend.openNewSource(folder);
+      const r = await carryWork(fs, project, from);
+      await withDrafts(fs, r.project);
+      set({ project: r.project, qa: computeQa(r.project), carried: r.report, version: get().version + 1, undoStack: [], lastFix: undefined, built: undefined });
+    } catch (e) {
+      set({ carryError: messages(e)[0] });
+    } finally {
+      set({ modBusy: undefined });
     }
   },
 }));

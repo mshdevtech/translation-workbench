@@ -15,7 +15,7 @@ function project() {
       WORK,
       'chief_key\tThe chief speaks to the CHIEF.\tedited\tmanual\t\t\t\t',
       "r2\tA chief's banner. Chiefs gather.\tinherited\tbase:x\t\t\t\t",
-      'r3\tMischief in the chiefdom [[url:chiefs]]x[[/url]] <chief>\tedited\tmanual\t\t\t\t',
+      'r3\tMischief in the chiefdom [[url:chiefs]]x[[/url]] <color=chief>\tedited\tmanual\t\t\t\t',
       'r4\t\tuntranslated\t\t\t\t\t',
       'r5\tThe chieftain and the Chief\treviewed\tmanual\t\t\t\t',
       '',

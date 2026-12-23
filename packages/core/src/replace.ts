@@ -69,7 +69,10 @@ export interface Hit {
 }
 
 // `%-` followed by a word is an escaped hyphen ("Left%-click", "25%-of"), not a code such as %-d.
-const MARKUP = /\[\[[^\]]*\]\]|%\+?[A-Za-z]|%-[A-Za-z](?![A-Za-z])|<[^<>\n]*>|\\n|\|\|/g;
+// `<b>` and `</…>` are tags. In `<Empty>` or `<TAB>` the word is text the player reads: only the two
+// brackets are kept as they are, so the word can be translated.
+const MARKUP =
+  /\[\[[^\]]*\]\]|%\+?[A-Za-z]|%-[A-Za-z](?![A-Za-z])|<(?:\/[^<>\n]*|(?:a|b|i|u|p|br|li|ul|em|strong|font|color|size|span|div|img)(?=[\s/>=])[^<>\n]*)>|<(?=[^<>\n]+>)|(?<=<[^<>\n]+)>|\\n|\|\|/g;
 export const W = '\\p{L}\\p{M}\\p{N}_';
 export const APOS = "'’ʼ";
 

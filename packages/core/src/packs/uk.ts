@@ -33,7 +33,8 @@ export const ukPack: LanguagePack = {
   rules: [
     {
       id: 'uk.russian-letters',
-      severity: 'error',
+      severity: 'warning',
+      language: true,
       check(u) {
         const found = [...blankMarkup(u.target).matchAll(RUSSIAN_ONLY)].map((m) => m[0]);
         return found.length > 0 ? [{ letters: [...new Set(found)].join(' ') }] : [];
@@ -41,7 +42,8 @@ export const ukPack: LanguagePack = {
     },
     {
       id: 'uk.mixed-script',
-      severity: 'error',
+      severity: 'warning',
+      language: true,
       check(u) {
         const words = wordsIn(u.target)
           .map((w) => w.text)

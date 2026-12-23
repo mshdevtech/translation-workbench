@@ -61,7 +61,7 @@ function workRows(file: string): Map<string, { target: string; status: string; f
 }
 
 // Markup, written out again here on purpose: [[...]], %n / %+d, <...>, a literal backslash-n, ||.
-const MARKUP = /\[\[[^\]]*\]\]|%[+-]?[A-Za-z]|<[^<>\n]*>|\\n|\|\|/g;
+const MARKUP = /\[\[[^\]]*\]\]|%[+-]?[A-Za-z]|<\/?[a-z][^<>\n]*>|[<>]|\\n|\|\|/g;
 
 function normalize(t: string): string {
   // Lower-case everything outside markup; keep markup as it is; collapse whitespace; trim.

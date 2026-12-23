@@ -23,13 +23,13 @@ describe('Ukrainian pack', () => {
   });
 
   it('flags Russian-only letters as errors', () => {
-    expect(rules('This object', 'Этот объект')).toEqual([['uk.russian-letters', 'error', { letters: 'Э ъ' }]]);
-    expect(rules('Yolka', 'Ёлка')).toEqual([['uk.russian-letters', 'error', { letters: 'Ё' }]]);
+    expect(rules('This object', 'Этот объект')).toEqual([['uk.russian-letters', 'warning', { letters: 'Э ъ' }]]);
+    expect(rules('Yolka', 'Ёлка')).toEqual([['uk.russian-letters', 'warning', { letters: 'Ё' }]]);
   });
 
   it('flags Latin letters mixed into a Cyrillic word as errors, not whole Latin words', () => {
-    expect(rules('Formed', 'Cформований загін')).toEqual([['uk.mixed-script', 'error', { word: 'Cформований' }]]);
-    expect(rules('conquest', 'завоюванняl')).toEqual([['uk.mixed-script', 'error', { word: 'завоюванняl' }]]);
+    expect(rules('Formed', 'Cформований загін')).toEqual([['uk.mixed-script', 'warning', { word: 'Cформований' }]]);
+    expect(rules('conquest', 'завоюванняl')).toEqual([['uk.mixed-script', 'warning', { word: 'завоюванняl' }]]);
     expect(rules('Rome and Ravenna', 'Рим і Ravenna')).toEqual([]);
   });
 
@@ -51,7 +51,7 @@ describe('Ukrainian pack', () => {
     for (const [, bad, use] of cases) {
       const found = checkUnit(unit('Text', bad), ctx).filter((i) => i.rule === 'forbidden');
       expect(found.map((i) => i.params.use), bad).toEqual([use]);
-      expect(found[0]!.severity).toBe('error');
+      expect(found[0]!.severity).toBe('warning');
     }
     for (const [good] of cases) expect(checkUnit(unit('Text', good), ctx).filter((i) => i.rule === 'forbidden'), good).toEqual([]);
   });
@@ -64,7 +64,11 @@ describe('Ukrainian pack', () => {
 
   it('applies the sample style: quotes, dash and ellipsis', () => {
     expect(rules('He said "go"', 'Він сказав "йди"')).toEqual([['quotes', 'warning', { found: '"', expected: '«»' }]]);
-    expect(rules('Iron - men', 'Залізні - люди')).toEqual([['dash', 'warning', { found: '-', expected: '—' }]]);
+    expect(rules('Iron – men', 'Залізні - люди')).toEqual([['dash', 'warning', { found: '-', expected: '—' }]]);
+    expect(rules('Iron—men', 'Залізні - люди')).toEqual([['dash', 'warning', { found: '-', expected: '—' }]]);
+    // The original has no long dash (a range of years is not one): nothing to say.
+    expect(rules('Iron - men', 'Залізні - люди')).toEqual([]);
+    expect(rules('Iron men, 1212–1250', 'Це - залізні люди, 1212–1250')).toEqual([]);
     expect(rules('Wait', 'Чекай...')).toEqual([['ellipsis', 'warning', { expected: '…' }]]);
     expect(rules('well-known', 'добре-відомий')).toEqual([]);
   });

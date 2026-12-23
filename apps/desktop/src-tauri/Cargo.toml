@@ -1,6 +1,6 @@
 [package]
 name = "translation-workbench"
-version = "0.3.1"
+version = "0.4.0"
 description = "Desktop localization editor for game text files"
 license = "MIT"
 edition = "2021"
@@ -23,3 +23,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 keyring = { version = "3.6", features = ["windows-native", "apple-native", "linux-native"] }
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.56"

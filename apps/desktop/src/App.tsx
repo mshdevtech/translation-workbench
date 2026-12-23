@@ -15,6 +15,7 @@ import { filterLabel } from './components/filters.ts';
 import { FIND_EVENT, Grid, NEXT_FLAGGED_EVENT } from './components/Grid.tsx';
 import { HelpButton, HelpGuide } from './components/HelpGuide.tsx';
 import { type Command, MenuBar, useShortcuts } from './components/MenuBar.tsx';
+import { GameModsView } from './components/GameMods.tsx';
 import { NewProject } from './components/NewProject.tsx';
 import { QaView } from './components/QaView.tsx';
 import { QueuePanel } from './components/QueuePanel.tsx';
@@ -62,7 +63,7 @@ function Start() {
   }, [startNew]);
   return (
     <main className="flex h-full justify-center overflow-y-auto bg-slate-50 p-4">
-      <div className={`my-auto h-fit w-full ${creating ? 'max-w-2xl' : 'max-w-lg'} rounded-xl bg-white p-6 shadow-sm ring-1 ring-slate-200`}>
+      <div className={`my-auto h-fit w-full ${creating ? 'max-w-4xl' : 'max-w-lg'} rounded-xl bg-white p-6 shadow-sm ring-1 ring-slate-200`}>
         <div className="flex items-start justify-between gap-3">
           <h1 className="text-lg font-semibold text-slate-900">{t('app.name')}</h1>
           <span className="flex items-center gap-2">
@@ -141,6 +142,11 @@ function Report({ project, loadMs }: { project: Project; loadMs: number | undefi
           />
           {r.obsoleteWorkRows > 0 && <> {t('report.obsolete', { count: r.obsoleteWorkRows })}</>}
         </li>
+        {r.scripts.hidden > 0 && (
+          <li>
+            <Rich text={t('report.scripts', { count: r.scripts.hidden, protected: r.scripts.protected })} />
+          </li>
+        )}
         {r.warnings.map((w, i) => (
           <li key={i} className="text-amber-700">
             {m(w)}
@@ -306,10 +312,10 @@ function NavRail({ active, onGo }: { active: NavItem; onGo: (v: NavItem) => void
   );
 }
 
-const NAV: View[] = ['home', 'translate', 'queue', 'qa', 'glossary', 'prepare', 'deepl', 'replace', 'export', 'settings'];
+const NAV: View[] = ['home', 'mods', 'translate', 'queue', 'qa', 'glossary', 'prepare', 'deepl', 'replace', 'export', 'settings'];
 /** The left navigation adds Lua scripts: the Translate view with the Lua file list (item 5). */
 type NavItem = View | 'lua';
-const RAIL: NavItem[] = ['home', 'translate', 'lua', 'queue', 'qa', 'glossary', 'prepare', 'deepl', 'replace', 'export', 'settings'];
+const RAIL: NavItem[] = ['home', 'mods', 'translate', 'lua', 'queue', 'qa', 'glossary', 'prepare', 'deepl', 'replace', 'export', 'settings'];
 const NAV_GAP_BEFORE = new Set<NavItem>(['prepare', 'export']);
 const VIEW_SHORTCUTS: Partial<Record<View, string>> = {
   home: 'Ctrl+1',
@@ -664,7 +670,9 @@ function WorkspaceReady({ project }: { project: Project }) {
           ) : (
             <section className="min-w-0 flex-1">
               {view === 'home' ? (
-                <HomeView project={project} onStep={onStep} />
+                <HomeView project={project} onStep={onStep} onMods={() => ui.go('mods')} />
+              ) : view === 'mods' ? (
+                <GameModsView project={project} onExport={() => ui.go('export')} onTranslate={() => onStep('translate')} />
               ) : view === 'prepare' ? (
                 <AutopreparePanel
                   onClose={ui.back}
@@ -686,7 +694,7 @@ function WorkspaceReady({ project }: { project: Project }) {
               ) : view === 'glossary' ? (
                 <GlossaryView project={project} />
               ) : view === 'export' ? (
-                <ExportView project={project} onShowErrors={() => ui.go('qa', 'qa-error')} />
+                <ExportView project={project} onShowErrors={() => ui.go('qa', 'qa-error')} onShowQa={(f) => ui.go('qa', f)} onMods={() => ui.go('mods')} />
               ) : (
                 <SettingsView />
               )}

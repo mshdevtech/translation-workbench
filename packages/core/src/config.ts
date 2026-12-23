@@ -35,6 +35,18 @@ export interface CreditConfig {
   url?: string;
 }
 
+/** §4 "Mods" (M9): the packs the project was made from, by place (`workshop:`, `data:` or `file:`). */
+export interface PacksConfig {
+  /** The original, in load order: a later pack replaces a file of the same path. */
+  source: string[];
+  references: Record<ReferenceId, string[]>;
+  /** The existing translation mod to continue. */
+  target?: string;
+}
+
+const PACK_PLACE = /^(?:workshop:\d+\/[^/\\:]+|data:[^/\\:]+\/[^/\\:]+|file:.+)\.pack$/i;
+export const isPackPlace = (s: string): boolean => PACK_PLACE.test(s) && (s.startsWith('file:') || !s.includes('..'));
+
 export interface ProjectConfig {
   game: string;
   languages: LanguageConfig;
@@ -49,6 +61,7 @@ export interface ProjectConfig {
   tmSettings: TmSettings;
   /** `deepl` section (§4 caps, §7), with defaults. */
   deeplSettings: DeeplSettings;
+  packs?: PacksConfig;
 }
 
 /** §7: DeepL caps and run defaults, from `deepl:` in project.yaml. */
@@ -110,7 +123,7 @@ export const EXPORT_DIR = 'export';
 export const KNOWN_ADAPTERS = ['tw-loc-tsv', 'lua'] as const;
 
 const TOP_LEVEL = [
-  'game', 'languages', 'folders', 'versions', 'bases', 'empty_policy', 'empty_reference', 'credits', 'tm', 'deepl',
+  'game', 'languages', 'folders', 'versions', 'bases', 'empty_policy', 'empty_reference', 'credits', 'tm', 'deepl', 'packs',
 ];
 
 const BASE_FIELDS = ['name', 'folder', 'made_from', 'tm'];
@@ -315,6 +328,32 @@ export function parseProjectYaml(text: string): ProjectConfig {
     }
   }
 
+  // packs (M9)
+  let packs: PacksConfig | undefined;
+  if (doc.packs !== undefined) {
+    if (!isObj(doc.packs)) bad('config.notMapping', { field: 'packs' }, 'packs must be a mapping');
+    else {
+      const place = (v: unknown, where: string): string => {
+        const s = scalar(v) ?? '';
+        if (!isPackPlace(s)) bad('config.packPlace', { field: where, value: s }, `${where} "${s}" must be workshop:<id>/<name>.pack, data:<game folder>/<name>.pack or file:<path>.pack`);
+        return s;
+      };
+      const places = (v: unknown, where: string) => list(v, where).map((x, i) => place(x, `${where}[${i}]`));
+      for (const k of Object.keys(doc.packs)) if (!['source', 'references', 'target'].includes(k)) bad('config.unknownField', { field: `packs.${k}` }, `packs: unknown field "${k}"`);
+      packs = { source: places(doc.packs.source, 'packs.source'), references: {} };
+      if (packs.source.length === 0) bad('config.emptyList', { field: 'packs.source' }, 'packs.source must not be empty');
+      const refs = doc.packs.references ?? {};
+      if (!isObj(refs)) bad('config.notMapping', { field: 'packs.references' }, 'packs.references must be a mapping');
+      else {
+        for (const [k, v] of Object.entries(refs)) {
+          if (!reference.some((r) => r.id === k)) bad('config.unknownReference', { field: 'packs.references', value: k }, `packs.references "${k}" is not a declared reference`);
+          packs.references[k] = places(v, `packs.references.${k}`);
+        }
+      }
+      if (doc.packs.target !== undefined) packs.target = place(doc.packs.target, 'packs.target');
+    }
+  }
+
   if (problems.length > 0) throw new ProjectConfigError(problems, issues);
   const config: ProjectConfig = {
     game,
@@ -328,6 +367,7 @@ export function parseProjectYaml(text: string): ProjectConfig {
     deeplSettings,
   };
   if (emptyReference !== undefined) config.emptyReference = emptyReference;
+  if (packs !== undefined) config.packs = packs;
   return config;
 }
 

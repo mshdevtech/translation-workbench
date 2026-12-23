@@ -2,7 +2,7 @@
 // In a plain browser during development: the dev server's /__tw endpoints (dev-fs-plugin.ts).
 // Both give core the same ProjectFs, so the UI and core code paths are identical.
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import { CoreError, type DeeplRequest, type DeeplTransport, deeplHttpTransport, type ProjectFs, type ReadFs } from '@tw/core';
+import { type ByteSource, CoreError, type DeeplRequest, type DeeplTransport, deeplHttpTransport, type InstalledPack, type ProjectFs, type ReadFs } from '@tw/core';
 import { i18n } from './i18n/index.tsx';
 
 export interface Backend {
@@ -19,6 +19,15 @@ export interface Backend {
   createProject(path: string): Promise<{ root: string; fs: ProjectFs }>;
   /** Asks the user for any folder (the New project form). Null when cancelled or not available. */
   pickAnyFolder(title: string): Promise<string | null>;
+  /** Steam's manifests of the installed games that use packs, and the packs of one game with the files that describe them (M9 step 3). */
+  steamGames(): Promise<string[]>;
+  steamPacks(appId: string, folder: string): Promise<InstalledPacks>;
+  /** Asks for one or more packs (M9). Empty when cancelled or not available. */
+  pickPacks(title: string, multiple: boolean): Promise<string[]>;
+  /** Opens an installed pack for reading, by its place in project.yaml. */
+  openPack(place: string): Promise<ByteSource>;
+  /** Copies a built pack of the project into a game's data folder (`data:<game folder>/<name>.pack`). A file there that is not `known` is kept as a copy. */
+  installMod(from: string, place: string, known: InstalledCopy | undefined): Promise<InstallResult>;
   /** DeepL (§7), through the Rust side or the dev server; the key never reaches the page. */
   deepl: DeeplTransport;
   /** The DeepL key: where it comes from (only its last characters are shown), saving it to the system keychain, removing it. */
@@ -27,6 +36,34 @@ export interface Backend {
     save(key: string): Promise<void>;
     clear(): Promise<void>;
   };
+}
+
+/** The pack this project last put into the game, to tell it from someone else's file. */
+export interface InstalledCopy {
+  place: string;
+  size: number;
+  modified: number;
+}
+
+export interface InstallResult {
+  path: string;
+  size: number;
+  modified: number;
+  /** Where the file that was there before is kept. */
+  backup: string | null;
+}
+
+/** The shell's answers in English as messages of the app. */
+const installFailure = (e: unknown) => {
+  const detail = String(e);
+  const code = detail.includes('part of the game') ? 'ui.installOfficial' : detail.includes('in use') ? 'ui.installInUse' : 'ui.installFailed';
+  return new CoreError(code, { detail }, `cannot install: ${detail}`);
+};
+
+export interface InstalledPacks {
+  workshop: string;
+  launcher: string[];
+  packs: InstalledPack[];
 }
 
 export interface DeeplKeyStatus {
@@ -68,6 +105,8 @@ const tauriExternal: ReadFs = {
   read: async (path) => new Uint8Array(await invoke<ArrayBuffer>('read_external', { path })),
 };
 
+const packMissing = (place: string, e: unknown) => new CoreError('ui.packMissing', { place, detail: String(e) }, `cannot open ${place}: ${String(e)}`);
+
 async function pickFolder(title: string): Promise<string | null> {
   const { open } = await import('@tauri-apps/plugin-dialog');
   const picked = await open({ directory: true, title });
@@ -102,6 +141,29 @@ const tauriBackend: Backend = {
     }
   },
   pickAnyFolder: (title) => pickFolder(title),
+  steamGames: () => invoke<string[]>('steam_games'),
+  steamPacks: (appId, folder) => invoke<InstalledPacks>('steam_packs', { appId, folder }),
+  async pickPacks(title, multiple) {
+    const { open } = await import('@tauri-apps/plugin-dialog');
+    const picked = await open({ multiple, title, filters: [{ name: 'Total War', extensions: ['pack'] }] });
+    return picked === null ? [] : Array.isArray(picked) ? picked : [picked];
+  },
+  async openPack(place) {
+    let size: number;
+    try {
+      size = await invoke<number>('pack_size', { place });
+    } catch (e) {
+      throw packMissing(place, e);
+    }
+    return { size, read: async (offset, length) => new Uint8Array(await invoke<ArrayBuffer>('pack_read', { place, offset, length })) };
+  },
+  async installMod(from, place, known) {
+    try {
+      return await invoke<InstallResult>('install_mod', { from, place, known: known?.place === place ? [known.size, known.modified] : null });
+    } catch (e) {
+      throw installFailure(e);
+    }
+  },
   deepl: deeplHttpTransport(tauriDeepl),
   deeplKey: {
     status: () => invoke<DeeplKeyStatus>('deepl_key_status'),
@@ -174,6 +236,24 @@ const devBackend: Backend = {
   },
   // The browser preview cannot show a folder dialog: paths are typed into the form.
   pickAnyFolder: async () => null,
+  steamGames: async () => (await (await ok(await fetch('/__tw/steam-games'))).json()) as string[],
+  steamPacks: async (appId, folder) => (await (await ok(await fetch(`/__tw/steam-packs?${q('app', appId)}&${q('folder', folder)}`))).json()) as InstalledPacks,
+  pickPacks: async () => [],
+  async openPack(place) {
+    const res = await fetch(`/__tw/pack-size?${q('place', place)}`);
+    if (!res.ok) throw packMissing(place, await res.text());
+    const size = (await res.json()) as number;
+    return {
+      size,
+      read: async (offset, length) =>
+        new Uint8Array(await (await ok(await fetch(`/__tw/pack-read?${q('place', place)}&offset=${offset}&length=${length}`))).arrayBuffer()),
+    };
+  },
+  async installMod(from, place, known) {
+    const res = await fetch('/__tw/install', { method: 'POST', body: JSON.stringify({ from, place, known: known?.place === place ? [known.size, known.modified] : null }) });
+    if (!res.ok) throw installFailure(await res.text());
+    return (await res.json()) as InstallResult;
+  },
   deepl: deeplHttpTransport(devDeepl),
   deeplKey: {
     status: async () => (await (await ok(await fetch('/__tw/deepl-key'))).json()) as DeeplKeyStatus,
