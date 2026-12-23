@@ -224,7 +224,7 @@ Two views over one data model: Files for per-file work, All rows for cross-file 
 **Views**
 
 - **Files** (default): file list with progress, then the grid for the chosen file.
-- **All rows** (the global queue): rows from all files filtered by status or flag, grouped by identical source. The rows of the chosen group are a table below with a height the user can change; it has the same buttons, menu and keys as every other table of rows. Includes full-text search across the project.
+- **All rows** (the global queue): rows from all files filtered by status or flag, in one list with the same buttons, menu and keys as every other table of rows. Rows with the same original stand next to each other. A switch groups them by identical source instead: the rows of the chosen group are then a table below, with a height the user can change. Includes full-text search across the project.
 
 **Grid columns** (toggleable): key (collapsed), source, references, bases, machine drafts, target, status chip, flags. When the target is empty it shows the source as grey ghost text, which is what will ship.
 
@@ -247,6 +247,7 @@ Two views over one data model: Files for per-file work, All rows for cross-file 
 - **File list:** a header explains it; a switch chooses **Text tables** or **Lua scripts** with counts; by default only files that need work are listed, with translated/total; a filter (To translate, Needs work, Has flags, All files; each with its count), a search, and empty files (0/0) only on request.
 - **Columns:** one column set is shared by Files, All rows and Errors and advice, so references and bases appear in all of them. Columns are shown or hidden with a Columns button or by right-clicking a header, remembered per project and per view; the target is always shown.
 - **QA view:** every row with a finding, filtered by errors, warnings or one rule. Hovering the QA cell shows the rule, severity, explanation and the safe fix, if there is one.
+- **Previews** of a change to several rows (matching rows, safe fixes, find and replace) show the original of each row above its old and new translation.
 - **Safe fixes:** right-click a row for Fix this row, or fix every finding of one rule in the selection or in the file or list. Bulk fixes always show a preview with the count first. Each fix action is one undoable step (Edit → Undo last fix, Ctrl+Alt+Z). Only rules with a mechanical fix that is checked to change nothing else offer one: spaces at the ends, double spaces, ellipsis, dash, apostrophe, the exact listed form of a forbidden word, and Latin look-alike letters in Cyrillic words.
 
 **Editing, help and upkeep** (M8)

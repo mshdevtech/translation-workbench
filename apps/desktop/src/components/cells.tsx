@@ -26,6 +26,18 @@ export function GameText({ text, className = '' }: { text: string; className?: s
   );
 }
 
+/** The original above a change in a preview: what the translation should say. */
+export function OriginalLine({ text }: { text: string }) {
+  const t = useI18n((s) => s.t);
+  if (text === '') return null;
+  return (
+    <span className="line-clamp-4 text-slate-700" title={text.replaceAll('\\n', '\n')}>
+      <span className="text-slate-500">{t('changes.original')} </span>
+      <GameText text={text} />
+    </span>
+  );
+}
+
 export function TextCell(props: CustomCellRendererProps<Unit, string>) {
   return props.value ? <GameText text={props.value} /> : null;
 }

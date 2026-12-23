@@ -67,6 +67,9 @@ interface UiState {
   openRow(key: string): void;
   setImportOpen(open: boolean): void;
   setReportOpen(open: boolean): void;
+  /** All rows: grouped by identical original instead of one list; remembered per project. */
+  queueGrouped: boolean;
+  setQueueGrouped(on: boolean): void;
   /** Wrap text per grid view, remembered per project. */
   wrap: Record<GridView, WrapPref>;
   setWrapAll(view: GridView, on: boolean): void;
@@ -88,6 +91,7 @@ export const useUi = create<UiState>((set, get) => ({
   reportOpen: false,
   guideOpen: false,
   startNew: false,
+  queueGrouped: false,
   wrap: { translate: NO_WRAP, queue: NO_WRAP, qa: NO_WRAP },
   widths: { nav: PANELS.nav.initial, files: PANELS.files.initial, members: PANELS.members.initial },
   setGuideOpen: (guideOpen) => set({ guideOpen }),
@@ -105,6 +109,7 @@ export const useUi = create<UiState>((set, get) => ({
       jump: undefined,
       importOpen: false,
       reportOpen: false,
+      queueGrouped: loadPref(project, 'queue.grouped', false, isBool),
       wrap: Object.fromEntries(GRID_VIEWS.map((v) => [v, loadPref(project, `wrap.${v}`, NO_WRAP, isWrap)])) as Record<GridView, WrapPref>,
       widths: {
         nav: clampWidth('nav', loadPref(project, 'width.nav', PANELS.nav.initial, isNumber)),
@@ -112,6 +117,10 @@ export const useUi = create<UiState>((set, get) => ({
         members: clampWidth('members', loadPref(project, 'width.members', PANELS.members.initial, isNumber)),
       },
     });
+  },
+  setQueueGrouped(queueGrouped) {
+    savePref(get().project, 'queue.grouped', queueGrouped);
+    set({ queueGrouped });
   },
   setWrapAll(view, on) {
     const next = { ...get().wrap[view], all: on };

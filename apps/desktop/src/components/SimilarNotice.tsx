@@ -7,7 +7,7 @@ import type { Unit } from '@tw/core';
 import { Rich, Tip, useI18n } from '../i18n/index.tsx';
 import { shownStatus } from '../logic/files.ts';
 import { openOffer, type SimilarOffer, useStore } from '../store.ts';
-import { StatusChip } from './cells.tsx';
+import { GameText, OriginalLine, StatusChip } from './cells.tsx';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
 import { shortName } from './FileList.tsx';
 
@@ -101,8 +101,9 @@ function SimilarDialog({ offer, onClose }: { offer: SimilarOffer; onClose: () =>
                 <span className="break-all font-mono">{unit.key}</span>
                 <StatusChip status={shownStatus(unit)} />
               </p>
-              {unit.target !== '' && <p className={unit.target === next.target ? '' : 'text-rose-700 line-through decoration-rose-300'}>{unit.target}</p>}
-              {unit.target !== next.target && <p className="text-emerald-800">{next.target}</p>}
+              <OriginalLine text={unit.source} />
+              {unit.target !== '' && <p className={unit.target === next.target ? '' : 'text-rose-700 line-through decoration-rose-300'}><GameText text={unit.target} /></p>}
+              {unit.target !== next.target && <p className="text-emerald-800"><GameText text={next.target} /></p>}
             </div>
           </li>
         ))}

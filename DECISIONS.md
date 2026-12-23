@@ -5,6 +5,13 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 
 ---
 
+## 2026-12-23 · All rows as one list; the original in every preview
+
+**Status: decided** (owner's request after trying the test build; section 8 follows).
+
+- **All rows is one list by default.** Most groups had a single row, so each row took a click on its group first. Rows with the same original still stand next to each other, and "Group the same originals" brings the two tables back; the choice is remembered per project.
+- **Previews show the original** of each row: matching rows, safe fixes, find and replace, and the examples of word forms. An old and a new translation alone do not say which one is right.
+
 ## 2026-12-23 · Fewer clicks: row buttons, F9, terms from a row
 
 **Status: decided** (owner chose items 1 to 5 of the proposals; section 8 follows).
