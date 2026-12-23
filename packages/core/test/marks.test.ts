@@ -29,6 +29,11 @@ describe('issueMarks: where a finding sits', () => {
     expect(marks('Iron men', 'Залізні  люди').target).toEqual(['7:  ']);
     expect(marks('Iron — men', 'Залізні - люди-воїни').target).toEqual(['8:-']);
   });
+  it('says which finding each mark belongs to', () => {
+    const u = { file: 'f', key: 'k', source: 'Iron men', target: 'Залізні  люди...', status: 'edited', flags: [] } as unknown as Unit;
+    const issues = checkUnit(u, ctx);
+    expect(issueMarks(u, issues).target.map((m) => issues[m.issue]!.rule)).toEqual(['space-double', 'ellipsis']);
+  });
   it('gives nothing for a row without findings', () => {
     expect(marks('Iron men', 'Залізні люди')).toEqual({ source: [], target: [] });
   });

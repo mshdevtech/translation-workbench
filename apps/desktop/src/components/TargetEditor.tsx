@@ -11,8 +11,8 @@ import { editorKey, fromEditor, toEditor } from '../logic/editor.ts';
 import { toBox } from '../logic/marks.ts';
 import { MARGIN } from '../logic/placement.ts';
 import { useStore } from '../store.ts';
-import { closeTip } from '../tooltip.tsx';
-import { MarkedLines, MarkedUnderlay, markStyle } from './cells.tsx';
+import { closeTip, leaveTip, requestTip } from '../tooltip.tsx';
+import { IssueNotes, MarkedLines, MarkedUnderlay, markStyle } from './cells.tsx';
 import { ContextMenu } from './ContextMenu.tsx';
 import { copyText } from './gridCopy.ts';
 import { CONFIRM_CHARS } from './TranslateRows.tsx';
@@ -217,19 +217,34 @@ export function TargetEditor(props: CustomCellEditorProps<Unit, string, { editor
 
   // Where the problems are (M9), for the text in the box as it is typed. Only findings with a place
   // in the text are marked; accepted ones are not.
-  const { marks, fix } = useMemo(() => {
+  const { marks, fix, issues } = useMemo(() => {
     const target = fromEditor(text);
-    if (!unit || !qa || target === '') return { marks: { source: [], target: [] }, fix: undefined };
+    if (!unit || !qa || target === '') return { marks: { source: [], target: [] }, fix: undefined, issues: [] };
     const live: Unit = { ...unit, target, status: unit.status === 'untranslated' ? 'edited' : unit.status };
     const issues = checkUnit(live, qa);
     // The same safe fixes as "Fix this row" in the row menu.
-    return { marks: issueMarks(live, issues), fix: fixRow(live, issues, qa) };
+    return { marks: issueMarks(live, issues), fix: fixRow(live, issues, qa), issues };
   }, [text, unit, qa]);
   const mirror = useRef<HTMLDivElement>(null);
   // The box scrolls while typing before the marks under it have the new text: line them up again after.
   useLayoutEffect(() => {
     if (mirror.current && area.current) mirror.current.scrollTop = area.current.scrollTop;
   }, [text, marks]);
+  // Hovering a mark, or a square of the legend, says what is wrong. The marks of the box lie under it,
+  // where the pointer does not reach them, so there the mark at the pointer is looked up.
+  const hovered = useRef<Element | undefined>(undefined);
+  const showIssue = (e: React.MouseEvent) => {
+    const under = e.target === area.current ? [...(mirror.current?.querySelectorAll('[data-issues]') ?? [])] : [];
+    const el =
+      under.find((x) => [...x.getClientRects()].some((r) => e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom)) ??
+      (e.target as Element).closest('[data-issues]') ??
+      undefined;
+    if (el === hovered.current) return;
+    if (hovered.current) leaveTip(hovered.current);
+    hovered.current = el;
+    const found = (el?.getAttribute('data-issues') ?? '').split(' ').flatMap((k) => (k !== '' && issues[Number(k)] ? [issues[Number(k)]!] : []));
+    if (el && found.length > 0) requestTip(el, <IssueNotes issues={found} />, 'help');
+  };
   // What changed in the original since this translation was made; none when the old text is unknown.
   const changes = useMemo(() => {
     if (!unit?.prevSource || unit.prevSource === unit.source) return undefined;
@@ -248,6 +263,11 @@ export function TargetEditor(props: CustomCellEditorProps<Unit, string, { editor
       className="w-[min(560px,calc(100vw-32px))] select-text rounded-lg bg-white p-3 text-sm shadow-xl ring-1 ring-slate-300"
       role="dialog"
       aria-label={t('editor.label')}
+      onMouseMove={showIssue}
+      onMouseLeave={() => {
+        if (hovered.current) leaveTip(hovered.current);
+        hovered.current = undefined;
+      }}
       // Keys (Ctrl+C on selected words, Esc in the copy menu) stay inside the editor, not the grid.
       onKeyDown={(e) => {
         if (e.key === 'Escape' && e.target !== area.current) {
@@ -310,12 +330,13 @@ export function TargetEditor(props: CustomCellEditorProps<Unit, string, { editor
           ))}
         </dl>
       )}
-      {(changes || marks.source.length + marks.target.length > 0) && (
+      {(changes || issues.length > 0) && (
         <p className="mb-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-600" data-testid="editor-legend">
           {(['error', 'warning'] as const).map(
             (s) =>
-              [...marks.source, ...marks.target].some((x) => x.severity === s) && (
-                <span key={s}>
+              // The square lists every finding, also those without a place in the text (too long, not in the glossary).
+              issues.some((x) => x.severity === s) && (
+                <span key={s} data-issues={issues.flatMap((x, i) => (x.severity === s ? [i] : [])).join(' ')} className="cursor-help underline decoration-dotted underline-offset-2">
                   <span className={`${markStyle(s)} mr-1 inline-block h-2.5 w-3 align-middle`} />
                   {t(`editor.legend.${s}`)}
                 </span>

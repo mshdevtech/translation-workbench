@@ -11,6 +11,8 @@ export interface Mark {
   start: number;
   end: number;
   severity: Severity;
+  /** Which finding this is: its place in the list given to `issueMarks`. */
+  issue: number;
 }
 
 export interface UnitMarks {
@@ -78,8 +80,8 @@ export function issueMarks(unit: Pick<Unit, 'source' | 'target'>, issues: readon
   const { source, target } = unit;
   const plain = blankMarkup(target);
   const has = (id: string) => issues.some((i) => i.rule === id);
-  for (const { rule, severity, params } of issues) {
-    const add = (side: 'source' | 'target', spans: readonly Span[]) => out[side].push(...spans.map(([start, end]) => ({ start, end, severity })));
+  for (const [issue, { rule, severity, params }] of issues.entries()) {
+    const add = (side: 'source' | 'target', spans: readonly Span[]) => out[side].push(...spans.map(([start, end]) => ({ start, end, severity, issue })));
     const both = (m: { source: Span[]; target: Span[] }) => {
       add('source', m.source);
       add('target', m.target);

@@ -189,6 +189,27 @@ export function FullText({ text, ghost = false, marks = [] }: { text: string; gh
   );
 }
 
+/** Every finding that covers a piece of the text, for its tooltip in the editor. */
+const issuesAt = (marks: readonly Mark[], start: number, end: number) => [...new Set(marks.filter((m) => m.start <= start && m.end >= end).map((m) => m.issue))].join(' ');
+
+/** Findings in a (dark) tooltip: what is wrong here, and what the rule is about. */
+export function IssueNotes({ issues }: { issues: readonly QaIssue[] }) {
+  const { t, m } = useI18n();
+  return (
+    <span className="block space-y-2" data-testid="issue-notes">
+      {issues.map((i, k) => (
+        <span key={k} className="block">
+          <span className={`block font-semibold ${i.severity === 'error' ? 'text-rose-300' : 'text-amber-300'}`}>
+            {t(`qa.severity.${i.severity}`)} · {t(`qa.rule.${i.rule}`)}
+          </span>
+          <span className="block break-words">{m({ code: `qa.${i.rule}`, params: i.params })}</span>
+          <span className="block text-slate-300">{t(`help.qa.rule.${i.rule}`)}</span>
+        </span>
+      ))}
+    </span>
+  );
+}
+
 /** Text with QA marks and real line breaks. A marked line break shows a ↵. */
 export function MarkedLines({ text, marks }: { text: string; marks: readonly Mark[] }) {
   return cut(text.length, marks, []).map(({ start, end, a: mark }) => {
@@ -197,7 +218,7 @@ export function MarkedLines({ text, marks }: { text: string; marks: readonly Mar
     const isBreak = piece === '\\n';
     return (
       <Fragment key={start}>
-        <mark data-qa={mark.severity} className={markStyle(mark.severity)}>
+        <mark data-qa={mark.severity} data-issues={issuesAt(marks, start, end)} className={markStyle(mark.severity)}>
           {isBreak ? '↵' : piece.replaceAll('\\n', '\n')}
         </mark>
         {isBreak && '\n'}
@@ -229,13 +250,13 @@ export function MarkedUnderlay({ text, marks }: { text: string; marks: readonly 
     // The ↵ of a marked line break takes no room, so the lines stay under those of the box.
     return piece === '\n' ? (
       <Fragment key={start}>
-        <mark data-qa={mark.severity} className={`${markStyle(mark.severity)} absolute`}>
+        <mark data-qa={mark.severity} data-issues={issuesAt(marks, start, end)} className={`${markStyle(mark.severity)} absolute`}>
           <span className="text-slate-700">↵</span>
         </mark>
         {piece}
       </Fragment>
     ) : (
-      <mark key={start} data-qa={mark.severity} className={markStyle(mark.severity)}>
+      <mark key={start} data-qa={mark.severity} data-issues={issuesAt(marks, start, end)} className={markStyle(mark.severity)}>
         {piece}
       </mark>
     );
