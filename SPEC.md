@@ -290,6 +290,7 @@ QA runs only on rows whose status is not `untranslated`, and an error blocks exp
 | Length above the configured ratio of source | warning |
 | Forbidden word from `style.yaml` | warning, listed first |
 | Glossary term missing in target | warning |
+| A script searches the text on the screen for one of its own texts, and the translations differ (`script-text`) | warning |
 | Quote, dash, ellipsis or apostrophe style differs from `style.yaml` (dash: only when the original has a long dash) | warning |
 
 **Accepted findings.** The user can accept any finding except an empty target, from the QA panel or the row menu (one row or the selection, all rules or one). An accepted finding does not count and does not block export. It is stored in the work file as the flag `qa-ok:<rule>:<hash>`, where the hash covers what the rule found and the source text, so a changed source or a different finding asks again. Accepted findings have their own filter and can be taken back. Marking a row reviewed accepts its warnings, never its errors; for several rows the app first says how many.

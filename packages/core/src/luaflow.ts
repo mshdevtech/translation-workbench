@@ -9,7 +9,7 @@
 // The same walk finds strings the code *decides by*: a value compared with a string of the code, or
 // used to look something up in a table that has it as a key. Translating those breaks the script.
 /// <reference path="./luaparse.d.ts" />
-import { type LuaNode, isNode, putsOnScreen, luaCode, parseLua } from './luasyntax.ts';
+import { type LuaNode, isNode, putsOnScreen, readsScreen, luaCode, parseLua } from './luasyntax.ts';
 
 export interface LuaScript {
   path: string;
@@ -21,6 +21,8 @@ export interface LuaUse {
   shown: Set<number>;
   /** Strings the code compares or looks up by. */
   decides: Set<number>;
+  /** Strings the code searches for in text read from the screen: the game's text must hold them. */
+  sought: Set<number>;
 }
 
 type Path = readonly string[];
@@ -71,6 +73,7 @@ export function luaUse(scripts: readonly LuaScript[]): Map<string, LuaUse> | und
   const screen: LuaNode[] = [];
   const compared = new Map<string, LuaNode[]>();
   const lookups: LuaNode[] = [];
+  const searches: { text: LuaNode; pattern: LuaNode }[] = [];
   let locals = 0;
 
   const push = <K, V>(map: Map<K, V[]>, key: K, v: V) => {
@@ -224,6 +227,9 @@ export function luaUse(scripts: readonly LuaScript[]): Map<string, LuaUse> | und
           const base = n.base as LuaNode;
           if (putsOnScreen(base) && args[0]) screen.push(args[0]);
           const p = place(base, scopes);
+          const name = p ? [p.root, ...p.path].join('.') : '';
+          if ((name === 'string.find' || name === 'string.match') && args[0] && args[1]) searches.push({ text: args[0], pattern: args[1] });
+          else if (base.type === 'MemberExpression' && base.indexer === ':' && ['find', 'match'].includes((base.identifier as LuaNode).name as string) && args[0]) searches.push({ text: base.base as LuaNode, pattern: args[0] });
           if (!p) return;
           push(calls, keyOf(p), args);
           if (p.root === 'table' && p.path[0] === 'insert' && args.length > 1) {
@@ -251,7 +257,7 @@ export function luaUse(scripts: readonly LuaScript[]): Map<string, LuaUse> | und
   if (screen.length === 0) return undefined;
 
   /** Follows expressions back to every string literal they can hold. */
-  const follow = (start: readonly LuaNode[], found: (n: LuaNode) => void) => {
+  const follow = (start: readonly LuaNode[], found: (n: LuaNode) => void, called?: (n: LuaNode) => void) => {
     const done = new Set<string>();
     const exprs = new Map<LuaNode, Set<string>>();
     const queue: [LuaNode, Path][] = start.map((n) => [n, []]);
@@ -317,6 +323,7 @@ export function luaUse(scripts: readonly LuaScript[]): Map<string, LuaUse> | und
         }
         case 'CallExpression':
         case 'StringCallExpression': {
+          called?.(n);
           const args = n.type === 'CallExpression' ? (n.arguments as LuaNode[]) : [n.argument as LuaNode];
           const base = n.base as LuaNode;
           const p = places.get(base);
@@ -339,7 +346,7 @@ export function luaUse(scripts: readonly LuaScript[]): Map<string, LuaUse> | und
     }
   };
 
-  const out = new Map(scripts.map((s): [string, LuaUse] => [s.path, { shown: new Set(), decides: new Set() }]));
+  const out = new Map(scripts.map((s): [string, LuaUse] => [s.path, { shown: new Set(), decides: new Set(), sought: new Set() }]));
   const at = (n: LuaNode) => out.get(literals.get(n)!.file)!;
   follow(screen, (n) => at(n).shown.add(n.range[0]));
   const decides = (n: LuaNode) => at(n).decides.add(n.range[0]);
@@ -350,6 +357,11 @@ export function luaUse(scripts: readonly LuaScript[]): Map<string, LuaUse> | und
     follow(exprs, (n) => {
       if (literals.get(n)!.text === text) decides(n);
     });
+  }
+  for (const { text, pattern } of searches) {
+    let onScreen = false;
+    follow([text], () => {}, (n) => (onScreen ||= readsScreen(n)));
+    if (onScreen) follow([pattern], (n) => at(n).sought.add(n.range[0]));
   }
   return out;
 }

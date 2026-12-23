@@ -49,6 +49,7 @@ function listIn(base: string): string[] {
 
 /** Steam's folder: $TW_STEAM_DIR, from the environment or .env.web.local. */
 let steamDir = 'C:/Program Files (x86)/Steam';
+let steamIsTest = false;
 
 function steamLibraries(): string[] {
   const steam = steamDir;
@@ -136,6 +137,7 @@ export function devFs(): Plugin {
       const env = loadEnv(config.mode, config.root, 'TW_');
       repoRoot = path.resolve(config.root, '../..');
       root = path.resolve(process.env.TW_DEV_PROJECT ?? env.TW_DEV_PROJECT ?? path.join(config.root, '../../data'));
+      steamIsTest = Boolean(process.env.TW_STEAM_DIR ?? env.TW_STEAM_DIR);
       steamDir = process.env.TW_STEAM_DIR ?? env.TW_STEAM_DIR ?? steamDir;
       const ext = process.env.TW_DEV_NEW_SOURCE ?? env.TW_DEV_NEW_SOURCE;
       if (ext) external = path.resolve(ext);
@@ -183,6 +185,23 @@ export function devFs(): Plugin {
               } finally {
                 await file.close();
               }
+            }
+            // Dev twin of install_mod. Only with TW_STEAM_DIR set, so a check never writes into the real game.
+            if (url.pathname === '/install' && req.method === 'POST') {
+              if (!steamIsTest) throw new Error('set TW_STEAM_DIR to a test folder to install from the browser');
+              const { from, place, known } = JSON.parse((await body(req)).toString('utf8')) as { from: string; place: string; known: [number, number] | null };
+              const [, folder, name] = /^data:([^/\\]+)\/([^/\\:]+\.pack)$/i.exec(place) ?? [];
+              const data = path.join(steamDir, 'steamapps/common', folder ?? '?', 'data');
+              if (!name || folder === '..') throw new Error(`not a data folder: ${place}`);
+              if (readText(path.join(data, 'manifest.txt')).toLowerCase().split(/\r?\n/).some((l) => l.split('\t')[0] === name.toLowerCase())) throw new Error(`${name} is part of the game`);
+              const target = path.join(data, name);
+              const stamp = (): [number, number] => [fs.statSync(target).size, Math.floor(fs.statSync(target).mtimeMs / 1000)];
+              const backup = fs.existsSync(target) && stamp().join() !== known?.join() ? `${target}.backup-${Math.floor(Date.now() / 1000)}` : null;
+              if (backup) fs.renameSync(target, backup);
+              fs.writeFileSync(target, fs.readFileSync(resolveIn(root, from)));
+              const [size, modified] = stamp();
+              res.setHeader('content-type', 'application/json');
+              return res.end(JSON.stringify({ path: target, size, modified, backup }));
             }
             if (url.pathname === '/info') {
               res.setHeader('content-type', 'application/json');

@@ -169,7 +169,8 @@ fn read_external(path: String, state: State<'_, ExternalRoot>) -> Result<Respons
 //
 // Read access to installed game and mod packs, by the places project.yaml stores: `workshop:<item
 // id>/<name>.pack`, `data:<game folder>/<name>.pack` and `file:<path>.pack`. Only `.pack` files can
-// be read, in ranges (a pack may hold gigabytes), and there is no command that writes to them.
+// be read, in ranges (a pack may hold gigabytes). The one command that writes is `install_mod`: it
+// puts a pack built by the project into a game's data folder and never replaces the game's own packs.
 
 fn steam_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("TW_STEAM_DIR") {
@@ -357,6 +358,91 @@ fn read_range(path: &Path, offset: u64, length: u64) -> std::io::Result<Vec<u8>>
 fn pack_read(place: String, offset: u64, length: u64) -> Result<Response, String> {
     let path = find_pack(&place, &steam_libraries())?;
     read_range(&path, offset, length).map(Response::new).map_err(|e| format!("{place}: {e}"))
+}
+
+#[derive(serde::Serialize, Debug)]
+struct Installed {
+    path: String,
+    size: u64,
+    modified: u64,
+    /// The file that was there before and did not come from this project, kept under a new name.
+    backup: Option<String>,
+}
+
+/// Size and time of the pack this project installed last.
+type Known = Option<(u64, u64)>;
+
+fn stamp(path: &Path) -> std::io::Result<(u64, u64)> {
+    let meta = fs::metadata(path)?;
+    let secs = meta.modified()?.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    Ok((meta.len(), secs))
+}
+
+/// Copies a built pack into a data folder. The copy is written beside the target and renamed, so a
+/// failure leaves the old file whole.
+fn install_pack(from: &Path, data: &Path, name: &str, known: Known) -> Result<Installed, String> {
+    let simple = Path::new(name).components().count() == 1 && !name.contains(['/', '\\', ':']);
+    if !simple || !is_pack(Path::new(name)) {
+        return Err(format!("not a pack name: {name}"));
+    }
+    // The game lists its own files in manifest.txt; without the list nothing can be told apart.
+    let manifest = fs::read(data.join("manifest.txt")).map_err(|e| format!("manifest.txt of the game: {e}"))?;
+    let manifest = String::from_utf8_lossy(&manifest).to_lowercase();
+    if manifest.lines().any(|l| l.split('\t').next().map(str::trim) == Some(name.to_lowercase().as_str())) {
+        return Err(format!("{name} is part of the game"));
+    }
+    let explain = |e: std::io::Error| match e.raw_os_error() {
+        // Access denied, sharing violation, lock violation: the game or its launcher holds the file.
+        Some(5 | 32 | 33) if cfg!(windows) => format!("{name} is in use: {e}"),
+        _ => format!("{name}: {e}"),
+    };
+    let target = data.join(name);
+    let tmp = data.join(format!("{name}.tmp-{}", std::process::id()));
+    let copied = fs::copy(from, &tmp).and_then(|_| {
+        // `fs::copy` keeps the time of the original on some systems: the time of the copy is what is remembered.
+        fs::OpenOptions::new().write(true).open(&tmp)?.set_modified(std::time::SystemTime::now())
+    });
+    if let Err(e) = copied {
+        let _ = fs::remove_file(&tmp);
+        return Err(explain(e));
+    }
+    let mut backup = None;
+    if target.exists() && stamp(&target).ok() != known {
+        let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        // Not `.pack`, so the game does not load it.
+        let old = data.join(format!("{name}.backup-{secs}"));
+        if let Err(e) = fs::rename(&target, &old) {
+            let _ = fs::remove_file(&tmp);
+            return Err(explain(e));
+        }
+        backup = Some(old);
+    }
+    if let Err(e) = fs::rename(&tmp, &target) {
+        if let Some(old) = &backup {
+            let _ = fs::rename(old, &target);
+        }
+        let _ = fs::remove_file(&tmp);
+        return Err(explain(e));
+    }
+    let (size, modified) = stamp(&target).map_err(explain)?;
+    Ok(Installed { path: display(&target), size, modified, backup: backup.map(|p| display(&p)) })
+}
+
+/// Installs `export/<name>.pack` of the project at `data:<game folder>/<name>.pack`.
+#[tauri::command(async)]
+fn install_mod(from: String, place: String, known: Known, state: State<'_, ProjectRoot>) -> Result<Installed, String> {
+    let source = resolve(&state, &from)?;
+    if !from.starts_with("export/") || !is_pack(&source) || !source.is_file() {
+        return Err(format!("not a built mod: {from}"));
+    }
+    let (folder, name) = place.strip_prefix("data:").and_then(|p| p.split_once('/')).ok_or_else(|| format!("not a data folder: {place}"))?;
+    for lib in steam_libraries() {
+        let data = join_safe(lib.join("steamapps/common"), folder)?.join("data");
+        if data.is_dir() {
+            return install_pack(&source, &data, name, known);
+        }
+    }
+    Err(format!("game folder not found: {folder}"))
 }
 
 fn percent_decode(s: &str) -> Result<String, String> {
@@ -643,6 +729,32 @@ mod tests {
         fs::remove_dir_all(&base).unwrap();
     }
 
+    #[test]
+    fn a_built_pack_is_installed_and_other_files_are_kept() {
+        let base = std::env::temp_dir().join(format!("tw-install-{}", std::process::id()));
+        fs::create_dir_all(&base).unwrap();
+        let built = base.join("built.pack");
+        fs::write(&built, b"new").unwrap();
+        // Without the game's list of its own files nothing is written.
+        assert!(install_pack(&built, &base, "mod.pack", None).is_err());
+        fs::write(base.join("manifest.txt"), "ui/a.png\t1\nData.pack\t5\n").unwrap();
+        for bad in ["data.pack", "../mod.pack", "a/mod.pack", "a\\mod.pack", "C:mod.pack", "mod.txt", ""] {
+            assert!(install_pack(&built, &base, bad, None).is_err(), "{bad}");
+        }
+        let first = install_pack(&built, &base, "mod.pack", None).unwrap();
+        assert_eq!((first.size, first.backup.is_none()), (3, true));
+        // Its own copy is replaced; anything else is kept.
+        fs::write(&built, b"newer").unwrap();
+        let second = install_pack(&built, &base, "mod.pack", Some((first.size, first.modified))).unwrap();
+        assert!(second.backup.is_none());
+        fs::write(base.join("mod.pack"), b"by someone else").unwrap();
+        let third = install_pack(&built, &base, "mod.pack", Some((second.size, second.modified))).unwrap();
+        assert_eq!(fs::read(third.backup.unwrap()).unwrap(), b"by someone else");
+        assert_eq!(fs::read(base.join("mod.pack")).unwrap(), b"newer");
+        assert_eq!(fs::read_dir(&base).unwrap().count(), 4);
+        fs::remove_dir_all(&base).unwrap();
+    }
+
     /// Reads this computer's own Steam: `cargo test --lib -- --ignored --nocapture real_steam`.
     #[test]
     #[ignore]
@@ -806,6 +918,7 @@ pub fn run() {
             steam_games,
             steam_packs,
             pack_read,
+            install_mod,
             latest_release
         ])
         .run(tauri::generate_context!())

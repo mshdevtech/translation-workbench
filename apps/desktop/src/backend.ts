@@ -26,6 +26,8 @@ export interface Backend {
   pickPacks(title: string, multiple: boolean): Promise<string[]>;
   /** Opens an installed pack for reading, by its place in project.yaml. */
   openPack(place: string): Promise<ByteSource>;
+  /** Copies a built pack of the project into a game's data folder (`data:<game folder>/<name>.pack`). A file there that is not `known` is kept as a copy. */
+  installMod(from: string, place: string, known: InstalledCopy | undefined): Promise<InstallResult>;
   /** DeepL (§7), through the Rust side or the dev server; the key never reaches the page. */
   deepl: DeeplTransport;
   /** The DeepL key: where it comes from (only its last characters are shown), saving it to the system keychain, removing it. */
@@ -35,6 +37,28 @@ export interface Backend {
     clear(): Promise<void>;
   };
 }
+
+/** The pack this project last put into the game, to tell it from someone else's file. */
+export interface InstalledCopy {
+  place: string;
+  size: number;
+  modified: number;
+}
+
+export interface InstallResult {
+  path: string;
+  size: number;
+  modified: number;
+  /** Where the file that was there before is kept. */
+  backup: string | null;
+}
+
+/** The shell's answers in English as messages of the app. */
+const installFailure = (e: unknown) => {
+  const detail = String(e);
+  const code = detail.includes('part of the game') ? 'ui.installOfficial' : detail.includes('in use') ? 'ui.installInUse' : 'ui.installFailed';
+  return new CoreError(code, { detail }, `cannot install: ${detail}`);
+};
 
 export interface InstalledPacks {
   workshop: string;
@@ -133,6 +157,13 @@ const tauriBackend: Backend = {
     }
     return { size, read: async (offset, length) => new Uint8Array(await invoke<ArrayBuffer>('pack_read', { place, offset, length })) };
   },
+  async installMod(from, place, known) {
+    try {
+      return await invoke<InstallResult>('install_mod', { from, place, known: known?.place === place ? [known.size, known.modified] : null });
+    } catch (e) {
+      throw installFailure(e);
+    }
+  },
   deepl: deeplHttpTransport(tauriDeepl),
   deeplKey: {
     status: () => invoke<DeeplKeyStatus>('deepl_key_status'),
@@ -217,6 +248,11 @@ const devBackend: Backend = {
       read: async (offset, length) =>
         new Uint8Array(await (await ok(await fetch(`/__tw/pack-read?${q('place', place)}&offset=${offset}&length=${length}`))).arrayBuffer()),
     };
+  },
+  async installMod(from, place, known) {
+    const res = await fetch('/__tw/install', { method: 'POST', body: JSON.stringify({ from, place, known: known?.place === place ? [known.size, known.modified] : null }) });
+    if (!res.ok) throw installFailure(await res.text());
+    return (await res.json()) as InstallResult;
   },
   deepl: deeplHttpTransport(devDeepl),
   deeplKey: {

@@ -18,6 +18,10 @@ export const isNode = (v: unknown): v is LuaNode => typeof v === 'object' && v !
 export const putsOnScreen = (base: LuaNode): boolean =>
   base.type === 'MemberExpression' && /^Set(?:State|Tooltip)Text$/.test((base.identifier as LuaNode).name as string);
 
+/** A call that reads text from the screen. */
+export const readsScreen = (n: LuaNode): boolean =>
+  n.type === 'CallExpression' && (n.base as LuaNode).type === 'MemberExpression' && /^Get(?:State|Tooltip)Text$/.test(((n.base as LuaNode).identifier as LuaNode).name as string);
+
 /** Bytes to a string with one character per byte, so string positions are byte offsets. */
 export function luaCode(bytes: Uint8Array): string {
   let out = '';

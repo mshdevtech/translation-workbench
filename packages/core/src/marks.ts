@@ -109,6 +109,9 @@ export function issueMarks(unit: Pick<Unit, 'source' | 'target'>, issues: readon
       case 'line-breaks':
         both(breakMarks(source, target));
         break;
+      case 'script-text':
+        if (source.startsWith(String(params.text))) add('source', [[0, String(params.text).length]]);
+        break;
       case 'forbidden':
       case 'uk.mixed-script':
         if (params.word) inTarget(new RegExp(`(?<!${L})${escape(String(params.word))}(?!${L})`, 'giu'));

@@ -11,6 +11,7 @@
 import { skipReason } from './autoprepare.ts';
 import { Glossary, type GlossaryEntry } from './glossary.ts';
 import { sourceHash } from './hash.ts';
+import { linkedRows, type LinkedRows, linkKey } from './links.ts';
 import { markupOf } from './mask.ts';
 import type { MessageParams } from './messages.ts';
 import type { Unit } from './model.ts';
@@ -54,6 +55,8 @@ export interface QaContext {
   forbidden: readonly ForbiddenWord[];
   forbiddenMatcher: TermMatcher;
   pack: LanguagePack | undefined;
+  /** Game rows a script searches for one of its own texts in; needs the whole project. */
+  links?: LinkedRows | undefined;
   /** Active rules with their effective severity. */
   rules: { rule: QaRule; severity: Severity }[];
 }
@@ -235,6 +238,22 @@ export const GENERIC_RULES: QaRule[] = [
     check: (u, ctx) => (u.target === '' ? [] : ctx.glossary.missing(u.source, u.target).map((e) => ({ term: e.source, target: e.target }))),
   },
   {
+    // A script looks for its own text in this one. When the two translations differ it does not
+    // recognise the text, and what it should do does not happen. Untranslated text is written as
+    // the original.
+    id: 'script-text',
+    severity: 'warning',
+    check(u, ctx) {
+      if (u.target === '') return [];
+      const missing = new Map<string, string>();
+      for (const s of ctx.links?.get(linkKey(u))?.texts ?? []) {
+        const expected = s.target || s.source;
+        if (!u.target.includes(expected)) missing.set(expected, s.source);
+      }
+      return [...missing].map(([expected, text]) => ({ text, expected }));
+    },
+  },
+  {
     id: 'quotes',
     severity: 'warning',
     check(u, ctx) {
@@ -320,8 +339,9 @@ export function qaContext(options: { targetLang: string; style?: StyleConfig; gl
 }
 
 /** The QA context of a loaded project (its style.yaml, glossary.tsv and target language). */
-export function projectQaContext(project: Pick<Project, 'config' | 'style' | 'glossary'>): QaContext {
-  return qaContext({ targetLang: project.config.languages.target, style: project.style, glossary: project.glossary });
+export function projectQaContext(project: Pick<Project, 'config' | 'style' | 'glossary'> & Partial<Pick<Project, 'files'>>): QaContext {
+  const ctx = qaContext({ targetLang: project.config.languages.target, style: project.style, glossary: project.glossary });
+  return project.files ? { ...ctx, links: linkedRows(project.files) } : ctx;
 }
 
 // ---------------------------------------------------------------- accepted findings

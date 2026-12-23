@@ -32,6 +32,7 @@ export { isOrderKey, pairLua } from './luapair.ts';
 export * from './scripts.ts';
 export * from './carry.ts';
 export * from './qafix.ts';
+export * from './links.ts';
 export * from './marks.ts';
 export * from './review.ts';
 export { brokenTags } from './tags.ts';

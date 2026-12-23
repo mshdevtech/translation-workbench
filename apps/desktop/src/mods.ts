@@ -1,5 +1,5 @@
 // Installed games and mods for the picker (M9 step 3). Kept for the session; "Refresh" reads again.
-import { type CoreMessage, installedMods, type InstalledMod, messageOf, type ScannedMod, scanPack, type SteamGame, steamGame } from '@tw/core';
+import { type CoreMessage, installedMods, type InstalledMod, messageOf, packFileName, type PacksConfig, type ScannedMod, scanPack, type SteamGame, steamGame } from '@tw/core';
 import { create } from 'zustand';
 import { backend } from './backend.ts';
 
@@ -27,6 +27,23 @@ export async function scanPlace(mod: InstalledMod): Promise<ScannedMod> {
   } catch (e) {
     return { ...mod, text: [], textSize: 0, official: false, problem: messageOf(e).code };
   }
+}
+
+/**
+ * Where to put the built mod: the data folder of the game the original comes from, as
+ * `data:<game folder>/<name>.pack`. A translation continued from the Workshop gets its own name, so
+ * that the game does not mix it up with the published one.
+ */
+export async function installPlace(packs: PacksConfig): Promise<{ place: string; replaces: boolean } | undefined> {
+  const file = packs.target === undefined ? undefined : packFileName(packs.target);
+  for (const game of await listGames()) {
+    const mods = await listMods(game);
+    if (!mods.some((m) => packs.source.includes(m.place))) continue;
+    const name = file === undefined ? `${game.folder.replace(/[^\p{L}\p{N}]+/gu, '_')}_translation.pack` : packs.target!.startsWith('workshop:') ? file.replace(/\.pack$/i, '_test.pack') : file;
+    const place = `data:${game.folder}/${name}`;
+    return { place, replaces: mods.some((m) => m.place.toLowerCase() === place.toLowerCase()) };
+  }
+  return undefined;
 }
 
 /** Every installed pack with its dates, without looking inside. Empty when Steam cannot be read. */

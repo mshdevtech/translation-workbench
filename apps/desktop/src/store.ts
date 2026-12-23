@@ -74,7 +74,7 @@ import { packStates, takenDates } from './logic/mods.ts';
 import { allInstalled } from './mods.ts';
 import { EMPTY_STATE, parseState, type ProjectState, serializeState, STATE_PATH, type StepMark } from './logic/projectState.ts';
 import { popStep, pushStep, type UndoStep } from './logic/undo.ts';
-import { backend } from './backend.ts';
+import { backend, type InstallResult } from './backend.ts';
 
 export type SaveState = 'saved' | 'pending' | 'saving' | 'error';
 
@@ -126,6 +126,15 @@ function recheckFile(qa: QaState, path: string): QaState {
     const k = qaKey(path, u.key);
     if (list.length > 0) qa.issues.set(k, list);
     else qa.issues.delete(k);
+  }
+  // Texts a script searches for: the game rows that must hold them may be in other files.
+  if (file.sought.size > 0) {
+    for (const [k, row] of qa.ctx.links ?? []) {
+      if (!row.texts.some((x) => x.file === path)) continue;
+      const list = checkUnit(row.unit, qa.ctx);
+      if (list.length > 0) qa.issues.set(k, list);
+      else qa.issues.delete(k);
+    }
   }
   return { ...qa, summary: summarize(qa.issues.values()) };
 }
@@ -255,12 +264,15 @@ interface State {
   flush(): Promise<void>;
   runExport(): Promise<void>;
   /** Mods in, mod out (M9): connect the project to its packs, and build the translation mod. */
-  modBusy?: 'connect' | 'build' | 'update' | 'carry' | undefined;
+  modBusy?: 'connect' | 'build' | 'install' | 'update' | 'carry' | undefined;
   connected?: ConnectReport | undefined;
   built?: (BuildSummary & { at: Date }) | undefined;
   modError?: CoreMessage | undefined;
   runConnect(packs: PacksConfig, references: readonly Reference[]): Promise<boolean>;
   runBuild(): Promise<void>;
+  installedMod?: (InstallResult & { at: Date }) | undefined;
+  /** Builds the mod and puts it into the game at `place` (`data:<game folder>/<name>.pack`). */
+  runInstall(place: string): Promise<void>;
   /** Installed mods with their dates, once a project with packs is open. */
   installed?: InstalledMod[] | undefined;
   updateError?: CoreMessage | undefined;
@@ -604,7 +616,7 @@ export const useStore = create<State>((set, get) => ({
     set({
       phase: 'start', project: undefined, qa: undefined, fs: undefined, root: undefined, selected: undefined, dirty: new Set(), save: 'saved',
       exported: undefined, exportError: undefined, lastRun: undefined, lastFix: undefined, undoStack: [], runError: undefined, errors: [], prepared: undefined,
-      connected: undefined, built: undefined, modError: undefined, updateError: undefined, installed: undefined,
+      connected: undefined, built: undefined, installedMod: undefined, modError: undefined, updateError: undefined, installed: undefined,
     });
   },
 
@@ -653,7 +665,7 @@ export const useStore = create<State>((set, get) => ({
   async runBuild() {
     const { project, fs } = get();
     if (!project || !fs || get().modBusy) return;
-    set({ modBusy: 'build', modError: undefined });
+    set({ modBusy: 'build', modError: undefined, installedMod: undefined });
     try {
       await get().flush();
       const summary = await buildMod(fs, project, Math.floor(Date.now() / 1000));
@@ -661,6 +673,25 @@ export const useStore = create<State>((set, get) => ({
       await get().saveState({ ...get().projectState, exportedAt: Date.now() });
     } catch (e) {
       set({ modError: messages(e)[0], built: undefined });
+    } finally {
+      set({ modBusy: undefined });
+    }
+  },
+
+  async runInstall(place) {
+    const { project, fs } = get();
+    if (!project || !fs || get().modBusy) return;
+    set({ installedMod: undefined });
+    await get().runBuild();
+    const built = get().built;
+    if (!built || get().modError) return;
+    set({ modBusy: 'install' });
+    try {
+      const r = await backend.installMod(built.path, place, get().projectState.installed);
+      set({ installedMod: { ...r, at: new Date() } });
+      await get().saveState({ ...get().projectState, installed: { place, size: r.size, modified: r.modified } });
+    } catch (e) {
+      set({ modError: messages(e)[0] });
     } finally {
       set({ modBusy: undefined });
     }

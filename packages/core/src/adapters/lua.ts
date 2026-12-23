@@ -18,7 +18,7 @@
 //    keyed `Check=#1`, because it must say what the game says (scripts.ts).
 // Which of these rows a project lists is decided over all its scripts together (luaflow.ts).
 import { type Adapter, FormatError } from '../adapter.ts';
-import { isNode, putsOnScreen, luaCode, type LuaNode, parseLua } from '../luasyntax.ts';
+import { isNode, putsOnScreen, readsScreen, luaCode, type LuaNode, parseLua } from '../luasyntax.ts';
 import type { SourceRow } from '../model.ts';
 import { blankMarkup } from '../replace.ts';
 
@@ -42,9 +42,6 @@ export interface LuaEnvelope {
 
 type Role = 'value' | 'code' | 'arg' | 'skip';
 
-/** A call that reads text from the screen. */
-const readsScreen = (n: LuaNode): boolean =>
-  n.type === 'CallExpression' && (n.base as LuaNode).type === 'MemberExpression' && /^Get(?:State|Tooltip)Text$/.test(((n.base as LuaNode).identifier as LuaNode).name as string);
 /** Markup and escapes removed: what is left must hold a letter to be text. */
 const words = (raw: string) => blankMarkup(raw).replace(/\\(?:x[0-9A-Fa-f]{2}|[0-9]{1,3}|.)/g, ' ');
 

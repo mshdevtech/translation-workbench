@@ -5,6 +5,18 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 
 ---
 
+## 2026-12-23 · M9 step 4: install into the game; texts a script searches for
+
+**Status: decided** (owner asked for both in the 0.4.0 release).
+
+- **"Build and install…"** always builds first, so an old build is never installed. It asks, then copies the pack into the `data` folder of the game the original comes from.
+- **Name.** A translation continued from the Workshop is installed as `<name>_test.pack`, because the published mod with the same file name may be installed too.
+- **What it may write.** Only `export/*.pack` of the open project, only into `data`, never over a pack in the game's `manifest.txt`. Without that list nothing is written. A file that this project did not install is renamed to `<name>.pack.backup-<time>`, which the game does not load.
+- **Not done:** turning the mod on in the launcher. Its list belongs to the launcher.
+- **`script-text`.** `string.find` and `string.match` on text read from the screen are followed to the texts they search for. A table with the game's ids as keys is linked to the row with that id, the on-screen name if there are several; other texts to game texts that start with them. In the owner's project all linked rows match (184 region names, 47 crusade texts, the spy action).
+- **Searched texts are always listed for translation,** also when no script shows them. A project made from nothing used to leave them out, so the script searched for the English words.
+- **Not covered:** words a script replaces in a text (`number`, `faction1`). `number` is also an ordinary word, so a check would mostly be wrong.
+
 ## 2026-12-23 · "Reviewed" accepts warnings, not errors
 
 **Status: decided** (owner's choice between this and keeping the two apart).

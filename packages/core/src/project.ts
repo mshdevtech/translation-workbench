@@ -17,7 +17,7 @@ import { sourceHash } from './hash.ts';
 import { buildKeyIndex } from './keyindex.ts';
 import type { LuaEnvelope } from './adapters/lua.ts';
 import { isOrderKey, pairLua } from './luapair.ts';
-import { isScript, ScreenTexts, scriptKinds } from './scripts.ts';
+import { isScript, ScreenTexts, scriptStrings } from './scripts.ts';
 import type { SourceRow, Status, Unit } from './model.ts';
 import { isStoredFlag, readWorkFile, type WorkRow, writeWorkFile } from './workfile.ts';
 
@@ -35,6 +35,8 @@ export interface ProjectFile {
   hiddenWork: WorkRow[];
   /** Comparisons with text on the screen, written with the translation of that text on export. */
   screen: { key: string; source: string }[];
+  /** Keys of a script's strings that it searches for in text on the screen (`linkedRows`). */
+  sought: ReadonlySet<string>;
 }
 
 export interface RefReport {
@@ -192,8 +194,8 @@ function newUnit(file: string, row: SourceRow): Unit {
  * Leaves in each script only the strings to translate (§5 `lua`): what the player sees, and what
  * already has a translation, so no work is lost. A string the code decides by is never listed.
  */
-function listScriptText(files: readonly ProjectFile[], read: Parameters<typeof scriptKinds>[0]): LoadReport['scripts'] {
-  const kinds = scriptKinds(read);
+function listScriptText(files: readonly ProjectFile[], read: Parameters<typeof scriptStrings>[0]): LoadReport['scripts'] {
+  const { kinds, sought } = scriptStrings(read);
   const report = { hidden: 0, protected: 0 };
   const texts = new Set(files.filter((f) => !isScript(f)).flatMap((f) => f.units.map((u) => u.source)));
   for (const f of files) {
@@ -203,6 +205,7 @@ function listScriptText(files: readonly ProjectFile[], read: Parameters<typeof s
   for (const f of files) {
     const kind = kinds.get(f.path);
     if (!kind) continue;
+    f.sought = sought.get(f.path)!;
     f.units = f.units.filter((u) => {
       const k = kind.get(u.key)!;
       if (k === 'screen') f.screen.push({ key: u.key, source: u.source });
@@ -251,7 +254,7 @@ export async function loadProject(fs: ProjectFs): Promise<Project> {
         if (seen.has(r.key)) throw new FormatError('format.duplicateKey', { key: r.key, file: `${sourceDir(config)}/${f.path}` }, `${sourceDir(config)}/${f.path}: duplicate key "${r.key}"`);
         seen.add(r.key);
       }
-      return { path: f.path, adapter: f.adapter, envelope: f.envelope, units: f.rows.map((r) => newUnit(f.path, r)), obsoleteWork: [], hiddenWork: [], screen: [] };
+      return { path: f.path, adapter: f.adapter, envelope: f.envelope, units: f.rows.map((r) => newUnit(f.path, r)), obsoleteWork: [], hiddenWork: [], screen: [], sought: new Set() };
     });
   const unitIn = new Map(files.map((f) => [f.path, new Map(f.units.map((u) => [u.key, u]))]));
   const handledSources = new Set(files.map((f) => f.path));

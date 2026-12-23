@@ -18,7 +18,7 @@ import { sourceHash } from './hash.ts';
 import { isOrderKey, pairLua } from './luapair.ts';
 import type { Status, Unit } from './model.ts';
 import { loadProject, obsoleteFilePath, type Project, readFolder, workFilePath } from './project.ts';
-import { isScript, scriptKinds } from './scripts.ts';
+import { isScript, scriptStrings } from './scripts.ts';
 import { readWorkFile, type WorkRow, writeWorkFile } from './workfile.ts';
 
 export interface UpdateCounts {
@@ -434,7 +434,7 @@ export async function updateSource(fs: ProjectFs, project: Project, next: ReadFs
   const { config } = project;
   const old = (await filesOf(fs, config, sourceDir(config))).files;
   const incomingFiles = await filesOf(next, config, '');
-  const kinds = scriptKinds(incomingFiles.read);
+  const { kinds } = scriptStrings(incomingFiles.read);
   const oldText = new Map<string, Map<string, string>>();
   const state = new Map<string, Map<string, WorkRow>>();
   for (const f of project.files) {
