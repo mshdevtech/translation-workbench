@@ -5,6 +5,17 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 
 ---
 
+## 2026-12-23 · Only damaged codes block export
+
+**Status: decided** (owner request: a wrong letter or a style mistake cannot break the file, so it must not stop the build).
+
+- **Errors now:** `tag-broken` (open, closed twice or cut, unless the original is the same), `placeholder-count` (`%n`, `%d`, `||`) and `placeholder-order`. How the game treats these cases was not tested; they block to be safe, and can be accepted.
+- **Warnings now:** other colour, other link or a pair left out (`markup-count`, `markup-order`), the sign in `%+n`, forbidden words, Russian and mixed letters, an empty target.
+- **Language mistakes** (`language: true` on a rule) have their own filter and come first among the warnings, or a few dozen of them would be lost among thousands of typography notes.
+- **`<Empty>`, `<TAB>`, `<Esc>`** are the only `<...>` in MK1212 and are text. Only their brackets are codes now, so the word can be translated, replaced and sent to DeepL. Known HTML tags, `</...>` and `<color=...>` stay whole.
+- **Accepted findings hold.** Flags made with the older single markup rule also cover the new rules, while the row's codes stay the same.
+- **The Export page** says how many warnings are left, next to the button, and does not stop.
+
 ## 2026-12-22 · Findings show their place; the dash rule follows the original
 
 **Status: decided** (owner request).

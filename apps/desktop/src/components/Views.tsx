@@ -12,7 +12,7 @@ import { MARKABLE, withMarks } from '../logic/projectState.ts';
 import { useStore } from '../store.ts';
 import { agLocaleText } from './agLocale.ts';
 import { gridTheme } from './gridTheme.ts';
-import { ModPack } from './ModPack.tsx';
+import { ModPack, WarningsNote } from './ModPack.tsx';
 import { ModUpdates } from './ModUpdates.tsx';
 import { SettingsBody } from './Settings.tsx';
 
@@ -234,7 +234,7 @@ export function GlossaryView({ project }: { project: Project }) {
 }
 
 /** Export: what will be written, what blocks it, and the last result. */
-export function ExportView({ project, onShowErrors, onMods }: { project: Project; onShowErrors: () => void; onMods: () => void }) {
+export function ExportView({ project, onShowErrors, onShowQa, onMods }: { project: Project; onShowErrors: () => void; onShowQa: (filter: string) => void; onMods: () => void }) {
   const { t, n, m, time } = useI18n();
   const { exporting, exported, exportError, runExport } = useStore();
   const qa = useStore((s) => s.qa);
@@ -259,6 +259,7 @@ export function ExportView({ project, onShowErrors, onMods }: { project: Project
             </Tip>
           </p>
         )}
+        {!project.config.packs && <WarningsNote onShow={onShowQa} />}
         <Tip text={t('help.header.export', { policy: project.config.emptyPolicy })}>
           <button
             type="button"
@@ -281,7 +282,7 @@ export function ExportView({ project, onShowErrors, onMods }: { project: Project
         )}
       </section>
       <div className="h-4" />
-      <ModPack project={project} onShowErrors={onShowErrors} onMods={onMods} />
+      <ModPack project={project} onShowErrors={onShowErrors} onShowQa={onShowQa} onMods={onMods} />
     </div>
   );
 }

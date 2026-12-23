@@ -18,6 +18,7 @@ import { PACKS } from './packs/index.ts';
 import type { Project } from './project.ts';
 import { blankMarkup } from './replace.ts';
 import { EMPTY_STYLE, type ForbiddenWord, type StyleConfig, type StyleSettings } from './style.ts';
+import { brokenTags, isSeparator, isTag, isValue, unsigned } from './tags.ts';
 import { compileTerms, type TermMatcher } from './terms.ts';
 
 export type Severity = 'error' | 'warning';
@@ -31,6 +32,8 @@ export interface QaIssue {
 export interface QaRule {
   id: string;
   severity: Severity;
+  /** A real mistake in the language, not typography: listed before the other warnings. */
+  language?: boolean;
   /** One parameter set per problem found; empty when the row passes. */
   check(unit: Unit, ctx: QaContext): MessageParams[];
 }
@@ -80,8 +83,8 @@ function multisetDiff(a: string[], b: string[]): { missing: string[]; extra: str
 }
 
 const isBreak = (x: string) => x === '\\n';
-/** Markup without line breaks, which have their own, milder rule. */
-const codesOf = (text: string) => markupOf(text).filter((x) => !isBreak(x));
+/** `%n`, `%d` without their sign, and `||` when asked. */
+const valuesOf = (text: string, separators: boolean) => markupOf(text).filter((x) => isValue(x) || (separators && isSeparator(x))).map(unsigned);
 
 const list = (xs: string[]) => (xs.length === 0 ? '—' : xs.join(' '));
 
@@ -97,21 +100,59 @@ const LONG_DASH = /(?<!\d)[–—―]|[–—―](?!\d)/u;
 
 export const GENERIC_RULES: QaRule[] = [
   {
-    id: 'markup-count',
+    // A tag left open, closed twice or cut: the game may show the rest of the text wrongly.
+    id: 'tag-broken',
     severity: 'error',
     check(u) {
-      const { missing, extra } = multisetDiff(codesOf(u.source), codesOf(u.target));
+      const broken = brokenTags(u.source, u.target);
+      return broken.length === 0 ? [] : [{ tags: list(broken.map(([a, b]) => u.target.slice(a, b))) }];
+    },
+  },
+  {
+    // Values the game puts in (%n, %d) and the `||` between a title and its description.
+    id: 'placeholder-count',
+    severity: 'error',
+    check(u) {
+      if (u.target === '') return [];
+      const { missing, extra } = multisetDiff(valuesOf(u.source, true), valuesOf(u.target, true));
+      return missing.length + extra.length === 0 ? [] : [{ missing: list(missing), extra: list(extra) }];
+    },
+  },
+  {
+    // The game fills values in by order, so swapped ones show the wrong numbers.
+    id: 'placeholder-order',
+    severity: 'error',
+    check(u) {
+      const s = valuesOf(u.source, false);
+      const t = valuesOf(u.target, false);
+      if ([...s].sort().join() !== [...t].sort().join() || s.join() === t.join()) return [];
+      return [{ expected: list(s), found: list(t) }];
+    },
+  },
+  {
+    // Whole tags that differ (another colour, a link left out) and a sign (%+n for %n): the text is
+    // intact, so it is advice. What the rules above report is not repeated.
+    id: 'markup-count',
+    severity: 'warning',
+    check(u) {
+      if (u.target === '') return [];
+      const tags = brokenTags(u.source, u.target).length === 0;
+      const s = valuesOf(u.source, true);
+      const values = multisetDiff(s, valuesOf(u.target, true));
+      const signs = values.missing.length + values.extra.length === 0;
+      const pick = (text: string) => markupOf(text).filter((x) => (tags && isTag(x)) || (signs && isValue(x)));
+      const { missing, extra } = multisetDiff(pick(u.source), pick(u.target));
       return missing.length + extra.length === 0 ? [] : [{ missing: list(missing), extra: list(extra) }];
     },
   },
   {
     id: 'markup-order',
-    severity: 'error',
+    severity: 'warning',
     check(u) {
-      const s = codesOf(u.source);
-      const t = codesOf(u.target);
+      const s = markupOf(u.source).filter(isTag);
+      const t = markupOf(u.target).filter(isTag);
       const { missing, extra } = multisetDiff(s, t);
-      if (missing.length + extra.length > 0 || s.join('\u0000') === t.join('\u0000')) return [];
+      if (missing.length + extra.length > 0 || s.join('\u0000') === t.join('\u0000') || brokenTags(u.source, u.target).length > 0) return [];
       return [{ expected: list(s), found: list(t) }];
     },
   },
@@ -127,8 +168,9 @@ export const GENERIC_RULES: QaRule[] = [
     },
   },
   {
+    // Export fills an empty row by the project's rule for empty rows, so nothing breaks.
     id: 'empty-target',
-    severity: 'error',
+    severity: 'warning',
     check: (u) => (u.target === '' ? [{}] : []),
   },
   {
@@ -171,7 +213,8 @@ export const GENERIC_RULES: QaRule[] = [
   },
   {
     id: 'forbidden',
-    severity: 'error',
+    severity: 'warning',
+    language: true,
     check(u, ctx) {
       const seen = new Set<number>();
       const out: MessageParams[] = [];
@@ -243,6 +286,9 @@ export function knownRuleIds(): string[] {
   return [...new Set([...GENERIC_RULES, ...Object.values(PACKS).flatMap((p) => p.rules)].map((r) => r.id))];
 }
 
+/** True for a finding about the language itself: a forbidden word, wrong letters. */
+export const isLanguageRule = (id: string): boolean => [...GENERIC_RULES, ...Object.values(PACKS).flatMap((p) => p.rules)].some((r) => r.id === id && r.language);
+
 /** The pack for a target language and style: `pack:` wins, "none" means no pack. */
 export function packFor(targetLang: string, style: StyleConfig): LanguagePack | undefined {
   if (style.pack === 'none') return undefined;
@@ -295,24 +341,42 @@ export function acceptFlag(unit: Pick<Unit, 'source'>, issue: Pick<QaIssue, 'rul
   return `${QA_OK}${issue.rule}:${sourceHash(JSON.stringify([unit.source, params]))}`;
 }
 
+// One markup rule used to cover what `tag-broken`, `placeholder-*` and `markup-*` report now. A row
+// accepted then stays accepted: its flag holds a hash of the codes that differed in the whole row.
+const MARKUP_RULES = new Set(['tag-broken', 'placeholder-count', 'placeholder-order', 'markup-count', 'markup-order']);
+const OLD_CODES = /\[\[[^\]]*\]\]|%\+?[A-Za-z]|%-[A-Za-z](?![A-Za-z])|<[^<>\n]*>|\|\|/g;
+function oldMarkupFlag(unit: Pick<Unit, 'source' | 'target'>): string {
+  const s: string[] = unit.source.match(OLD_CODES) ?? [];
+  const t: string[] = unit.target.match(OLD_CODES) ?? [];
+  const { missing, extra } = multisetDiff(s, t);
+  return missing.length + extra.length > 0
+    ? acceptFlag(unit, { rule: 'markup-count', params: { missing: list(missing), extra: list(extra) } })
+    : acceptFlag(unit, { rule: 'markup-order', params: { expected: list(s), found: list(t) } });
+}
+
+/** The flags that accept this finding: its own, and for markup the one of the older rule. */
+const flagsFor = (unit: Pick<Unit, 'source' | 'target'>, issue: Pick<QaIssue, 'rule' | 'params'>) =>
+  MARKUP_RULES.has(issue.rule) ? [acceptFlag(unit, issue), oldMarkupFlag(unit)] : [acceptFlag(unit, issue)];
+const isAccepted = (unit: Pick<Unit, 'source' | 'target' | 'flags'>, issue: QaIssue) => flagsFor(unit, issue).some((f) => unit.flags.includes(f));
+
 export const hasAcceptedIssues = (unit: Pick<Unit, 'flags'>) => unit.flags.some((f) => f.startsWith(QA_OK));
 
 /** Findings of this row that the user accepted. */
 export function acceptedIssues(unit: Unit, ctx: QaContext): QaIssue[] {
-  return hasAcceptedIssues(unit) ? allIssues(unit, ctx).filter((i) => unit.flags.includes(acceptFlag(unit, i))) : [];
+  return hasAcceptedIssues(unit) ? allIssues(unit, ctx).filter((i) => isAccepted(unit, i)) : [];
 }
 
 /** Accepts these findings; flags of findings that no longer exist are dropped on the way. */
 export function acceptIssues(unit: Unit, issues: readonly QaIssue[], ctx: QaContext): Unit {
   const add = issues.filter(canAcceptIssue).map((i) => acceptFlag(unit, i)).filter((f) => !unit.flags.includes(f));
   if (add.length === 0) return unit;
-  const live = new Set(allIssues(unit, ctx).map((i) => acceptFlag(unit, i)));
+  const live = new Set(allIssues(unit, ctx).flatMap((i) => flagsFor(unit, i)));
   return { ...unit, flags: [...new Set([...unit.flags.filter((f) => !f.startsWith(QA_OK) || live.has(f)), ...add])] };
 }
 
 /** Makes accepted findings count again: these, or all of the row's. */
 export function unacceptIssues(unit: Unit, issues?: readonly QaIssue[]): Unit {
-  const drop = issues && new Set(issues.map((i) => acceptFlag(unit, i)));
+  const drop = issues && new Set(issues.flatMap((i) => flagsFor(unit, i)));
   const flags = unit.flags.filter((f) => !(drop ? drop.has(f) : f.startsWith(QA_OK)));
   return flags.length === unit.flags.length ? unit : { ...unit, flags };
 }
@@ -320,7 +384,7 @@ export function unacceptIssues(unit: Unit, issues?: readonly QaIssue[]): Unit {
 /** The problems of one row that count. Untranslated rows are not checked (§9); accepted findings are left out. */
 export function checkUnit(unit: Unit, ctx: QaContext): QaIssue[] {
   const issues = allIssues(unit, ctx);
-  return hasAcceptedIssues(unit) ? issues.filter((i) => !unit.flags.includes(acceptFlag(unit, i))) : issues;
+  return hasAcceptedIssues(unit) ? issues.filter((i) => !isAccepted(unit, i)) : issues;
 }
 
 function allIssues(unit: Unit, ctx: QaContext): QaIssue[] {
@@ -340,6 +404,8 @@ export interface QaSummary {
   /** Rows with at least one error. */
   errorRows: number;
   warningRows: number;
+  /** Rows with a mistake in the language (`isLanguageRule`). */
+  languageRows: number;
   /** Issues per rule id. */
   byRule: Record<string, number>;
 }
@@ -351,17 +417,22 @@ export interface QaResult {
 }
 
 export function summarize(issues: Iterable<QaIssue[]>): QaSummary {
-  const s: QaSummary = { errors: 0, warnings: 0, errorRows: 0, warningRows: 0, byRule: {} };
+  const s: QaSummary = { errors: 0, warnings: 0, errorRows: 0, warningRows: 0, languageRows: 0, byRule: {} };
+  const language = new Map<string, boolean>();
   for (const list of issues) {
     let e = false;
     let w = false;
+    let l = false;
     for (const i of list) {
       if (i.severity === 'error') (s.errors++, (e = true));
       else (s.warnings++, (w = true));
+      if (!language.has(i.rule)) language.set(i.rule, isLanguageRule(i.rule));
+      l ||= language.get(i.rule)!;
       s.byRule[i.rule] = (s.byRule[i.rule] ?? 0) + 1;
     }
     if (e) s.errorRows++;
     if (w) s.warningRows++;
+    if (l) s.languageRows++;
   }
   return s;
 }

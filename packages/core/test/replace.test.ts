@@ -64,7 +64,9 @@ describe('whole-word matching (Unicode, no \\b)', () => {
   it('matches next to markup but never inside it', () => {
     expect(hitsIn('\\nchief')).toEqual(['chief']);
     expect(hitsIn('[[col:yellow]]Chief[[/col]]')).toEqual(['Chief']);
-    expect(hitsIn('[[url:chief]]x[[/url]] <chief> %n||chiefs')).toEqual(['chiefs']);
+    expect(hitsIn('[[url:chief]]x[[/url]] <color=chief> %n||chiefs')).toEqual(['chiefs']);
+    // <Empty> is text in brackets, not a tag: its word is replaced like any other.
+    expect(hitsIn('<Chief>')).toEqual(['Chief']);
   });
 
   it('prefers the longest phrase', () => {

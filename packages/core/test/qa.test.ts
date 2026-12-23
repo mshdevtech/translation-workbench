@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   acceptedIssues,
+  acceptFlag,
   acceptIssues,
   checkProject,
   checkUnit,
@@ -11,6 +12,7 @@ import {
   exportProject,
   Glossary,
   loadProject,
+  maskMarkup,
   messageOf,
   parseGlossary,
   parseStyleYaml,
@@ -160,7 +162,7 @@ describe('generic QA rules (§9)', () => {
     for (const row of PLANTED) {
       expect((issues.get(qaKey('text/db/qa.loc.tsv', row.key)) ?? []).map((i) => i.rule), row.key).toEqual(row.expect);
     }
-    const errors = PLANTED.filter((r) => r.expect.some((x) => ['markup-count', 'markup-order', 'empty-target', 'forbidden'].includes(x))).length;
+    const errors = PLANTED.filter((r) => r.expect.some((x) => ['tag-broken', 'placeholder-count', 'placeholder-order'].includes(x))).length;
     expect(summary.errorRows).toBe(errors);
     expect(summary.warningRows).toBe(PLANTED.filter((r) => r.expect.length > 0).length - errors);
   });
@@ -168,8 +170,8 @@ describe('generic QA rules (§9)', () => {
   it('gives each issue a message code and parameters', () => {
     const ctx = qaContext({ targetLang: 'en', style: parseStyleYaml('forbidden: [{ word: utilize, use: use }]', { rules: [], packs: [] }), glossary: parseGlossary(PLANTED_GLOSSARY) });
     expect(checkUnit(unit('Gain %n gold, chief', 'Earn %+n gold, leader; we utilize it'), ctx)).toEqual([
-      { rule: 'markup-count', severity: 'error', params: { missing: '%n', extra: '%+n' } },
-      { rule: 'forbidden', severity: 'error', params: { word: 'utilize', use: 'use' } },
+      { rule: 'markup-count', severity: 'warning', params: { missing: '%n', extra: '%+n' } },
+      { rule: 'forbidden', severity: 'warning', params: { word: 'utilize', use: 'use' } },
       { rule: 'glossary', severity: 'warning', params: { term: 'Chief', target: 'Warlord' } },
     ]);
   });
@@ -180,9 +182,9 @@ describe('generic QA rules (§9)', () => {
   });
 
   it('lets style.yaml change a severity or switch a rule off', () => {
-    const style = parseStyleYaml('rules: { markup-count: warning, same-as-source: off }', { rules: ['markup-count', 'same-as-source'], packs: [] });
+    const style = parseStyleYaml('rules: { placeholder-count: warning, same-as-source: off }', { rules: ['placeholder-count', 'same-as-source'], packs: [] });
     const ctx = qaContext({ targetLang: 'en', style });
-    expect(checkUnit(unit('Gain %n gold', 'Gain gold'), ctx).map((i) => [i.rule, i.severity])).toEqual([['markup-count', 'warning']]);
+    expect(checkUnit(unit('Gain %n gold', 'Gain gold'), ctx).map((i) => [i.rule, i.severity])).toEqual([['placeholder-count', 'warning']]);
     expect(checkUnit(unit('Ravenna harbour', 'Ravenna harbour'), ctx)).toEqual([]);
   });
 
@@ -200,13 +202,13 @@ describe('export and QA (§9: an error blocks export)', () => {
     try {
       await exportProject(fs, p);
     } catch (e) {
-      expect(messageOf(e)).toEqual({ code: 'export.qaErrors', params: { count: 7, errors: 7 } });
+      expect(messageOf(e)).toEqual({ code: 'export.qaErrors', params: { count: 3, errors: 3 } });
     }
     expect(fs.writes.filter((w) => w.startsWith('export/'))).toEqual([]);
   });
 
   it('exports when only warnings are left', async () => {
-    const rows = PLANTED.filter((r) => !r.expect.some((x) => ['markup-count', 'markup-order', 'empty-target', 'forbidden'].includes(x)));
+    const rows = PLANTED.filter((r) => !r.expect.some((x) => ['tag-broken', 'placeholder-count', 'placeholder-order'].includes(x)));
     const fs = new MemFs(plantedFiles({ rows }));
     const p = await loadProject(fs);
     expect(checkProject(p, projectQaContext(p)).summary.warnings).toBeGreaterThan(0);
@@ -232,13 +234,46 @@ describe('markup that is not a code', () => {
   it('reads "%-" before a word as an escaped hyphen, and %-d alone as a code', () => {
     expect(rules('Left%-click to remove||Right%-click for more', 'LMB: remove it||RMB: more of it')).toEqual([]);
     expect(rules('About 25%-of the people', 'About a quarter of people')).toEqual([]);
-    expect(rules('Gain %-d gold', 'Gain gold')).toEqual([['markup-count', 'error']]);
-    expect(rules('Gain %+n gold', 'Gain %n gold')).toEqual([['markup-count', 'error']]);
+    expect(rules('Gain %-d gold', 'Gain gold')).toEqual([['placeholder-count', 'error']]);
+    expect(rules('Gain %+n gold', 'Gain %n gold')).toEqual([['markup-count', 'warning']]);
   });
 
   it('warns about a different number of line breaks, and still reports lost codes as errors', () => {
     expect(checkUnit(unit('A\\nB\\nC', 'X\\nY Z'), ctx)).toEqual([{ rule: 'line-breaks', severity: 'warning', params: { expected: 2, found: 1 } }]);
-    expect(rules('A %n\\nB', 'X Y')).toEqual([['markup-count', 'error'], ['line-breaks', 'warning']]);
+    expect(rules('A %n\\nB', 'X Y')).toEqual([['placeholder-count', 'error'], ['line-breaks', 'warning']]);
+  });
+
+  it('reads the word in <Empty> as text, and warns when it is left as it is', () => {
+    expect(rules('Press <TAB> now', 'Hit <Tabulator> now')).toEqual([]);
+    expect(rules('<Empty>', '<Empty>')).toEqual([['same-as-source', 'warning']]);
+    expect(rules('<Empty>', 'Nothing')).toEqual([['markup-count', 'warning']]);
+    expect(maskMarkup('<Empty> <b>x</b>').tags).toEqual(['<', '>', '<b>', '</b>']);
+  });
+});
+
+describe('what blocks export: only damaged text', () => {
+  const ctx = qaContext({ targetLang: 'xx' });
+  const check = (s: string, t: string) => checkUnit(unit(s, t), ctx).map((i) => [i.rule, i.severity]);
+  const RED = '[[col:red]]Iron[[/col]] walls';
+
+  it('a tag that is open, closed twice, closed too early or cut', () => {
+    for (const t of ['[[col:red]]Steel walls', 'Steel[[/col]] walls', '[[col:red]]Steel[[/col]] walls[[/col]]', '[[/col]]Steel[[col:red]] walls', '[[col:red]Steel[[/col]] walls', '[[col:red]]Steel[[/col] walls', '[[col:red]]Steel[[/cl]] walls'])
+      expect(check(RED, t).filter(([, s]) => s === 'error').map(([r]) => r), t).toEqual(['tag-broken']);
+  });
+  it('not another colour, a pair left out or a pair added', () => {
+    for (const t of ['[[col:green]]Steel[[/col]] walls', 'Steel walls here', '[[col:red]]Steel[[/col]] [[col:red]]walls[[/col]]']) expect(check(RED, t), t).toEqual([['markup-count', 'warning']]);
+  });
+  it('not what is broken the same way in the original', () => {
+    expect(check('[[col:red]]Iron walls', '[[col:red]]Steel walls')).toEqual([]);
+    expect(check('Iron[[/col]] walls', 'Steel[[/col]] walls')).toEqual([]);
+  });
+  it('values and || missing, extra or swapped', () => {
+    expect(check('Gain %n gold', 'Gain gold now')).toEqual([['placeholder-count', 'error']]);
+    expect(check('%n of %d men', '%d of %n troops')).toEqual([['placeholder-order', 'error']]);
+    expect(check('Title||Text', 'Title and||more||text')).toEqual([['placeholder-count', 'error']]);
+  });
+  it('not an empty translation', () => {
+    expect(check('[[col:red]]Iron[[/col]] %n', '')).toEqual([['empty-target', 'warning']]);
   });
 });
 
@@ -250,7 +285,7 @@ describe('accepted findings', () => {
   it('stop counting, and count again when taken back', () => {
     const ok = accept(bad());
     expect(checkUnit(ok, ctx)).toEqual([]);
-    expect(acceptedIssues(ok, ctx).map((i) => i.rule)).toEqual(['markup-count']);
+    expect(acceptedIssues(ok, ctx).map((i) => i.rule)).toEqual(['placeholder-count']);
     expect(checkUnit(unacceptIssues(ok), ctx)).toHaveLength(1);
     expect(unacceptIssues(ok, acceptedIssues(ok, ctx)).flags).toEqual([]);
   });
@@ -261,6 +296,17 @@ describe('accepted findings', () => {
     expect(checkUnit(editTarget(ok, 'Gain %+n gold'), ctx).map((i) => i.rule)).toEqual(['markup-count']);
     expect(checkUnit(editTarget(ok, 'Gain gold '), ctx).map((i) => i.rule)).toEqual(['space-trailing']);
     expect(checkUnit({ ...ok, source: 'Gain %n silver' }, ctx)).toHaveLength(1);
+  });
+
+  it('made with the older markup rule still hold, and can be taken back', () => {
+    const old = (u: Unit, missing: string, extra: string) => ({ ...u, flags: [acceptFlag(u, { rule: 'markup-count', params: { missing, extra } })] });
+    const lost = old(bad(), '%n', '—');
+    const open = old(unit('[[a]]Iron[[/a]] %n', '[[a]]Steel'), '[[/a]] %n', '—');
+    for (const u of [lost, open]) {
+      expect(checkUnit(u, ctx)).toEqual([]);
+      expect(unacceptIssues(u, acceptedIssues(u, ctx)).flags).toEqual([]);
+    }
+    expect(checkUnit(editTarget(open, 'Steel[[/a]]'), ctx).length).toBeGreaterThan(0);
   });
 
   it('never cover an empty translation, and go away with a cleared one', () => {
@@ -282,6 +328,6 @@ describe('accepted findings', () => {
     for (const f of project.files) for (const u of f.units) Object.assign(u, acceptIssues(u, checkUnit(u, c), c));
     const after = checkProject(project, c).summary;
     expect(before.errors).toBeGreaterThan(1);
-    expect([after.warnings, Object.keys(after.byRule)]).toEqual([0, ['empty-target']]);
+    expect([after.warnings, Object.keys(after.byRule)]).toEqual([1, ['empty-target']]);
   });
 });

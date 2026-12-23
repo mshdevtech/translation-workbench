@@ -276,23 +276,25 @@ Two views over one data model: Files for per-file work, Global queue for cross-f
 
 ## 9. QA rules
 
-QA runs only on rows whose status is not `untranslated`, and an error blocks export while a warning does not.
+QA runs only on rows whose status is not `untranslated`, and an error blocks export while a warning does not. Only damaged codes are errors; mistakes of the language and style are advice.
 
 | Rule | Severity |
 | --- | --- |
-| Tag and placeholder counts and order differ from source (`%n`, `%d`, `[[...]]`, `<...>`, `\|\|`); `%-` before a word (`Left%-click`) is an escaped hyphen, not a placeholder | error |
+| A tag that is not closed, closed twice or cut (`[[...]]`, `<b>`), unless the original has the same | error |
+| Number or order of values (`%n`, `%d`), or number of `\|\|`, differs from source; `%-` before a word (`Left%-click`) is an escaped hyphen, not a value | error |
+| Whole tags differ or are in another order (another colour, a link left out), or the sign of a value (`%+n`). In `<Empty>` or `<TAB>` the word is text to translate | warning |
 | Number of line breaks (`\n`) differs from source | warning |
-| Empty target on a row marked translated | error |
+| Empty target on a row marked translated | warning |
 | Target equals source on a row marked translated | warning |
 | Leading, trailing or double spaces | warning |
 | Length above the configured ratio of source | warning |
-| Forbidden word from `style.yaml` | error |
+| Forbidden word from `style.yaml` | warning, listed first |
 | Glossary term missing in target | warning |
 | Quote, dash, ellipsis or apostrophe style differs from `style.yaml` (dash: only when the original has a long dash) | warning |
 
 **Accepted findings.** The user can accept any finding except an empty target, from the QA panel or the row menu (one row or the selection, all rules or one). An accepted finding does not count and does not block export. It is stored in the work file as the flag `qa-ok:<rule>:<hash>`, where the hash covers what the rule found and the source text, so a changed source or a different finding asks again. Accepted findings have their own filter and can be taken back.
 
-**Language packs.** Rules specific to a target language load as a pack. The Ukrainian pack checks apostrophe form, flags Russian-only letters (ы, э, ъ, ё) as errors, flags Latin letters mixed into Cyrillic words, and applies the user's own forbidden-word list. Other languages use the universal rules or ship their own pack.
+**Language packs.** Rules specific to a target language load as a pack. The Ukrainian pack checks apostrophe form, flags Russian-only letters (ы, э, ъ, ё) and Latin letters mixed into Cyrillic words (warnings, listed first), and applies the user's own forbidden-word list. Other languages use the universal rules or ship their own pack.
 
 **Baseline from real data.** In the user's earlier translation, placeholder mistakes were rare: `%n` in 2 of 2,882 rows, `[[...]]` in 14 of 633, `||` in 11 of 644. QA still catches real cases, for example `%n` turned into `%+n`.
 

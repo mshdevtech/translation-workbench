@@ -5,6 +5,7 @@
 import { DASH_BETWEEN_SPACES, type QaIssue, type Severity } from './qa.ts';
 import type { Unit } from './model.ts';
 import { blankMarkup, protectedSpans } from './replace.ts';
+import { brokenTags, isSeparator, isTag, isValue, type Span, unsigned } from './tags.ts';
 
 export interface Mark {
   start: number;
@@ -17,8 +18,8 @@ export interface UnitMarks {
   target: Mark[];
 }
 
-type Span = readonly [number, number];
 const BREAK = '\\n';
+const isBreak = (code: string) => code === BREAK;
 
 /** Items of `a` and `b` left over after lining them up in order (longest common subsequence). */
 function leftover(a: readonly string[], b: readonly string[]): { a: number[]; b: number[] } {
@@ -39,19 +40,26 @@ function leftover(a: readonly string[], b: readonly string[]): { a: number[]; b:
   return out;
 }
 
-function markupMarks(source: string, target: string, breaks: boolean): { source: Span[]; target: Span[] } {
-  const spans = (text: string) => protectedSpans(text).filter(([s, e]) => breaks || text.slice(s, e) !== BREAK);
+/** Codes of the two texts that have no partner on the other side, among those `pick` takes. */
+function markupMarks(source: string, target: string, pick: (code: string) => boolean, same: (code: string) => string = (x) => x): { source: Span[]; target: Span[] } {
+  const spans = (text: string) => protectedSpans(text).filter(([s, e]) => pick(text.slice(s, e)));
   const s = spans(source);
   const t = spans(target);
   const left = leftover(
-    s.map(([a, b]) => source.slice(a, b)),
-    t.map(([a, b]) => target.slice(a, b)),
+    s.map(([a, b]) => same(source.slice(a, b))),
+    t.map(([a, b]) => same(target.slice(a, b))),
   );
-  const only = (text: string, xs: Span[]) => (breaks ? xs.filter(([a, b]) => text.slice(a, b) === BREAK) : xs);
-  const out = { source: only(source, left.a.map((i) => s[i]!)), target: only(target, left.b.map((i) => t[i]!)) };
-  if (!breaks) return out;
-  // Only the number of line breaks counts, so a break that moved is not marked: the side with more
-  // breaks keeps as many marks as it has too many.
+  return { source: left.a.map((i) => s[i]!), target: left.b.map((i) => t[i]!) };
+}
+
+/**
+ * Line breaks, lined up among all codes. Only their number counts, so a break that moved is not
+ * marked: the side with more breaks keeps as many marks as it has too many.
+ */
+function breakMarks(source: string, target: string): { source: Span[]; target: Span[] } {
+  const all = markupMarks(source, target, () => true);
+  const only = (text: string, xs: Span[]) => xs.filter(([a, b]) => isBreak(text.slice(a, b)));
+  const out = { source: only(source, all.source), target: only(target, all.target) };
   const extra = out.source.length - out.target.length;
   return { source: extra > 0 ? out.source.slice(-extra) : [], target: extra < 0 ? out.target.slice(extra) : [] };
 }
@@ -69,18 +77,36 @@ export function issueMarks(unit: Pick<Unit, 'source' | 'target'>, issues: readon
   if (issues.length === 0 || unit.target === '') return out;
   const { source, target } = unit;
   const plain = blankMarkup(target);
+  const has = (id: string) => issues.some((i) => i.rule === id);
   for (const { rule, severity, params } of issues) {
     const add = (side: 'source' | 'target', spans: readonly Span[]) => out[side].push(...spans.map(([start, end]) => ({ start, end, severity })));
+    const both = (m: { source: Span[]; target: Span[] }) => {
+      add('source', m.source);
+      add('target', m.target);
+    };
     const inTarget = (re: RegExp, keep: (s: string) => boolean = () => true) => add('target', matches(plain, re).filter(([s, e]) => keep(plain.slice(s, e))));
     switch (rule) {
-      case 'markup-count':
-      case 'markup-order':
-      case 'line-breaks': {
-        const m = markupMarks(source, target, rule === 'line-breaks');
-        add('source', m.source);
-        add('target', m.target);
+      case 'tag-broken':
+        // In the original: the tags the translation lost.
+        add('source', markupMarks(source, target, isTag).source);
+        add('target', brokenTags(source, target));
         break;
-      }
+      case 'placeholder-count':
+        both(markupMarks(source, target, (x) => isValue(x) || isSeparator(x), unsigned));
+        break;
+      case 'placeholder-order':
+        both(markupMarks(source, target, isValue, unsigned));
+        break;
+      case 'markup-count':
+        // As in the rule: what another finding of the row already covers is left out.
+        both(markupMarks(source, target, (x) => (isTag(x) && !has('tag-broken')) || (isValue(x) && !has('placeholder-count'))));
+        break;
+      case 'markup-order':
+        both(markupMarks(source, target, isTag));
+        break;
+      case 'line-breaks':
+        both(breakMarks(source, target));
+        break;
       case 'forbidden':
       case 'uk.mixed-script':
         if (params.word) inTarget(new RegExp(`(?<!${L})${escape(String(params.word))}(?!${L})`, 'giu'));

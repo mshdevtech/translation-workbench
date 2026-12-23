@@ -33,6 +33,7 @@ export * from './scripts.ts';
 export * from './carry.ts';
 export * from './qafix.ts';
 export * from './marks.ts';
+export { brokenTags } from './tags.ts';
 export * from './pack.ts';
 export * from './loc.ts';
 export * from './mod.ts';

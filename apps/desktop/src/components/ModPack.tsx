@@ -7,7 +7,32 @@ import { useStore } from '../store.ts';
 const plain = 'shrink-0 self-start rounded-md bg-white px-3 py-1 text-sm font-medium text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50 disabled:opacity-50';
 const primary = 'rounded-md bg-blue-600 px-4 py-1.5 font-medium text-white shadow-sm hover:bg-blue-700 disabled:opacity-50';
 
-export function ModPack({ project, onShowErrors, onMods }: { project: Project; onShowErrors: () => void; onMods: () => void }) {
+/** What is left to improve before a build or an export; it stops neither. */
+export function WarningsNote({ onShow }: { onShow: (filter: string) => void }) {
+  const { t, n } = useI18n();
+  const summary = useStore((s) => s.qa?.summary);
+  if (!summary || summary.warningRows === 0) return null;
+  const link = (filter: string, label: string) => (
+    <Tip text={t('help.warningsNote.show')}>
+      <button type="button" className="font-medium underline" onClick={() => onShow(filter)}>
+        {label}
+      </button>
+    </Tip>
+  );
+  return (
+    <p className="rounded-md bg-amber-50 p-2 text-amber-900 ring-1 ring-amber-200" data-testid="warnings-note">
+      {t('warningsNote.text', { count: n(summary.warningRows) })} {link('qa-warning', t('warningsNote.show'))}
+      {summary.languageRows > 0 && (
+        <>
+          <br />
+          {t('warningsNote.language', { count: n(summary.languageRows) })} {link('qa-language', t('warningsNote.show'))}
+        </>
+      )}
+    </p>
+  );
+}
+
+export function ModPack({ project, onShowErrors, onShowQa, onMods }: { project: Project; onShowErrors: () => void; onShowQa: (filter: string) => void; onMods: () => void }) {
   const { t, n, m, time } = useI18n();
   const root = useStore((s) => s.root) ?? '';
   const { modBusy, built, modError, runBuild } = useStore();
@@ -39,6 +64,7 @@ export function ModPack({ project, onShowErrors, onMods }: { project: Project; o
               <dd className="inline">{packs.target === undefined ? t('mod.scratch') : packFileName(packs.target)}</dd>
             </div>
           </dl>
+          <WarningsNote onShow={onShowQa} />
           <div className="flex items-center gap-2">
             <Tip text={t('help.mod.build')}>
               <button type="button" className={primary} disabled={modBusy !== undefined} onClick={() => void runBuild()}>

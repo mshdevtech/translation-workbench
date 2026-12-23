@@ -694,7 +694,7 @@ function WorkspaceReady({ project }: { project: Project }) {
               ) : view === 'glossary' ? (
                 <GlossaryView project={project} />
               ) : view === 'export' ? (
-                <ExportView project={project} onShowErrors={() => ui.go('qa', 'qa-error')} onMods={() => ui.go('mods')} />
+                <ExportView project={project} onShowErrors={() => ui.go('qa', 'qa-error')} onShowQa={(f) => ui.go('qa', f)} onMods={() => ui.go('mods')} />
               ) : (
                 <SettingsView />
               )}
