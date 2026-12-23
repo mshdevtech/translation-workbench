@@ -1,6 +1,6 @@
 import { luaAdapter, type ProjectFile, type QaIssue, twLocTsv, type Unit } from '@tw/core';
 import { describe, expect, it } from 'vitest';
-import { defaultKind, fileStats, filterFiles, kindCounts, kindOf, nextMatch, rowFlagged, type FileQuery } from '../src/logic/files.ts';
+import { defaultKind, fileStats, filterFiles, kindCounts, kindOf, nextMatch, progressOf, rowFlagged, shownStatus, type FileQuery } from '../src/logic/files.ts';
 
 const unit = (key: string, over: Partial<Unit> = {}): Unit => ({
   key,
@@ -106,5 +106,18 @@ describe('next flagged row (Alt+Down)', () => {
     expect(rowFlagged(u(['keep-as-is']), [])).toBe(false);
     expect(rowFlagged(u(['fuzzy']), [])).toBe(true);
     expect(rowFlagged(u([]), [{} as never])).toBe(true);
+  });
+});
+
+describe('rows that need no translation', () => {
+  const kept = unit('k', { flags: ['keep-as-is'] });
+  const code = unit('p', { source: 'PLACEHOLDER' });
+  it('are shown with their own status and not as untranslated', () => {
+    expect([kept, code, unit('n'), done('d'), unit('t', { target: 'Т', status: 'edited', flags: ['keep-as-is'] })].map(shownStatus)).toEqual(['kept', 'skipped', 'untranslated', 'reviewed', 'edited']);
+  });
+  it('count as done, and their file is not listed among those to translate', () => {
+    const f = file('text/db/kept.loc.tsv', [kept, code, done('d')]);
+    expect(progressOf(f)).toEqual({ total: 3, translated: 3 });
+    expect(paths(filterFiles([...files, f], q({ filter: 'untranslated' }), stats))).toEqual(['text/db/names.loc.tsv']);
   });
 });

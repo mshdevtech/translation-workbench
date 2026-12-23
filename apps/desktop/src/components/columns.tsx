@@ -6,12 +6,13 @@ import { editTarget, FIXABLE_RULES, fixRule, hasAcceptedIssues, type ProjectConf
 import type { ColDef } from 'ag-grid-community';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { type Params, Tip, useI18n } from '../i18n/index.tsx';
+import { shownStatus } from '../logic/files.ts';
 import { placeMenu } from '../logic/placement.ts';
 import { isStringList, loadPref, savePref } from '../logic/prefs.ts';
 import { type GridView, useUi, type WrapPref } from '../ui.ts';
 import { useStore } from '../store.ts';
 import { type ColumnTips, gridColumns } from '../tooltip.tsx';
-import { FullText, GlossaryList, glossaryHits, marksOf, QaCell, SourceCell, StatusCell, TargetCell, TextCell } from './cells.tsx';
+import { DraftCell, FullText, GlossaryList, glossaryHits, marksOf, QaCell, SourceCell, StatusCell, TargetCell, TextCell } from './cells.tsx';
 import { renamedFrom } from './DiffPanel.tsx';
 import { TargetEditor } from './TargetEditor.tsx';
 import { isFuzzyFlag } from './filters.ts';
@@ -152,7 +153,7 @@ export function useUnitColumns(o: ColumnOptions): UnitCol[] {
         );
       }),
       ...config.bases.map((b) => textCol(`base:${b.name}`, t('grid.col.base', { name: b.name }), t('help.grid.col.base', { name: b.name }), (u) => u.bases[b.name])),
-      ...(hasDrafts ? [textCol('mt:deepl', t('grid.col.deepl'), t('help.grid.col.deepl'), (u) => u.mt.deepl)] : []),
+      ...(hasDrafts ? [textCol('mt:deepl', t('grid.col.deepl'), t('help.grid.col.deepl'), (u) => u.mt.deepl, DraftCell)] : []),
       {
         colId: 'target',
         field: 'target',
@@ -164,8 +165,8 @@ export function useUnitColumns(o: ColumnOptions): UnitCol[] {
         cellEditor: TargetEditor,
         cellEditorPopup: true,
         cellEditorPopupPosition: 'under',
-        // Enter belongs to the editor (save, or a new line with Shift), not to the grid.
-        suppressKeyboardEvent: (p) => p.editing && p.event.key === 'Enter',
+        // Enter belongs to the editor (save, or a new line with Shift), not to the grid; so does Tab in its glossary form.
+        suppressKeyboardEvent: (p) => p.editing && (p.event.key === 'Enter' || (p.event.key === 'Tab' && !!(p.event.target as HTMLElement).closest('[data-own-keys]'))),
         // Every change is one undoable step (M8 item 6).
         valueSetter: (p) => {
           const next = editTarget(p.data, String(p.newValue ?? ''));
@@ -184,9 +185,9 @@ export function useUnitColumns(o: ColumnOptions): UnitCol[] {
         headerTooltip: t('help.grid.col.status'),
         width: 128,
         cellRenderer: StatusCell,
-        tips: { cell: (u) => ({ content: t(`help.status.${u.status}`), variant: 'help' }) },
+        tips: { cell: (u) => ({ content: t(`help.status.${shownStatus(u)}`), variant: 'help' }) },
         editable: (p) => (p.data?.target ?? '') !== '',
-        getQuickFilterText: (p) => t(`status.${p.value as Status}`),
+        getQuickFilterText: (p) => (p.data ? t(`status.${shownStatus(p.data)}`) : ''),
         cellEditor: 'agSelectCellEditor',
         cellEditorParams: (p: { data?: Unit }) => ({
           values: [...new Set([p.data?.status, ...MANUAL_STATUSES].filter((s): s is Status => s !== undefined && s !== 'untranslated'))],

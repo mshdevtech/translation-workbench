@@ -313,6 +313,8 @@ export function acceptDraft(unit: Unit): Unit {
 // ---------------------------------------------------------------- plan (dry run)
 
 export interface DeeplRunOptions {
+  /** Leave out rows that already have a draft: from another input language they would be billed again. */
+  skipDrafted?: boolean;
   /** `source` or a reference id. */
   input: string;
   fallbackToSource: boolean;
@@ -356,6 +358,10 @@ export interface DeeplPlan {
 export interface DeeplPlanReport {
   /** Rows in scope that will get a draft (from DeepL or the cache). */
   rows: number;
+  /** Of these, rows that have no draft yet. */
+  newRows: number;
+  /** Rows that will have a draft when the first cap (or the account limit) stops the run; all of them when none does. */
+  fits: number;
   /** Distinct texts to send, texts already in the cache, and the billable estimate of the texts to send. */
   texts: number;
   cachedTexts: number;
@@ -365,6 +371,8 @@ export interface DeeplPlanReport {
   /** Rows left out: no text in the input language (and no fallback), or an exact TM match (run autoprepare). */
   noInput: number;
   tmExact: number;
+  /** Rows left out because their draft waits already (`skipDrafted`). */
+  drafted: number;
   /** Rows a whole-project run would send, and its billable estimate (§7: how far the credit goes). */
   projectRows: number;
   projectBillable: number;
@@ -392,6 +400,27 @@ async function resolveGlossary(
   if (!pick) return undefined;
   const entries = await transport.glossaryEntries(pick.id, source, target);
   return { id: pick.id, name: pick.name, version: `${pick.id}:${sourceHash(entries)}` };
+}
+
+/** The texts by input language, in the requests a run makes. */
+function batchesOf(texts: readonly PlannedText[]): [string, PlannedText[]][] {
+  const byLang = new Map<string, PlannedText[]>();
+  for (const t of texts) byLang.set(t.source, [...(byLang.get(t.source) ?? []), t]);
+  const out: [string, PlannedText[]][] = [];
+  for (const [lang, list] of byLang) for (let i = 0; i < list.length; i += BATCH_TEXTS) out.push([lang, list.slice(i, i + BATCH_TEXTS)]);
+  return out;
+}
+
+/** The texts a run sends before it would bill more than `allowance`. */
+function textsWithin(texts: readonly PlannedText[], allowance: number): Set<string> {
+  const out = new Set<string>();
+  let sum = 0;
+  for (const [, batch] of batchesOf(texts)) {
+    sum += batch.reduce((n, t) => n + t.billable, 0);
+    if (sum > allowance) break;
+    for (const t of batch) out.add(t.key);
+  }
+  return out;
 }
 
 export async function planDeepl(
@@ -423,9 +452,11 @@ export async function planDeepl(
   const rows: PlannedRow[] = [];
   const texts = new Map<string, PlannedText>();
   const cachedKeys = new Set<string>();
+  const needed: string[][] = [];
   const byLanguage: Record<string, number> = {};
   let noInput = 0;
   let tmExact = 0;
+  let drafted = 0;
   let projectRows = 0;
   let sampled = 0;
   const projectTexts = new Map<string, number>();
@@ -436,6 +467,10 @@ export async function planDeepl(
       if (chosen && !chosen.has(`${f.path}\u0000${u.key}`)) continue;
       if (!chosen && extra.tm?.exact(u.source)) {
         if (!files || files.has(f.path)) tmExact++;
+        continue;
+      }
+      if (options.skipDrafted && u.mt.deepl) {
+        if (!files || files.has(f.path)) drafted++;
         continue;
       }
       const refText = ref ? u.refs[ref.id] : undefined;
@@ -460,6 +495,7 @@ export async function planDeepl(
         sampled++;
       }
       rows.push({ file: f.path, unit: u, source: lang, parts });
+      needed.push(needs.map((s) => keyFor(lang, s.send)));
       byLanguage[lang] = (byLanguage[lang] ?? 0) + 1;
       for (const s of parts) {
         if (!s.send) continue;
@@ -484,6 +520,7 @@ export async function planDeepl(
   ];
   if (usage) left.push(['account', usage.limit - usage.count]);
   const [limitedBy, allowance] = left.reduce((a, b) => (b[1] < a[1] ? b : a));
+  const fitting = textsWithin([...texts.values()], allowance);
   return {
     options,
     target,
@@ -492,12 +529,15 @@ export async function planDeepl(
     texts: [...texts.values()],
     report: {
       rows: rows.length,
+      newRows: rows.filter((r) => !r.unit.mt.deepl).length,
+      fits: needed.filter((keys) => keys.every((k) => fitting.has(k))).length,
       texts: texts.size,
       cachedTexts: cachedKeys.size,
       billable,
       byLanguage,
       noInput,
       tmExact,
+      drafted,
       projectRows,
       projectBillable: [...projectTexts.values()].reduce((n, b) => n + b, 0),
       usage,
@@ -583,53 +623,48 @@ export async function runDeepl(
   const sentLangs = new Set<string>();
 
   const todo = plan.texts.filter((t) => !cache.get(t.key));
-  const byLang = new Map<string, PlannedText[]>();
-  for (const t of todo) byLang.set(t.source, [...(byLang.get(t.source) ?? []), t]);
-  outer: for (const [lang, list] of byLang) {
-    for (let i = 0; i < list.length; i += BATCH_TEXTS) {
-      const batch = list.slice(i, i + BATCH_TEXTS);
-      const est = batch.reduce((n, t) => n + t.billable, 0);
-      const over: [StopReason, boolean][] = [
-        ['cap-run', billed + est > caps.run],
-        ['cap-day', spent.day + billed + est > caps.day],
-        ['cap-project', spent.project + billed + est > caps.project],
-        ['account', usage !== undefined && usage.count + billed + est > usage.limit],
-      ];
-      const hit = over.find(([, o]) => o);
-      if (hit) {
-        stopped = hit[0];
-        break outer;
-      }
-      const glossary = plan.glossaries[lang];
-      let result: DeeplTranslation[] | undefined;
-      for (let attempt = 0; ; attempt++) {
-        try {
-          result = await transport.translate({ texts: batch.map((t) => t.send), source: lang, target: plan.target, ...(glossary ? { glossaryId: glossary.id } : {}) });
-          break;
-        } catch (e) {
-          const status = e instanceof DeeplHttpError ? e.status : 0;
-          if (status === 456) {
-            stopped = 'quota';
-            break outer;
-          }
-          if ((status === 429 || status >= 500) && attempt < 3) {
-            await sleep(1000 * 2 ** attempt);
-            continue;
-          }
-          stopped = 'error';
-          error = messageOf(e);
+  outer: for (const [lang, batch] of batchesOf(todo)) {
+    const est = batch.reduce((n, t) => n + t.billable, 0);
+    const over: [StopReason, boolean][] = [
+      ['cap-run', billed + est > caps.run],
+      ['cap-day', spent.day + billed + est > caps.day],
+      ['cap-project', spent.project + billed + est > caps.project],
+      ['account', usage !== undefined && usage.count + billed + est > usage.limit],
+    ];
+    const hit = over.find(([, o]) => o);
+    if (hit) {
+      stopped = hit[0];
+      break outer;
+    }
+    const glossary = plan.glossaries[lang];
+    let result: DeeplTranslation[] | undefined;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        result = await transport.translate({ texts: batch.map((t) => t.send), source: lang, target: plan.target, ...(glossary ? { glossaryId: glossary.id } : {}) });
+        break;
+      } catch (e) {
+        const status = e instanceof DeeplHttpError ? e.status : 0;
+        if (status === 456) {
+          stopped = 'quota';
           break outer;
         }
+        if ((status === 429 || status >= 500) && attempt < 3) {
+          await sleep(1000 * 2 ** attempt);
+          continue;
+        }
+        stopped = 'error';
+        error = messageOf(e);
+        break outer;
       }
-      const at = now().toISOString();
-      const entries = batch.map((t, j): CacheEntry => ({ k: t.key, b: t.base, t: result![j]?.text ?? '', n: result![j]?.billed ?? 0, at }));
-      for (const e of entries) cache.add(e);
-      await appendLines(fs, CACHE_PATH, entries);
-      billed += entries.reduce((n, e) => n + e.n, 0);
-      estimated += est;
-      sent += batch.length;
-      sentLangs.add(lang);
     }
+    const at = now().toISOString();
+    const entries = batch.map((t, j): CacheEntry => ({ k: t.key, b: t.base, t: result![j]?.text ?? '', n: result![j]?.billed ?? 0, at }));
+    for (const e of entries) cache.add(e);
+    await appendLines(fs, CACHE_PATH, entries);
+    billed += entries.reduce((n, e) => n + e.n, 0);
+    estimated += est;
+    sent += batch.length;
+    sentLangs.add(lang);
   }
 
   // Drafts for the planned rows whose parts are all translated now.

@@ -19,6 +19,8 @@ export * from './autoprepare.ts';
 export * from './messages.ts';
 export * from './terms.ts';
 export * from './glossary.ts';
+export * from './quotes.ts';
+export * from './similar.ts';
 export * from './style.ts';
 export * from './qa.ts';
 export * from './packs/index.ts';

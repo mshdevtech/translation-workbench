@@ -1,14 +1,29 @@
 // The file list (§8 "Navigation and layout", M7 items 3 and 8): which files need work, the filter
 // and search, and the kind of file (text tables or Lua scripts). Pure: tested without a UI.
-import { flagName, type ProjectFile, type QaIssue, skipReason, type Unit } from '@tw/core';
+import { flagName, needsTranslation, type ProjectFile, type QaIssue, type Status, type Unit } from '@tw/core';
 
 export type FileKind = 'text' | 'lua';
 export const FILE_KINDS: readonly FileKind[] = ['text', 'lua'];
-/** Which rows the list shows: files that need work (default), files with flags or QA findings, or all. */
-export type FileFilter = 'needs-work' | 'flagged' | 'all';
-export const FILE_FILTERS: readonly FileFilter[] = ['needs-work', 'flagged', 'all'];
+/** Which files the list shows: with rows to translate, with any work (default), with flags or QA findings, or all. */
+export type FileFilter = 'untranslated' | 'needs-work' | 'flagged' | 'all';
+export const FILE_FILTERS: readonly FileFilter[] = ['untranslated', 'needs-work', 'flagged', 'all'];
+
+/** The status shown for a row. An empty row that needs no translation says so instead of "untranslated". */
+export type ShownStatus = Status | 'kept' | 'skipped';
+export const shownStatus = (u: Unit): ShownStatus => (u.status !== 'untranslated' || needsTranslation(u) ? u.status : u.flags.includes('keep-as-is') ? 'kept' : 'skipped');
+
+/** Done and total rows; a row that needs no translation is done. */
+export function progressOf(f: Pick<ProjectFile, 'units'>): { total: number; translated: number } {
+  return { total: f.units.length, translated: f.units.reduce((n, u) => n + (needsTranslation(u) ? 0 : 1), 0) };
+}
 
 export const kindOf = (f: Pick<ProjectFile, 'adapter'>): FileKind => (f.adapter.id === 'lua' ? 'lua' : 'text');
+
+/** The file to open for "to translate": the open one while it has rows left, else the first that has; undefined when none has. */
+export function fileToTranslate(files: readonly ProjectFile[], kind: FileKind, selected: string | undefined): string | undefined {
+  const waiting = files.filter((f) => kindOf(f) === kind && f.units.some(needsTranslation));
+  return (waiting.find((f) => f.path === selected) ?? waiting[0])?.path;
+}
 
 export interface FileStats {
   total: number;
@@ -53,9 +68,8 @@ export function fileStats(f: ProjectFile, issuesOf: (u: Unit) => readonly QaIssu
   let mt = 0;
   let flagged = 0;
   for (const u of f.units) {
-    if (u.status === 'untranslated') {
-      if (skipReason(u) === undefined && !u.flags.includes('keep-as-is')) untranslated++;
-    } else translated++;
+    if (needsTranslation(u)) untranslated++;
+    else if (u.status !== 'untranslated') translated++;
     if (u.status === 'needs-review') review++;
     if (u.status === 'mt') mt++;
     if (rowFlagged(u, issuesOf(u))) flagged++;
@@ -80,6 +94,7 @@ export function filterFiles<F extends ProjectFile>(files: readonly F[], q: FileQ
     if (s && !f.path.toLowerCase().includes(s)) return false;
     const st = stats(f);
     if (st.empty) return q.showEmpty && q.filter === 'all';
+    if (q.filter === 'untranslated') return st.untranslated > 0;
     if (q.filter === 'needs-work') return st.needsWork;
     if (q.filter === 'flagged') return st.flagged > 0;
     return true;

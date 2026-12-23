@@ -1,6 +1,6 @@
 // The project checklist on the Home view (M7 item 4): seven steps in order, each one's state
 // computed from the project, never stored as a tick. Pure: tested without a UI.
-import { filesForFirstImport, type Project, skipReason } from '@tw/core';
+import { filesForFirstImport, type Project, needsTranslation } from '@tw/core';
 
 export const STEPS = ['sources', 'base', 'prepare', 'review', 'translate', 'qa', 'export'] as const;
 export type StepId = (typeof STEPS)[number];
@@ -79,7 +79,7 @@ export function projectFacts(
   let touched = false;
   for (const file of project.files) {
     for (const u of file.units) {
-      if (u.status === 'untranslated' && skipReason(u) === undefined && !u.flags.includes('keep-as-is')) untranslated++;
+      if (needsTranslation(u)) untranslated++;
       if (u.status === 'needs-review' || isSuggestion(u.flags)) toReview++;
       if (u.origin === 'tm' || isSuggestion(u.flags)) touched = true;
     }

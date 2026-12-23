@@ -1,8 +1,9 @@
-import { type Glossary, type GlossaryHit, issueMarks, type Mark, type QaIssue, qaKey, type Status, type Unit, type UnitMarks } from '@tw/core';
+import { type Glossary, type GlossaryHit, issueMarks, type Mark, needsTranslation, type QaIssue, qaKey, type Status, type Unit, type UnitMarks } from '@tw/core';
 import type { CustomCellRendererProps } from 'ag-grid-react';
 import { Fragment } from 'react';
 import { Tip, useI18n } from '../i18n/index.tsx';
 import { cut } from '../logic/marks.ts';
+import { type ShownStatus, shownStatus } from '../logic/files.ts';
 import { useStore } from '../store.ts';
 
 /** Game text writes line breaks as the two characters `\n`; show them as a dim ↵ glyph. */
@@ -100,21 +101,85 @@ export function SourceCell(props: CustomCellRendererProps<Unit, string>) {
 export interface CellContext {
   /** Opens "Translate from…" and the paste items for an empty translation (M8 item 7). */
   openTranslate?: (node: CustomCellRendererProps<Unit>['node'], at: { x: number; y: number }) => void;
+  /** The buttons at the end of the row under the pointer. */
+  rowActions?: RowActions;
 }
 
 /**
  * Empty target shows the source as grey ghost text: that is what will ship (§8). On hover or focus
  * an empty target also shows a small Translate… button (M8 item 7).
  */
+/** What one click in a row does: the same as its row menu, without opening it. */
+export interface RowActions {
+  review: (u: Unit) => void;
+  draft: (u: Unit) => void;
+  keep: (u: Unit) => void;
+}
+
+/** A draft that would change the row. */
+export const hasNewDraft = (u: Unit) => !!u.mt.deepl && u.target !== u.mt.deepl;
+
+/** The buttons of the row under the pointer, at the right end of a cell: only those that would change it. */
+function RowButtons({ unit, actions, ids, inline = false }: { unit: Unit; actions: RowActions | undefined; ids: readonly (keyof RowActions)[]; inline?: boolean }) {
+  const t = useI18n((s) => s.t);
+  const warned = useStore((s) => s.qa?.issues.get(qaKey(unit.file, unit.key))?.some((i) => i.severity === 'warning') ?? false);
+  if (!actions) return null;
+  const buttons = ([
+    { id: 'draft', on: hasNewDraft(unit), run: actions.draft, style: 'text-blue-700 ring-blue-200 hover:bg-blue-50' },
+    { id: 'keep', on: needsTranslation(unit), run: actions.keep, style: 'text-slate-700 ring-slate-300 hover:bg-slate-50' },
+    { id: 'review', on: unit.target !== '' && (unit.status !== 'reviewed' || warned), run: actions.review, style: 'text-emerald-800 ring-emerald-300 hover:bg-emerald-50' },
+  ] satisfies { id: keyof RowActions; [k: string]: unknown }[]).filter((b) => b.on && ids.includes(b.id));
+  if (buttons.length === 0) return null;
+  return (
+    <span className={`hidden items-center gap-1 in-[.ag-row-hover]:flex ${inline ? 'shrink-0 in-[.ag-cell-focus]:flex' : 'absolute inset-y-0 right-1'}`}>
+      {buttons.map((b) => (
+        <Tip key={b.id} text={t(`help.inline.${b.id}`)} align="end">
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label={t(`inline.${b.id}Label`)}
+            onMouseDown={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              b.run(unit);
+            }}
+            className={`rounded bg-white px-1.5 text-[11px] leading-5 ring-1 ${b.style}`}
+          >
+            {t(`inline.${b.id}`)}
+          </button>
+        </Tip>
+      ))}
+    </span>
+  );
+}
+
+/** The DeepL draft, with the button that takes it into the translation. */
+export function DraftCell(props: CustomCellRendererProps<Unit, string, CellContext>) {
+  return (
+    <>
+      {props.value ? <GameText text={props.value} /> : null}
+      {props.data && <RowButtons unit={props.data} actions={props.context?.rowActions} ids={['draft']} />}
+    </>
+  );
+}
+
 export function TargetCell(props: CustomCellRendererProps<Unit, string, CellContext>) {
   const t = useI18n((s) => s.t);
   const glossary = useGlossary();
   const marks = useMarks(props.data);
-  if (props.value && props.data) return <GlossaryText text={props.value} hits={glossaryHits(glossary, props.data).target} side="target" marks={marks.target} />;
+  if (props.value && props.data)
+    return (
+      <>
+        <GlossaryText text={props.value} hits={glossaryHits(glossary, props.data).target} side="target" marks={marks.target} />
+        <RowButtons unit={props.data} actions={props.context?.rowActions} ids={['review']} />
+      </>
+    );
   const open = props.context?.openTranslate;
   return (
     <span className="flex min-w-0 items-center gap-1">
       <span className="min-w-0 flex-1 truncate">{props.data?.source ? <GameText text={props.data.source} className="italic text-slate-400" /> : null}</span>
+      {props.data && <RowButtons unit={props.data} actions={props.context?.rowActions} ids={['keep']} inline />}
       {open && props.data && (
         <Tip text={t('help.rowMenu.inline')}>
           <button
@@ -157,7 +222,9 @@ export function QaCell(props: CustomCellRendererProps<Unit>) {
   return issues ? <QaCounts issues={issues} /> : null;
 }
 
-const STATUS_STYLE: Record<Status, string> = {
+const STATUS_STYLE: Record<ShownStatus, string> = {
+  kept: 'bg-white text-slate-600 ring-slate-300',
+  skipped: 'bg-white text-slate-400 ring-slate-200',
   untranslated: 'bg-slate-100 text-slate-500 ring-slate-200',
   inherited: 'bg-sky-50 text-sky-700 ring-sky-200',
   mt: 'bg-violet-50 text-violet-700 ring-violet-200',
@@ -167,7 +234,7 @@ const STATUS_STYLE: Record<Status, string> = {
 };
 
 /** A status as a coloured chip, named in the interface language; help explains the status. */
-export function StatusChip({ status }: { status: Status }) {
+export function StatusChip({ status }: { status: ShownStatus }) {
   const t = useI18n((s) => s.t);
   return (
     <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium leading-4 ring-1 ring-inset ${STATUS_STYLE[status]}`}>
@@ -177,7 +244,7 @@ export function StatusChip({ status }: { status: Status }) {
 }
 
 export function StatusCell(props: CustomCellRendererProps<Unit, Status>) {
-  return props.value ? <StatusChip status={props.value} /> : null;
+  return props.data ? <StatusChip status={shownStatus(props.data)} /> : null;
 }
 
 /** The full text of a cell in its tooltip (M8 item 3): game line breaks as real ones, QA marks (M9). */
