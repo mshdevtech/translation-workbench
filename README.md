@@ -85,6 +85,7 @@ Keep the project folder in Git if you work with others: the work files are made 
    Red errors (a broken `[[...]]` tag, a lost `%n`) block export; amber warnings are advice, wrong letters and words first.
 6. **Review:** after the game updates, changed lines go to the **Review queue** (the **Show** filter).
 7. **Export:** writes the game files into `export/`, ready for RPFM.
+   For Total War mods chosen on the **Game mods** page, **Build and install…** makes the finished `.pack` and puts it into the game.
 
 Useful helpers: **Global queue** (lines from all files at once, with search),
 **Find and replace…** (change a word everywhere, with preview and undo), and the glossary.
