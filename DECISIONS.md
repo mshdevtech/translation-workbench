@@ -5,6 +5,15 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 
 ---
 
+## 2026-12-23 · "Reviewed" accepts warnings, not errors
+
+**Status: decided** (owner's choice between this and keeping the two apart).
+
+- **Why:** a person who marks a row reviewed has read it, so accepting each piece of advice as well was double work. A damaged code is easy to miss while reading, so errors still need their own accept.
+- **Everywhere a row becomes reviewed by hand:** the editor, the status cell, the row menu, the Reviewed button, Accept in the diff view and Accept all shown. An import with status "reviewed" does not accept anything, because nobody read those rows.
+- **Several rows at once** ask first, with the number of warnings, of language mistakes among them, and of rows whose errors stay.
+- **Rows reviewed earlier** keep showing their warnings; ticking them and pressing Reviewed accepts those too.
+
 ## 2026-12-23 · Only damaged codes block export
 
 **Status: decided** (owner request: a wrong letter or a style mistake cannot break the file, so it must not stop the build).

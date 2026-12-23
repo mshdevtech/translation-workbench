@@ -40,6 +40,7 @@ import {
   checkUnit,
   planAutoprepare,
   projectQaContext,
+  reviewRow,
   type QaContext,
   type QaIssue,
   qaKey,
@@ -220,6 +221,8 @@ interface State {
    * they are. Returns how many rows changed.
    */
   changeRows(kind: ChangeKind, changes: readonly { file: string; unit: Unit; next: Unit }[]): number;
+  /** Marks rows reviewed and accepts their warnings; errors stay (§9). */
+  review(kind: ChangeKind, rows: readonly Unit[]): number;
   undoStack: UndoStep<RowBefore>[];
   /** Undoes the last step; returns how many rows went back. */
   undo(): number;
@@ -465,10 +468,14 @@ export const useStore = create<State>((set, get) => ({
   },
 
   acceptMany(rows, mode = 'review') {
-    const changes = rows
-      .filter(({ unit }) => mode !== 'unchanged-rename' || isUnchangedRename(unit))
-      .map(({ file, unit }) => ({ file, unit, next: mode === 'unchanged-rename' ? acceptUnchangedRename(unit) : acceptRow(unit) }));
+    if (mode !== 'unchanged-rename') return get().review('accept', rows.map((r) => r.unit));
+    const changes = rows.filter(({ unit }) => isUnchangedRename(unit)).map(({ file, unit }) => ({ file, unit, next: acceptUnchangedRename(unit) }));
     return get().changeRows('accept', changes);
+  },
+
+  review(kind, rows) {
+    const ctx = get().qa?.ctx;
+    return get().changeRows(kind, rows.map((unit) => ({ file: unit.file, unit, next: ctx ? reviewRow(unit, ctx) : acceptRow(unit) })));
   },
 
   changeRows(kind, changes) {

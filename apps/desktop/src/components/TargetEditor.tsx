@@ -2,7 +2,7 @@
 // references above the text box, and Save and Cancel. Enter saves, Shift+Enter starts a new line,
 // Esc cancels. Only Save (or Enter) writes: a click outside, another cell or a file switch cancels
 // the edit, so nothing is saved by accident. Used by every grid of rows, Lua scripts included.
-import { AUTO_LANG, checkUnit, type DeeplPlan, editTarget, fixRow, issueMarks, messageOf, setStatus, type Unit, wordDiff } from '@tw/core';
+import { acceptRow, AUTO_LANG, checkUnit, type DeeplPlan, editTarget, fixRow, issueMarks, messageOf, reviewRow, type Unit, wordDiff } from '@tw/core';
 import type { GridApi, IRowNode } from 'ag-grid-community';
 import { type CustomCellEditorProps, useGridCellEditor } from 'ag-grid-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -118,6 +118,7 @@ export function TargetEditor(props: CustomCellEditorProps<Unit, string, { editor
     };
   }, []);
 
+  const qa = useStore((s) => s.qa?.ctx);
   const save = (reviewed = false) => {
     if (reviewed && (!unit || text === '')) return;
     const row = props.node.rowIndex;
@@ -125,7 +126,8 @@ export function TargetEditor(props: CustomCellEditorProps<Unit, string, { editor
     const next = row === null || row === undefined ? undefined : props.api.getDisplayedRowAtIndex(row + 1);
     if (reviewed && unit) {
       // Text and status are one change, so one undo brings both back. The grid has nothing left to write.
-      useStore.getState().changeRows('edit', [{ file: unit.file, unit, next: setStatus(editTarget(unit, text), 'reviewed') }]);
+      const edited = editTarget(unit, text);
+      useStore.getState().changeRows('edit', [{ file: unit.file, unit, next: qa ? reviewRow(edited, qa) : acceptRow(edited) }]);
       props.stopEditing(true);
     } else {
       saved.current = true;
@@ -215,7 +217,6 @@ export function TargetEditor(props: CustomCellEditorProps<Unit, string, { editor
 
   // Where the problems are (M9), for the text in the box as it is typed. Only findings with a place
   // in the text are marked; accepted ones are not.
-  const qa = useStore((s) => s.qa?.ctx);
   const { marks, fix } = useMemo(() => {
     const target = fromEditor(text);
     if (!unit || !qa || target === '') return { marks: { source: [], target: [] }, fix: undefined };

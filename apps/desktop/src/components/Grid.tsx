@@ -3,7 +3,6 @@
 // displays. A status filter selects the review queue (§10), and the diff panel shows the
 // focused row's source change.
 import {
-  acceptRow,
   inReview,
   type ProjectConfig,
   type ProjectFile,
@@ -20,6 +19,7 @@ import { fileCoverage } from '../logic/coverage.ts';
 import { rowId, useUnitGrid } from './UnitGrid.tsx';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
 import { DiffPanel } from './DiffPanel.tsx';
+import { ReviewNote } from './ReviewNote.tsx';
 import { DraftPanel } from './DraftPanel.tsx';
 import { QaPanel } from './QaPanel.tsx';
 import { TmPanel } from './TmPanel.tsx';
@@ -60,6 +60,7 @@ export function Grid({
   const [gridReady, setGridReady] = useState(false);
   const version = useStore((s) => s.version);
   const acceptMany = useStore((s) => s.acceptMany);
+  const review = useStore((s) => s.review);
   const keepMany = useStore((s) => s.keepMany);
   const [selectedCount, setSelectedCount] = useState(0);
   const [confirm, setConfirm] = useState<Unit[] | undefined>();
@@ -166,7 +167,7 @@ export function Grid({
   const accept = () => {
     const api = apiRef.current;
     if (!focused || !api) return;
-    changeRows('accept', [{ file: file.path, unit: focused, next: acceptRow(focused) }]);
+    review('accept', [focused]);
     const node = api.getRowNode(rowId(focused));
     if (node) api.refreshCells({ rowNodes: [node], force: true });
     api.onFilterChanged();
@@ -341,6 +342,7 @@ export function Grid({
               <Rich text={t('grid.confirmBody', { count: confirm.length })} />
             </p>
           )}
+          <ReviewNote rows={confirm} />
         </ConfirmDialog>
       )}
     </div>

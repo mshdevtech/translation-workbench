@@ -194,6 +194,7 @@ export function useUnitColumns(o: ColumnOptions): UnitCol[] {
         }),
         valueFormatter: (p) => (p.value ? t(`status.${p.value as Status}`) : ''),
         valueSetter: (p) => {
+          if (p.newValue === 'reviewed') return useStore.getState().review('status', [p.data]) > 0;
           const next = setStatus(p.data, p.newValue as Status);
           if (next === p.data) return false;
           useStore.getState().changeRows('status', [{ file: p.data.file, unit: p.data, next }]);

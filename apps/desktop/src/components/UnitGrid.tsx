@@ -2,11 +2,11 @@
 // and Lua scripts), the Global queue's rows and the QA view. They share the columns, the shown and
 // wrapped columns (remembered per project and view), the tooltips, the editor, the right-click
 // menu, the cell range (drag or Shift+click) and Ctrl+C.
-import { acceptRow, inReview, type ProjectConfig, type Unit } from '@tw/core';
+import { inReview, type ProjectConfig, reviewableWarnings, reviewSummary, type Unit } from '@tw/core';
 import type { CellFocusedEvent, GridApi, IRowNode } from 'ag-grid-community';
 import { AgGridReact } from 'ag-grid-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Tip, useI18n } from '../i18n/index.tsx';
+import { Rich, Tip, useI18n } from '../i18n/index.tsx';
 import { type CellRange, inRange, isMultiCell } from '../logic/copy.ts';
 import type { Coverage } from '../logic/coverage.ts';
 import { useStore } from '../store.ts';
@@ -14,6 +14,8 @@ import { useGridTips } from '../tooltip.tsx';
 import { type GridView, useUi } from '../ui.ts';
 import { agLocaleText } from './agLocale.ts';
 import type { CellContext } from './cells.tsx';
+import { ConfirmDialog } from './ConfirmDialog.tsx';
+import { ReviewNote } from './ReviewNote.tsx';
 import { ColumnsButton, ColumnsMenu, useHiddenColumns, useUnitColumns, withLayout } from './columns.tsx';
 import { gridTheme } from './gridTheme.ts';
 import { cellText, copyText, dataColumns, rangeTsv, rowsTsv } from './gridCopy.ts';
@@ -80,7 +82,21 @@ export function useUnitGrid(o: UnitGridOptions) {
     apiRef.current?.refreshCells({ force: true });
   }, [version, apiRef]);
 
+  // Mark reviewed accepts the rows' warnings too. One row is what the user is looking at; for several
+  // rows it says first how many warnings that takes away.
+  const review = useStore((s) => s.review);
+  const qa = useStore((s) => s.qa?.ctx);
+  const [toConfirm, setToConfirm] = useState<Unit[] | undefined>();
+  const doReview = (rows: Unit[]) => {
+    review('status', rows);
+    apiRef.current?.deselectAll();
+    setToConfirm(undefined);
+    refresh();
+  };
+  const askReview = (rows: Unit[]) => (rows.length > 1 && qa && reviewSummary(rows, qa).warnings > 0 ? setToConfirm(rows) : doReview(rows));
+
   const rowMenu = useRowMenu({
+    review: askReview,
     scopeName: o.scopeName,
     scopeRows: o.scopeRows,
     api: apiRef,
@@ -220,17 +236,14 @@ export function useUnitGrid(o: UnitGridOptions) {
   );
   const columnsButton = <ColumnsButton onOpen={setColumnsAt} hidden={allColumns.filter((c) => hidden.has(c.colId!)).length} />;
   // Mark reviewed for the ticked rows, next to the filters of every view (also in the row menu).
-  const toReview = selected.filter((u) => inReview(u) || (u.target !== '' && u.status !== 'reviewed'));
+  // A row reviewed before its warnings were accepted counts too.
+  const toReview = selected.filter((u) => inReview(u) || (u.target !== '' && (u.status !== 'reviewed' || (qa !== undefined && reviewableWarnings(u, qa).length > 0))));
   const reviewButton = (
     <Tip text={t('help.grid.markReviewed')}>
       <button
         type="button"
         disabled={toReview.length === 0}
-        onClick={() => {
-          changeRows('status', toReview.map((u) => ({ file: u.file, unit: u, next: acceptRow(u) })));
-          apiRef.current?.deselectAll();
-          refresh();
-        }}
+        onClick={() => askReview(toReview)}
         className="rounded-md bg-white px-2 py-1 text-xs font-medium normal-case tracking-normal text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50 disabled:opacity-40"
       >
         {t('grid.markReviewed', { count: n(toReview.length) })}
@@ -241,6 +254,20 @@ export function useUnitGrid(o: UnitGridOptions) {
     <>
       {columnsAt && <ColumnsMenu columns={allColumns} hidden={hidden} onToggle={toggle} view={o.view} at={columnsAt} onClose={closeColumns} />}
       {rowMenu.element}
+      {toConfirm && (
+        <ConfirmDialog
+          title={t('review.title')}
+          confirmLabel={t('review.confirm', { count: toConfirm.length })}
+          confirmHelp={t('help.review.confirm')}
+          onCancel={() => setToConfirm(undefined)}
+          onConfirm={() => doReview(toConfirm)}
+        >
+          <p>
+            <Rich text={t('review.body', { count: toConfirm.length })} />
+          </p>
+          <ReviewNote rows={toConfirm} />
+        </ConfirmDialog>
+      )}
     </>
   );
   /** The rows the grid shows now, after its filters and sort. */
