@@ -38,6 +38,8 @@ interface UiState {
   history: History<Place>;
   kind: FileKind;
   fileFilter: FileFilter;
+  /** The row filter of the open file. It follows the file filter "to translate". */
+  rowFilter: string;
   showEmpty: boolean;
   fileSearch: string;
   /** A row to scroll to in the Translate view (opened from another view); a new nonce jumps again. */
@@ -59,6 +61,7 @@ interface UiState {
   forward(): void;
   setKind(kind: FileKind): void;
   setFileFilter(filter: FileFilter): void;
+  setRowFilter(filter: string): void;
   setShowEmpty(on: boolean): void;
   setFileSearch(s: string): void;
   openRow(key: string): void;
@@ -78,6 +81,7 @@ export const useUi = create<UiState>((set, get) => ({
   history: startHistory<Place>({ view: 'home' }),
   kind: 'text',
   fileFilter: 'needs-work',
+  rowFilter: 'all',
   showEmpty: false,
   fileSearch: '',
   importOpen: false,
@@ -89,11 +93,13 @@ export const useUi = create<UiState>((set, get) => ({
   setGuideOpen: (guideOpen) => set({ guideOpen }),
   setStartNew: (startNew) => set({ startNew }),
   init(project, files) {
+    const fileFilter = loadPref(project, 'files.filter', 'needs-work', oneOf(FILE_FILTERS));
     set({
       project,
       history: startHistory<Place>({ view: 'home' }),
       kind: loadPref(project, 'files.kind', defaultKind(files), oneOf(FILE_KINDS)),
-      fileFilter: loadPref(project, 'files.filter', 'needs-work', oneOf(FILE_FILTERS)),
+      fileFilter,
+      rowFilter: fileFilter === 'untranslated' ? 'untranslated' : 'all',
       showEmpty: loadPref(project, 'files.showEmpty', false, isBool),
       fileSearch: '',
       jump: undefined,
@@ -138,8 +144,11 @@ export const useUi = create<UiState>((set, get) => ({
   },
   setFileFilter(fileFilter) {
     savePref(get().project, 'files.filter', fileFilter);
-    set({ fileFilter });
+    // Files to translate open with only the rows to translate; leaving that filter shows all rows again.
+    const { rowFilter } = get();
+    set({ fileFilter, rowFilter: fileFilter === 'untranslated' ? 'untranslated' : rowFilter === 'untranslated' ? 'all' : rowFilter });
   },
+  setRowFilter: (rowFilter) => set({ rowFilter }),
   setShowEmpty(showEmpty) {
     savePref(get().project, 'files.showEmpty', showEmpty);
     set({ showEmpty });

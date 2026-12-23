@@ -10,10 +10,12 @@ import { Tip, useI18n } from '../i18n/index.tsx';
 import { editorKey, fromEditor, toEditor } from '../logic/editor.ts';
 import { toBox } from '../logic/marks.ts';
 import { MARGIN } from '../logic/placement.ts';
+import { termFrom } from '../logic/term.ts';
 import { useStore } from '../store.ts';
 import { closeTip, leaveTip, requestTip } from '../tooltip.tsx';
 import { IssueNotes, MarkedLines, MarkedUnderlay, markStyle } from './cells.tsx';
 import { ContextMenu } from './ContextMenu.tsx';
+import { GlossaryForm, type Term } from './GlossaryForm.tsx';
 import { copyText } from './gridCopy.ts';
 import { CONFIRM_CHARS } from './TranslateRows.tsx';
 
@@ -55,7 +57,7 @@ export interface EditorContext {
  * Focuses a row and keeps the focus on it. In a list of findings the saved row leaves the list once it
  * is fixed; the grid remembers a place, not a row, so the focus would land one row too far.
  */
-function focusRow(api: GridApi<Unit>, node: IRowNode<Unit>, col: string) {
+export function focusRow(api: GridApi<Unit>, node: IRowNode<Unit>, col: string) {
   const place = node.rowIndex;
   if (place === null) return;
   api.setFocusedCell(place, col);
@@ -208,11 +210,24 @@ export function TargetEditor(props: CustomCellEditorProps<Unit, string, { editor
     });
 
   // Right-click on the original or a reference: Copy the selected words, or the whole text.
-  const [menu, setMenu] = useState<{ at: { x: number; y: number }; whole: string; selected: string } | undefined>();
-  const onTextMenu = (whole: string) => (e: React.MouseEvent) => {
+  const [menu, setMenu] = useState<{ at: { x: number; y: number }; whole: string; selected: string; isSource: boolean } | undefined>();
+  const onTextMenu = (whole: string, isSource = false) => (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    setMenu({ at: { x: e.clientX, y: e.clientY }, whole, selected: window.getSelection()?.toString() ?? '' });
+    setMenu({ at: { x: e.clientX, y: e.clientY }, whole, selected: window.getSelection()?.toString() ?? '', isSource });
+  };
+  // A new glossary term from the words selected in the original and in the box.
+  const [term, setTerm] = useState<Term | undefined>();
+  const picked = useRef('');
+  const openTerm = () => {
+    const el = area.current;
+    if (!unit || !el) return;
+    setNote(undefined);
+    setTerm({ source: termFrom(toEditor(unit.source), picked.current), target: termFrom(text, text.slice(el.selectionStart, el.selectionEnd)) });
+  };
+  const closeTerm = () => {
+    setTerm(undefined);
+    area.current?.focus();
   };
   const ctx = props.context?.editor;
 
@@ -302,7 +317,7 @@ export function TargetEditor(props: CustomCellEditorProps<Unit, string, { editor
         <dl className="mb-2 max-h-48 space-y-1.5 overflow-y-auto text-xs">
           <div>
             <dt className="font-medium text-slate-500">{t('editor.original', { lang: ctx?.sourceLang ?? '' })}</dt>
-            <dd tabIndex={-1} onContextMenu={onTextMenu(toEditor(unit.source))} className="cursor-text select-text whitespace-pre-wrap break-words text-slate-800 outline-none">
+            <dd tabIndex={-1} onMouseUp={() => (picked.current = window.getSelection()?.toString() ?? '')} onContextMenu={onTextMenu(toEditor(unit.source), true)} className="cursor-text select-text whitespace-pre-wrap break-words text-slate-800 outline-none">
               {changes ? (
                 changes.map((p, i) =>
                   p.op === 'del' ? (
@@ -419,13 +434,30 @@ export function TargetEditor(props: CustomCellEditorProps<Unit, string, { editor
               </button>
             </Tip>
           ))}
-          <span className="ml-auto">
+          <span className="ml-auto flex gap-1">
+            <Tip text={t('help.editor.term')} align="end">
+              <button type="button" disabled={busy} onMouseDown={(e) => e.preventDefault()} onClick={openTerm} className={insertButton}>
+                {t('editor.term')}
+              </button>
+            </Tip>
             <Tip text={fix ? t('help.editor.fix', { rules: fix.rules.map((r) => t(`qa.rule.${r}`)).join(', ') }) : t('help.editor.fixNone')} align="end">
               <button type="button" disabled={busy || !fix} onMouseDown={(e) => e.preventDefault()} onClick={() => fix && replaceText(toEditor(fix.target))} className={insertButton}>
                 {t('editor.fix')}
               </button>
             </Tip>
           </span>
+        </div>
+      )}
+      {term && (
+        <div className="mt-2 rounded-md bg-slate-50 p-2 ring-1 ring-slate-200">
+          <GlossaryForm
+            term={term}
+            onCancel={closeTerm}
+            onDone={(added) => {
+              closeTerm();
+              setNote({ text: t('term.added', { ...added }), bad: false });
+            }}
+          />
         </div>
       )}
       {unit && (
@@ -493,6 +525,7 @@ export function TargetEditor(props: CustomCellEditorProps<Unit, string, { editor
           items={[
             { label: t('editor.copySelected'), help: t('help.editor.copySelected'), shortcut: 'Ctrl+C', disabled: menu.selected === '', run: () => void copyText(menu.selected) },
             { label: t('editor.copyWhole'), help: t('help.editor.copyWhole'), run: () => void copyText(menu.whole) },
+            ...(menu.isSource ? [{ separator: true, label: t('term.add'), help: t('help.editor.term'), run: () => ((picked.current = menu.selected), openTerm()) }] : []),
           ]}
         />
       )}

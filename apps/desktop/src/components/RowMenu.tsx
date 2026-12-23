@@ -10,6 +10,7 @@ import { Rich, Tip, useI18n } from '../i18n/index.tsx';
 import { useStore } from '../store.ts';
 import { closeTip } from '../tooltip.tsx';
 import { GameText } from './cells.tsx';
+import { GlossaryDialog } from './GlossaryForm.tsx';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
 import { ContextMenu, type MenuItem } from './ContextMenu.tsx';
 import { cellText, copyText, rowsTsv } from './gridCopy.ts';
@@ -55,6 +56,7 @@ export function useRowMenu(scope: RowScope) {
   const changeRows = useStore((s) => s.changeRows);
   const [menu, setMenu] = useState<MenuState | undefined>();
   const [preview, setPreview] = useState<{ title: string; fixes: PlannedFix[] } | undefined>();
+  const [term, setTerm] = useState<Unit | undefined>();
   const translate = useTranslateRows(scope.refresh);
 
   const onCellContextMenu = (e: CellContextMenuEvent<Unit>) => {
@@ -222,6 +224,7 @@ export function useRowMenu(scope: RowScope) {
         separator: true,
         label: many ? t('rowMenu.reviewedMany', { count }) : t('rowMenu.reviewed'),
         help: t('help.rowMenu.reviewed'),
+        ...(many ? {} : { shortcut: 'F9' }),
         disabled: !rows.some((r) => r.target !== ''),
         run: () => scope.review(rows.filter((r) => r.target !== '')),
       });
@@ -237,7 +240,8 @@ export function useRowMenu(scope: RowScope) {
         disabled: !rows.some((r) => r.target !== ''),
         run: () => change('reset', rows, (r) => editTarget(r, '')),
       });
-      if (scope.onOpen) items.push({ separator: true, label: t('fix.openInFile'), help: t('help.fix.openInFile', { file: u.file }), run: () => scope.onOpen!(u.file, u.key) });
+      if (!many) items.push({ separator: true, label: t('term.add'), help: t('help.term.add'), run: () => setTerm(u) });
+      if (scope.onOpen) items.push({ separator: many, label: t('fix.openInFile'), help: t('help.fix.openInFile', { file: u.file }), run: () => scope.onOpen!(u.file, u.key) });
     }
     element = <ContextMenu at={menu.at} items={items} label={t('fix.menuLabel')} onClose={() => setMenu(undefined)} />;
   }
@@ -280,6 +284,7 @@ export function useRowMenu(scope: RowScope) {
       <>
         {element}
         {translate.element}
+        {term && <GlossaryDialog unit={term} onClose={() => setTerm(undefined)} />}
       </>
     ),
   };

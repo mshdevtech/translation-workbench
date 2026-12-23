@@ -19,6 +19,12 @@ export function progressOf(f: Pick<ProjectFile, 'units'>): { total: number; tran
 
 export const kindOf = (f: Pick<ProjectFile, 'adapter'>): FileKind => (f.adapter.id === 'lua' ? 'lua' : 'text');
 
+/** The file to open for "to translate": the open one while it has rows left, else the first that has; undefined when none has. */
+export function fileToTranslate(files: readonly ProjectFile[], kind: FileKind, selected: string | undefined): string | undefined {
+  const waiting = files.filter((f) => kindOf(f) === kind && f.units.some(needsTranslation));
+  return (waiting.find((f) => f.path === selected) ?? waiting[0])?.path;
+}
+
 export interface FileStats {
   total: number;
   translated: number;

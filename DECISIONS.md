@@ -5,6 +5,18 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 
 ---
 
+## 2026-12-23 · Fewer clicks: row buttons, F9, terms from a row
+
+**Status: decided** (owner chose items 1 to 5 of the proposals; section 8 follows).
+
+- **Buttons in the row under the pointer:** ✓ (reviewed) and As is in the translation, Take at the DeepL draft itself, so an empty translation can still be double-clicked. Only buttons that would change the row are shown.
+- **F9** marks the focused row reviewed and moves on. Ctrl+Enter already takes the draft in the grid, and one key for both could replace a translation by mistake.
+- **The file filter "To translate"** opens files with only their untranslated rows; leaving it shows all rows again.
+- **Errors and advice** opens with the advice when there are no errors.
+- **Fix the safe ones** in Project steps opens the same preview as Fix all; nothing is written before Apply.
+- **A term from a row or the editor** goes through the same check as the Glossary view. In the editor the form is part of the editor, so the text in the box is kept.
+- **Finding:** AG Grid applies its filters again whenever it gets new filter functions, and that closes an open editor. The functions are now the same at every render, and a refresh waits until the editor closes.
+
 ## 2026-12-23 · Daily work: same rows, drafts, quotes, glossary, names
 
 **Status: decided** (owner approved the list of nine changes; section 7 step 7 and sections 8 and 9 follow).

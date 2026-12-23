@@ -4,7 +4,7 @@
 import type { ProjectFile } from '@tw/core';
 import { useEffect, useMemo } from 'react';
 import { PanelHelp, Tip, useI18n } from '../i18n/index.tsx';
-import { FILE_FILTERS, FILE_KINDS, type FileFilter, fileStats, filterFiles, kindCounts, kindOf, progressOf } from '../logic/files.ts';
+import { FILE_FILTERS, FILE_KINDS, type FileFilter, fileStats, fileToTranslate, filterFiles, kindCounts, kindOf, progressOf } from '../logic/files.ts';
 import { useStore } from '../store.ts';
 import { useUi } from '../ui.ts';
 
@@ -59,7 +59,7 @@ export function FileList({ files }: { files: ProjectFile[] }) {
   const qaOf = useStore((s) => s.qaOf);
   const qa = useStore((s) => s.qa);
   const version = useStore((s) => s.version); // re-count after edits
-  const { kind, fileFilter, showEmpty, fileSearch, setFileFilter, setShowEmpty, setFileSearch } = useUi();
+  const { kind, fileFilter, showEmpty, fileSearch, setFileFilter, setShowEmpty, setFileSearch, setRowFilter } = useUi();
 
   const stats = useMemo(() => {
     const cache = new Map(files.map((f) => [f, fileStats(f, (u) => qaOf(f.path, u.key))]));
@@ -80,6 +80,7 @@ export function FileList({ files }: { files: ProjectFile[] }) {
     if (cur && kindOf(cur) === kind) return;
     const first = shown[0] ?? ofKind[0];
     if (first) select(first.path);
+    if (fileFilter === 'untranslated') setRowFilter(shown[0] ? 'untranslated' : 'all');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [kind]);
 
@@ -104,7 +105,12 @@ export function FileList({ files }: { files: ProjectFile[] }) {
           <Tip text={t(`help.files.show.${fileFilter}`)} block>
             <select
               value={fileFilter}
-              onChange={(e) => setFileFilter(e.target.value as FileFilter)}
+              onChange={(e) => {
+                const next = e.target.value as FileFilter;
+                setFileFilter(next);
+                const open = next === 'untranslated' ? fileToTranslate(files, kind, selected) : undefined;
+                if (open !== undefined && open !== selected) select(open);
+              }}
               aria-label={t('files.showLabel')}
               className="w-full rounded-md border border-slate-300 bg-white px-2 py-1 text-xs outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
             >
@@ -140,7 +146,10 @@ export function FileList({ files }: { files: ProjectFile[] }) {
               <Tip text={t('help.files.item', { path: f.path, translated, total, review: st.review, flagged: st.flagged, untranslated: st.untranslated })} block whenTruncated>
                 <button
                   type="button"
-                  onClick={() => select(f.path)}
+                  onClick={() => {
+                    select(f.path);
+                    if (fileFilter === 'untranslated') setRowFilter('untranslated');
+                  }}
                   aria-current={active ? 'true' : undefined}
                   className={`block w-full px-3 py-1.5 text-left ${active ? 'bg-blue-50' : 'hover:bg-slate-100'}`}
                 >

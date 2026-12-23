@@ -1,7 +1,7 @@
 // Project views of §8 "Navigation and layout" (M7 items 4 and 5): Home with the checklist,
 // Export and Settings (the Glossary is in GlossaryView.tsx). Each is a page in the main area, reached from the left
 // navigation, the menu bar and Back/Forward.
-import type { Project } from '@tw/core';
+import { planFixes, type Project, qaKey } from '@tw/core';
 import { useMemo, useState } from 'react';
 import { PanelHelp, Rich, Tip, useI18n } from '../i18n/index.tsx';
 import { checklist, projectFacts, type Step, type StepId } from '../logic/checklist.ts';
@@ -23,7 +23,7 @@ const STATE_STYLE: Record<Step['state'], string> = {
 const STATE_MARK: Record<Step['state'], string> = { done: '✓', todo: '○', attention: '!', skip: '–' };
 
 /** Home (item 4): the project's checklist, each step with its state and a button to do it. */
-export function HomeView({ project, onStep, onMods }: { project: Project; onStep: (id: StepId) => void; onMods: () => void }) {
+export function HomeView({ project, onStep, onMods, onFixAll }: { project: Project; onStep: (id: StepId) => void; onMods: () => void; onFixAll: () => void }) {
   const { t, n } = useI18n();
   const root = useStore((s) => s.root) ?? '';
   const qa = useStore((s) => s.qa);
@@ -50,6 +50,11 @@ export function HomeView({ project, onStep, onMods }: { project: Project; onStep
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project, qa, version, editedAt, exported, state]);
+  const fixable = useMemo(
+    () => (qa ? planFixes(project.files.flatMap((f) => f.units.flatMap((unit) => ({ file: f.path, unit, issues: qa.issues.get(qaKey(f.path, unit.key)) ?? [] })).filter((r) => r.issues.length > 0)), qa.ctx).length : 0),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [project, qa, version],
+  );
   const next = steps.find((s) => s.state === 'attention' || s.state === 'todo');
 
   return (
@@ -106,6 +111,13 @@ export function HomeView({ project, onStep, onMods }: { project: Project; onStep
                   <p className="mt-0.5 text-xs text-slate-600">
                     {s.marked ? t(`step.marked.${s.marked}`) : t(`step.${s.id}.${s.state}`, { count: s.count })}
                   </p>
+                  {s.id === 'qa' && fixable > 0 && (
+                    <Tip text={t('help.fixAll.open')}>
+                      <button type="button" onClick={onFixAll} className="mt-1.5 rounded-md bg-white px-2 py-1 text-xs font-medium text-emerald-800 ring-1 ring-inset ring-emerald-300 hover:bg-emerald-50">
+                        {t('home.fixSafe', { count: n(fixable) })}
+                      </button>
+                    </Tip>
+                  )}
                   {MARKABLE.has(s.id) && (
                     <p className="mt-1 flex gap-3 text-[11px]">
                       {s.marked ? (

@@ -1,5 +1,5 @@
 import { isTauri } from '@tauri-apps/api/core';
-import { isUnchangedRename, needsTranslation, type Project, type Unit } from '@tw/core';
+import { isUnchangedRename, type Project, type Unit } from '@tw/core';
 import { useEffect, useMemo, useState } from 'react';
 import { backend } from './backend.ts';
 import { AutopreparePanel } from './components/AutopreparePanel.tsx';
@@ -13,7 +13,7 @@ import { APP_VERSION, useUpdates } from './updates.tsx';
 import { ResizeHandle } from './components/ResizeHandle.tsx';
 import { filterLabel } from './components/filters.ts';
 import { Grid } from './components/Grid.tsx';
-import { FIND_EVENT, NEXT_FLAGGED_EVENT } from './components/UnitGrid.tsx';
+import { FIND_EVENT, NEXT_FLAGGED_EVENT, REVIEW_EVENT } from './components/UnitGrid.tsx';
 import { SimilarNotice } from './components/SimilarNotice.tsx';
 import { HelpButton, HelpGuide } from './components/HelpGuide.tsx';
 import { type Command, MenuBar, useShortcuts } from './components/MenuBar.tsx';
@@ -28,7 +28,7 @@ import { GlossaryView } from './components/GlossaryView.tsx';
 import { ExportView, HomeView, SettingsView } from './components/Views.tsx';
 import { Rich, Tip, useI18n } from './i18n/index.tsx';
 import { filesBaseCanFill, type StepId } from './logic/checklist.ts';
-import { progressOf } from './logic/files.ts';
+import { FILE_KINDS, fileToTranslate, progressOf } from './logic/files.ts';
 import { canBack, canForward } from './logic/history.ts';
 import { recentProject, useStore } from './store.ts';
 import { usePlace, useUi, type View } from './ui.ts';
@@ -335,6 +335,13 @@ function Workspace({ project }: { project: Project }) {
   // The interface state starts fresh for each project, with its remembered choices.
   useEffect(() => {
     useUi.getState().init(root, project.files);
+    const { fileFilter, kind } = useUi.getState();
+    if (fileFilter === 'untranslated') {
+      const { selected, select } = useStore.getState();
+      const open = fileToTranslate(project.files, kind, selected);
+      if (open === undefined) useUi.getState().setRowFilter('all');
+      else if (open !== selected) select(open);
+    }
     setReady(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [root]);
@@ -359,7 +366,6 @@ function WorkspaceReady({ project }: { project: Project }) {
   // The offer for matching rows belongs to the table it came from.
   useEffect(() => useStore.getState().dismissSimilar(), [view]);
   const [confirmRenames, setConfirmRenames] = useState(false);
-  const [filter, setFilter] = useState('all');
 
   const newFiles = useMemo(
     () => filesBaseCanFill(project).length,
@@ -386,8 +392,13 @@ function WorkspaceReady({ project }: { project: Project }) {
   };
   const canImport = project.config.bases.length > 0 && newFiles > 0;
 
+  // The checks open where there is something to see: errors, or the advice when there are none.
+  const qaStart = !qa || qa.summary.errorRows > 0 ? 'qa-error' : 'qa-warning';
+  const goView = (v: View) => ui.go(v, v === 'qa' && view !== 'qa' ? qaStart : undefined);
+
   // Views with a table of rows: Find and Next flagged row work in the one that is open.
   const rowView = view === 'translate' || view === 'queue' || view === 'qa';
+  const fixProject = () => setFixAll({ rows: project.files.flatMap((f) => f.units), scope: 'project' });
   const commands: Command[] = [
     // File
     { id: 'new', menu: 'file', label: t('menu.file.new'), help: t('help.menu.file.new'), run: () => void close().then(() => ui.setStartNew(true)) },
@@ -462,13 +473,24 @@ function WorkspaceReady({ project }: { project: Project }) {
       }),
     ),
     {
+      id: 'reviewNext',
+      menu: 'check',
+      tip: true,
+      label: t('menu.check.reviewNext'),
+      help: t('help.menu.check.reviewNext'),
+      shortcut: 'F9',
+      inText: false,
+      disabled: !rowView,
+      run: () => window.dispatchEvent(new Event(REVIEW_EVENT)),
+    },
+    {
       id: 'fixAll',
       menu: 'check',
       tip: true,
       separator: true,
       label: t('menu.check.fixAll'),
       help: t('help.fixAll.open'),
-      run: () => setFixAll({ rows: project.files.flatMap((f) => f.units), scope: 'project' }),
+      run: fixProject,
     },
     { id: 'qaErrors', menu: 'check', separator: true, label: t('menu.check.errors', { count: n(qa?.summary.errorRows ?? 0) }), help: t('help.menu.check.errors'), shortcut: 'F8', run: () => ui.go('qa', 'qa-error') },
     { id: 'qaWarnings', menu: 'check', label: t('menu.check.warnings', { count: n(qa?.summary.warningRows ?? 0) }), help: t('help.menu.check.warnings'), run: () => ui.go('qa', 'qa-warning') },
@@ -484,7 +506,7 @@ function WorkspaceReady({ project }: { project: Project }) {
         help: t(`help.nav.${v}`),
         shortcut: VIEW_SHORTCUTS[v],
         checked: view === v,
-        run: () => ui.go(v),
+        run: () => goView(v),
       }),
     ),
     ...(['text', 'lua'] as const).map(
@@ -518,9 +540,16 @@ function WorkspaceReady({ project }: { project: Project }) {
     else if (id === 'prepare') ui.go('prepare');
     else if (id === 'review') ui.go('queue', 'queue');
     else if (id === 'translate') {
-      ui.setFileFilter(project.files.some((f) => f.units.some(needsTranslation)) ? 'untranslated' : 'needs-work');
+      const kind = [ui.kind, ...FILE_KINDS].find((k) => fileToTranslate(project.files, k, selected) !== undefined);
+      if (kind === undefined) ui.setFileFilter('needs-work');
+      else {
+        // First the file: the list opens a file of its own when the kind changes.
+        select(fileToTranslate(project.files, kind, selected)!);
+        if (kind !== ui.kind) ui.setKind(kind);
+        ui.setFileFilter('untranslated');
+      }
       ui.go('translate');
-    } else if (id === 'qa') ui.go('qa', (qa?.summary.errorRows ?? 0) > 0 ? 'qa-error' : 'qa-warning');
+    } else if (id === 'qa') ui.go('qa', qaStart);
     else ui.go('export');
   };
 
@@ -670,7 +699,7 @@ function WorkspaceReady({ project }: { project: Project }) {
       <div className="flex min-h-0 flex-1">
         <NavRail
           active={view}
-          onGo={(v) => ui.go(v)}
+          onGo={goView}
         />
         <ResizeHandle panel="nav" label={t('panel.resizeNav')} />
         <main className="flex min-h-0 min-w-0 flex-1" aria-label={t(`nav.${view}`)}>
@@ -680,7 +709,7 @@ function WorkspaceReady({ project }: { project: Project }) {
               <ResizeHandle panel="files" label={t('panel.resizeFiles')} />
               <section className="min-w-0 flex-1" aria-label={file ? t('workspace.file', { name: shortName(file.path).name }) : t('workspace.noFile')}>
                 {file ? (
-                  <Grid key={file.path} file={file} config={project.config} filter={filter} onFilter={setFilter} focus={ui.jump} onFixAll={(rows) => setFixAll({ rows, scope: 'file' })} />
+                  <Grid key={file.path} file={file} config={project.config} filter={ui.rowFilter} onFilter={ui.setRowFilter} focus={ui.jump} onFixAll={(rows) => setFixAll({ rows, scope: 'file' })} />
                 ) : (
                   <p className="p-6 text-sm text-slate-500">{t('workspace.noFiles')}</p>
                 )}
@@ -689,7 +718,7 @@ function WorkspaceReady({ project }: { project: Project }) {
           ) : (
             <section className="min-w-0 flex-1">
               {view === 'home' ? (
-                <HomeView project={project} onStep={onStep} onMods={() => ui.go('mods')} />
+                <HomeView project={project} onStep={onStep} onMods={() => ui.go('mods')} onFixAll={fixProject} />
               ) : view === 'mods' ? (
                 <GameModsView project={project} onExport={() => ui.go('export')} onTranslate={() => onStep('translate')} />
               ) : view === 'prepare' ? (
@@ -707,7 +736,7 @@ function WorkspaceReady({ project }: { project: Project }) {
               ) : view === 'queue' ? (
                 <QueuePanel project={project} filter={place.filter ?? 'all'} onFilter={ui.setFilter} onClose={ui.back} onOpen={openRow} onFixAll={(rows) => setFixAll({ rows, scope: 'list' })} />
               ) : view === 'qa' ? (
-                <QaView project={project} filter={place.filter ?? 'qa-error'} onFilter={ui.setFilter} onOpen={openRow} onFixAll={(rows) => setFixAll({ rows, scope: 'list' })} />
+                <QaView project={project} filter={place.filter ?? qaStart} onFilter={ui.setFilter} onOpen={openRow} onFixAll={(rows) => setFixAll({ rows, scope: 'list' })} />
               ) : view === 'replace' ? (
                 <ReplacePanel project={project} currentFile={file?.path} onClose={ui.back} />
               ) : view === 'glossary' ? (
