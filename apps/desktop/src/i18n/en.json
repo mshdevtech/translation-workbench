@@ -456,6 +456,7 @@
   "qa.warningCount": {"one": "{count} warning", "other": "{count} warnings"},
   "glossary.hit": "Glossary: {source} → {target} ({note})",
   "filter.qa-error": "QA errors",
+  "filter.qa-language": "Letters and words",
   "filter.qa-warning": "QA warnings",
   "filter.glossary": "Glossary term missing",
   "help.filter.qa-error": "rows with a QA error; they block export.",
@@ -1154,7 +1155,7 @@
   "editor.reference": "{id} ({lang})",
   "editor.textLabel": "Translation",
   "help.editor.text": "The translation. Enter saves, Shift+Enter starts a new line, Esc cancels.",
-  "editor.keys": "Enter = save · Shift+Enter = new line · Esc = cancel",
+  "editor.keys": "Enter = save · Ctrl+Enter = as reviewed · Shift+Enter = new line · Esc = cancel",
   "editor.save": "Save",
   "help.editor.save": "Save the translation (Enter) and move to the next row. Undo puts it back.",
   "help.editor.cancel": "Close without saving (Esc). A click outside the editor does the same.",
@@ -1490,5 +1491,12 @@
   "warningsNote.text": {"one": "{count} row has a warning. It does not stop the build.", "other": "{count} rows have warnings. They do not stop the build."},
   "warningsNote.language": {"one": "In {count} of them a letter or a word is wrong: worth fixing first.", "other": "In {count} of them a letter or a word is wrong: worth fixing first."},
   "warningsNote.show": "Show",
-  "help.warningsNote.show": "Open these rows in the QA view."
+  "help.warningsNote.show": "Open these rows in the QA view.",
+  "editor.insert.label": "Insert the text of:",
+  "help.editor.insert": "Puts this text in the box instead of what is there. Ctrl+Z brings the old text back.",
+  "editor.fix": "Fix automatically",
+  "help.editor.fix": "Fixes in the box: {rules}. Check the result and save. Ctrl+Z brings the old text back.",
+  "help.editor.fixNone": "Nothing here can be fixed safely without you. Spaces, dashes, ellipses, apostrophes, look-alike letters and some words can; codes and tags need your eyes.",
+  "editor.saveReviewed": "Save as reviewed",
+  "help.editor.saveReviewed": "Saves the translation, marks the row reviewed (Ctrl+Enter) and goes to the next one. One undo brings back both. QA errors still block export until they are fixed or accepted."
 }

@@ -69,11 +69,13 @@ describe('cell editor (item 5)', () => {
     expect(toEditor('one\\ntwo')).toBe('one\ntwo');
     expect(toEditor('a\nb \\n')).toBe('a\nb \\n');
   });
-  it('Enter saves, Shift+Enter is a new line, Esc cancels', () => {
+  it('Enter saves, Ctrl+Enter saves as reviewed, Shift+Enter is a new line, Esc cancels', () => {
     const k = (key: string, mods: Partial<{ shiftKey: boolean; ctrlKey: boolean; altKey: boolean; metaKey: boolean; isComposing: boolean }> = {}) =>
       editorKey({ key, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, ...mods });
     expect(k('Enter')).toBe('save');
     expect(k('Enter', { shiftKey: true })).toBe('newline');
+    expect(k('Enter', { ctrlKey: true })).toBe('review');
+    expect(k('Enter', { altKey: true })).toBeUndefined();
     expect(k('Escape')).toBe('cancel');
     expect(k('Enter', { isComposing: true })).toBeUndefined();
     expect(k('a')).toBeUndefined();

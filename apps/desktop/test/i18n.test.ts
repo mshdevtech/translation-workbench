@@ -4,6 +4,7 @@ import { STEPS } from '../src/logic/checklist.ts';
 import { describe, expect, it } from 'vitest';
 import { knownRuleIds, STATUSES } from '@tw/core';
 import { FILTERS } from '../src/components/filters.ts';
+import { QA_FILTERS } from '../src/components/QaView.tsx';
 import fs from 'node:fs';
 import path from 'node:path';
 import { AG_KEYS } from '../src/components/agLocale.ts';
@@ -81,6 +82,7 @@ describe('catalogs', () => {
     const keys = [
       ...STATUSES.flatMap((s) => [`status.${s}`, `help.status.${s}`]),
       ...Object.keys(FILTERS).filter((f) => !(STATUSES as readonly string[]).includes(f)).flatMap((f) => [`filter.${f}`, `help.filter.${f}`]),
+      ...QA_FILTERS.map((f) => `filter.${f}`),
       ...['error', 'warning'].flatMap((x) => [`qa.severity.${x}`, `help.qa.severity.${x}`]),
       ...knownRuleIds().map((r) => `core.qa.${r}`),
       ...['file', 'rows', 'fromBase', 'fromTm', 'fuzzy', 'suggest', 'untranslated', 'skipped', 'billable'].flatMap((c) => [`prepare.col.${c}`, `help.prepare.col.${c}`]),
