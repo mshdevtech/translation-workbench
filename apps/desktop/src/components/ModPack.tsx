@@ -24,11 +24,11 @@ export function WarningsNote({ onShow }: { onShow: (filter: string) => void }) {
   );
   return (
     <p className="rounded-md bg-amber-50 p-2 text-amber-900 ring-1 ring-amber-200" data-testid="warnings-note">
-      {t('warningsNote.text', { count: n(summary.warningRows) })} {link('qa-warning', t('warningsNote.show'))}
+      {t('warningsNote.text', { count: summary.warningRows })} {link('qa-warning', t('warningsNote.show'))}
       {summary.languageRows > 0 && (
         <>
           <br />
-          {t('warningsNote.language', { count: n(summary.languageRows) })} {link('qa-language', t('warningsNote.show'))}
+          {t('warningsNote.language', { count: summary.languageRows })} {link('qa-language', t('warningsNote.show'))}
         </>
       )}
     </p>

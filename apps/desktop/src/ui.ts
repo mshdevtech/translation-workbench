@@ -19,7 +19,7 @@ const isWrap = (v: unknown): v is WrapPref => typeof v === 'object' && v !== nul
 const NO_WRAP: WrapPref = { all: false, cols: [] };
 
 /** The main views (§8 "Navigation and layout"). */
-export const VIEWS = ['home', 'mods', 'translate', 'queue', 'qa', 'glossary', 'prepare', 'deepl', 'replace', 'export', 'settings'] as const;
+export const VIEWS = ['home', 'translate', 'queue', 'qa', 'glossary', 'prepare', 'deepl', 'replace', 'mods', 'export', 'settings'] as const;
 export type View = (typeof VIEWS)[number];
 
 /** The menus of the menu bar, in order. */
@@ -85,7 +85,7 @@ export const useUi = create<UiState>((set, get) => ({
   guideOpen: false,
   startNew: false,
   wrap: { translate: NO_WRAP, queue: NO_WRAP, qa: NO_WRAP },
-  widths: { nav: PANELS.nav.initial, files: PANELS.files.initial },
+  widths: { nav: PANELS.nav.initial, files: PANELS.files.initial, members: PANELS.members.initial },
   setGuideOpen: (guideOpen) => set({ guideOpen }),
   setStartNew: (startNew) => set({ startNew }),
   init(project, files) {
@@ -103,6 +103,7 @@ export const useUi = create<UiState>((set, get) => ({
       widths: {
         nav: clampWidth('nav', loadPref(project, 'width.nav', PANELS.nav.initial, isNumber)),
         files: clampWidth('files', loadPref(project, 'width.files', PANELS.files.initial, isNumber)),
+        members: clampWidth('members', loadPref(project, 'width.members', PANELS.members.initial, isNumber)),
       },
     });
   },

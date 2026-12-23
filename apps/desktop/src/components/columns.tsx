@@ -6,6 +6,7 @@ import { editTarget, FIXABLE_RULES, fixRule, hasAcceptedIssues, type ProjectConf
 import type { ColDef } from 'ag-grid-community';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { type Params, Tip, useI18n } from '../i18n/index.tsx';
+import { shownStatus } from '../logic/files.ts';
 import { placeMenu } from '../logic/placement.ts';
 import { isStringList, loadPref, savePref } from '../logic/prefs.ts';
 import { type GridView, useUi, type WrapPref } from '../ui.ts';
@@ -184,9 +185,9 @@ export function useUnitColumns(o: ColumnOptions): UnitCol[] {
         headerTooltip: t('help.grid.col.status'),
         width: 128,
         cellRenderer: StatusCell,
-        tips: { cell: (u) => ({ content: t(`help.status.${u.status}`), variant: 'help' }) },
+        tips: { cell: (u) => ({ content: t(`help.status.${shownStatus(u)}`), variant: 'help' }) },
         editable: (p) => (p.data?.target ?? '') !== '',
-        getQuickFilterText: (p) => t(`status.${p.value as Status}`),
+        getQuickFilterText: (p) => (p.data ? t(`status.${shownStatus(p.data)}`) : ''),
         cellEditor: 'agSelectCellEditor',
         cellEditorParams: (p: { data?: Unit }) => ({
           values: [...new Set([p.data?.status, ...MANUAL_STATUSES].filter((s): s is Status => s !== undefined && s !== 'untranslated'))],

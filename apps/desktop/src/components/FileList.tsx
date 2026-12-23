@@ -1,10 +1,10 @@
 // The file list of the Translate view (§8 "Navigation and layout", M7 items 3 and 8): the files of
 // one kind (text tables or Lua scripts), by default only those that need work, with search,
 // a filter, and done/total per file. Files with no text rows (0/0) only show when asked for.
-import { fileProgress, type ProjectFile } from '@tw/core';
+import type { ProjectFile } from '@tw/core';
 import { useEffect, useMemo } from 'react';
 import { PanelHelp, Tip, useI18n } from '../i18n/index.tsx';
-import { FILE_FILTERS, FILE_KINDS, type FileFilter, fileStats, filterFiles, kindCounts, kindOf } from '../logic/files.ts';
+import { FILE_FILTERS, FILE_KINDS, type FileFilter, fileStats, filterFiles, kindCounts, kindOf, progressOf } from '../logic/files.ts';
 import { useStore } from '../store.ts';
 import { useUi } from '../ui.ts';
 
@@ -69,6 +69,11 @@ export function FileList({ files }: { files: ProjectFile[] }) {
   const ofKind = useMemo(() => files.filter((f) => kindOf(f) === kind && f.units.length > 0), [files, kind]);
   const shown = useMemo(() => filterFiles(files, { kind, filter: fileFilter, showEmpty, search: fileSearch }, stats), [files, kind, fileFilter, showEmpty, fileSearch, stats]);
 
+  const perFilter = useMemo(
+    () => Object.fromEntries(FILE_FILTERS.map((filter) => [filter, filterFiles(files, { kind, filter, showEmpty: false, search: '' }, stats).length])) as Record<FileFilter, number>,
+    [files, kind, stats],
+  );
+
   // Switching the kind opens a file of that kind (the grid always shows the chosen file).
   useEffect(() => {
     const cur = files.find((f) => f.path === selected);
@@ -105,7 +110,7 @@ export function FileList({ files }: { files: ProjectFile[] }) {
             >
               {FILE_FILTERS.map((f) => (
                 <option key={f} value={f}>
-                  {t(`files.show.${f}`)}
+                  {t('grid.filterOption', { name: t(`files.show.${f}`), count: n(perFilter[f]) })}
                 </option>
               ))}
             </select>
@@ -123,10 +128,10 @@ export function FileList({ files }: { files: ProjectFile[] }) {
           {t('files.showing', { shown: n(shown.length), total: n(ofKind.length) })}
         </p>
       </div>
-      {shown.length === 0 && <p className="p-3 text-xs text-slate-500">{fileFilter === 'needs-work' ? t('files.noneNeedWork') : t('files.none')}</p>}
+      {shown.length === 0 && <p className="p-3 text-xs text-slate-500">{fileFilter === 'untranslated' ? t('files.noneUntranslated') : fileFilter === 'needs-work' ? t('files.noneNeedWork') : t('files.none')}</p>}
       <ul className="min-h-0 flex-1 overflow-y-auto py-1" aria-label={t('files.listLabel')}>
         {shown.map((f) => {
-          const { total, translated } = fileProgress(f);
+          const { total, translated } = progressOf(f);
           const st = stats(f);
           const { name, dir } = shortName(f.path);
           const active = f.path === selected;
@@ -150,6 +155,11 @@ export function FileList({ files }: { files: ProjectFile[] }) {
                       )}
                     </span>
                     <span className="flex shrink-0 items-center gap-1 font-mono text-[11px] tabular-nums text-slate-500">
+                      {st.untranslated > 0 && (
+                        <span className="rounded-full bg-slate-200 px-1.5 text-slate-700" aria-label={t('files.untranslatedCount', { count: st.untranslated })}>
+                          {n(st.untranslated)}
+                        </span>
+                      )}
                       {st.review > 0 && (
                         <span className="rounded-full bg-rose-100 px-1.5 text-rose-700" aria-label={t('files.reviewCount', { count: st.review })}>
                           {n(st.review)}

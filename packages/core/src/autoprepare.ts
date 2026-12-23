@@ -39,6 +39,9 @@ export function skipReason(unit: Pick<Unit, 'source' | 'flags'>): SkipReason | u
   return undefined;
 }
 
+/** A row a person or DeepL still has to translate: empty, and not one of those above. */
+export const needsTranslation = (unit: Pick<Unit, 'source' | 'flags' | 'status'>): boolean => unit.status === 'untranslated' && skipReason(unit) === undefined;
+
 export interface FileReport {
   file: string;
   rows: number;

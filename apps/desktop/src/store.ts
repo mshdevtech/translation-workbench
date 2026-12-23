@@ -12,6 +12,14 @@ import {
   type CarryReport,
   carryWork,
   buildTm,
+  editGlossary,
+  GLOSSARY_FILE,
+  type GlossaryEdit,
+  parseGlossary,
+  similarRows,
+  type SimilarRow,
+  sourceIndex,
+  type SourceIndex,
   connectPacks,
   type ConnectReport,
   createModProject,
@@ -79,7 +87,17 @@ import { backend, type InstallResult } from './backend.ts';
 export type SaveState = 'saved' | 'pending' | 'saving' | 'error';
 
 /** What a step of changes did, for the Edit menu's Undo label. */
-export type ChangeKind = 'edit' | 'status' | 'paste' | 'fix' | 'draft' | 'reset' | 'accept' | 'keep' | 'suggestion' | 'mt' | 'qaOk';
+export type ChangeKind = 'edit' | 'status' | 'paste' | 'fix' | 'draft' | 'reset' | 'accept' | 'keep' | 'suggestion' | 'mt' | 'qaOk' | 'similar';
+/** Changes that are offered to the other rows with the same original. */
+const FOLLOWED: ReadonlySet<ChangeKind> = new Set<ChangeKind>(['edit', 'status', 'paste', 'fix', 'draft', 'accept', 'keep', 'suggestion', 'mt']);
+
+/** Rows with the same original as the last change, which could get the same (§8 "Group edit"). */
+export interface SimilarOffer {
+  project: Project;
+  kind: ChangeKind;
+  /** `was` and `status`: the row when it was offered; one changed since then is left alone. */
+  rows: (SimilarRow & { was: string; status: Unit['status'] })[];
+}
 export interface RowBefore {
   file: string;
   unit: Unit;
@@ -140,6 +158,21 @@ function recheckFile(qa: QaState, path: string): QaState {
 }
 
 const NO_ISSUES: QaIssue[] = [];
+
+/** The rows of an offer that nothing has changed since. */
+export const openOffer = (o: SimilarOffer) => o.rows.filter((r) => r.unit.target === r.was && r.unit.status === r.status);
+
+let sources: { project: Project; index: SourceIndex } | undefined;
+/** What the rows with the same original could take over from the rows just changed. */
+function offerSimilar({ project, qa }: { project?: Project | undefined; qa?: QaState | undefined }, kind: ChangeKind, changed: readonly RowBefore[]): SimilarOffer | undefined {
+  // A bulk fix already went through every row the user wanted.
+  if (!project || !qa || !FOLLOWED.has(kind) || (kind === 'fix' && changed.length > 1)) return undefined;
+  if (sources?.project !== project) sources = { project, index: sourceIndex(project) };
+  const leaders = changed.filter((c) => kind !== 'keep' || c.unit.target === '').map((c) => ({ unit: c.unit, before: c.before.target }));
+  const rows = similarRows(sources.index, leaders, qa.ctx).map((r) => ({ ...r, was: r.unit.target, status: r.unit.status }));
+  // After a bulk action only what is safe to follow is worth a question.
+  return rows.length > 0 && (changed.length === 1 || rows.some((r) => r.chosen)) ? { project, kind, rows } : undefined;
+}
 
 /** §7 step 7: DeepL drafts live in `mt.deepl`, rebuilt from the cache after every load. */
 /**
@@ -235,8 +268,14 @@ interface State {
   undoStack: UndoStep<RowBefore>[];
   /** Undoes the last step; returns how many rows went back. */
   undo(): number;
-  /** The last fix step, while it is the last step (for the notice with Undo). */
-  lastFix?: { count: number } | undefined;
+  /** The last fix or "same rows" step, while it is the last step (for the notice with Undo). */
+  lastFix?: { count: number; kind: 'fix' | 'similar' } | undefined;
+  similar?: SimilarOffer | undefined;
+  /** Gives rows of the offer (default: those offered ticked) the same translation and status, as one undoable step. */
+  applySimilar(units?: ReadonlySet<Unit>): number;
+  dismissSimilar(): void;
+  /** Changes glossary.tsv and checks the project again. Throws when the change is refused. */
+  editGlossary(edit: GlossaryEdit): Promise<void>;
   /** Progress the project remembers in .cache/state.json (M8 item 12). */
   projectState: ProjectState;
   /** Marks a checklist step done or skipped by hand, or clears the mark. */
@@ -500,9 +539,42 @@ export const useStore = create<State>((set, get) => ({
       touched.add(file);
     }
     if (rows.length === 0) return 0;
-    set({ undoStack: pushStep(get().undoStack, { label: kind, rows }), lastFix: kind === 'fix' ? { count: rows.length } : undefined });
+    set({
+      undoStack: pushStep(get().undoStack, { label: kind, rows }),
+      lastFix: kind === 'fix' || kind === 'similar' ? { count: rows.length, kind } : undefined,
+      similar: offerSimilar(get(), kind, rows),
+    });
     for (const f of touched) get().changed(f);
     return rows.length;
+  },
+
+  applySimilar(units) {
+    const { similar, project } = get();
+    if (!similar || similar.project !== project) return 0;
+    const rows = openOffer(similar).filter((r) => (units ? units.has(r.unit) : r.chosen));
+    if (rows.length === 0) return 0;
+    set({ similar: undefined });
+    return get().changeRows('similar', rows.map((r) => ({ file: r.unit.file, unit: r.unit, next: r.next })));
+  },
+
+  dismissSimilar: () => set({ similar: undefined }),
+
+  async editGlossary(edit) {
+    const { project, fs, qa } = get();
+    if (!project || !fs) throw new CoreError('ui.noProject', {}, 'no project is open');
+    let text = '';
+    if ((await fs.list('')).includes(GLOSSARY_FILE)) text = new TextDecoder().decode(await fs.read(GLOSSARY_FILE));
+    // The lines on screen must be the lines in the file, or a change could land on another term.
+    const current = parseGlossary(text);
+    if (JSON.stringify(current) !== JSON.stringify(project.glossary)) {
+      project.glossary = current;
+      set({ version: get().version + 1, qa: qa ? computeQa(project) : qa });
+      if ('remove' in edit || edit.line !== undefined) throw new CoreError('ui.glossaryChanged', {}, 'glossary.tsv was changed outside the app');
+    }
+    const next = editGlossary(text, edit);
+    await fs.write(GLOSSARY_FILE, new TextEncoder().encode(next));
+    project.glossary = parseGlossary(next);
+    set({ version: get().version + 1, qa: qa ? computeQa(project) : qa });
   },
 
   undo() {
@@ -513,7 +585,7 @@ export const useStore = create<State>((set, get) => ({
       Object.assign(r.unit, r.before);
       touched.add(r.file);
     }
-    set({ undoStack: rest, lastFix: undefined });
+    set({ undoStack: rest, lastFix: undefined, similar: undefined });
     for (const p of touched) get().changed(p);
     return step.rows.length;
   },

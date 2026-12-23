@@ -1,8 +1,7 @@
 // Project views of §8 "Navigation and layout" (M7 items 4 and 5): Home with the checklist,
-// Glossary, Export and Settings. Each is a page in the main area, reached from the left
+// Export and Settings (the Glossary is in GlossaryView.tsx). Each is a page in the main area, reached from the left
 // navigation, the menu bar and Back/Forward.
 import type { Project } from '@tw/core';
-import { AgGridReact } from 'ag-grid-react';
 import { useMemo, useState } from 'react';
 import { PanelHelp, Rich, Tip, useI18n } from '../i18n/index.tsx';
 import { checklist, projectFacts, type Step, type StepId } from '../logic/checklist.ts';
@@ -10,8 +9,6 @@ import { projectCoverage } from '../logic/coverage.ts';
 import { isBool, loadPref, savePref } from '../logic/prefs.ts';
 import { MARKABLE, withMarks } from '../logic/projectState.ts';
 import { useStore } from '../store.ts';
-import { agLocaleText } from './agLocale.ts';
-import { gridTheme } from './gridTheme.ts';
 import { ModPack, WarningsNote } from './ModPack.tsx';
 import { ModUpdates } from './ModUpdates.tsx';
 import { SettingsBody } from './Settings.tsx';
@@ -107,7 +104,7 @@ export function HomeView({ project, onStep, onMods }: { project: Project; onStep
                     <span className={`ml-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${STATE_STYLE[s.state]}`}>{t(`step.state.${s.state}`)}</span>
                   </p>
                   <p className="mt-0.5 text-xs text-slate-600">
-                    {s.marked ? t(`step.marked.${s.marked}`) : t(`step.${s.id}.${s.state}`, { count: n(s.count) })}
+                    {s.marked ? t(`step.marked.${s.marked}`) : t(`step.${s.id}.${s.state}`, { count: s.count })}
                   </p>
                   {MARKABLE.has(s.id) && (
                     <p className="mt-1 flex gap-3 text-[11px]">
@@ -185,54 +182,6 @@ function CoverageSummary({ coverage }: { coverage: { id: string; rows: number; t
   );
 }
 
-/** Glossary (read only here; the terms live in glossary.tsv in the project folder). */
-export function GlossaryView({ project }: { project: Project }) {
-  const { t, lang } = useI18n();
-  const localeText = useMemo(() => agLocaleText(t), [t]);
-  const [search, setSearch] = useState('');
-  return (
-    <div className="flex h-full min-h-0 flex-col bg-white">
-      <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 px-4 py-2">
-        <h2 className="text-sm font-semibold text-slate-900">{t('glossaryView.title')}</h2>
-        <PanelHelp text={t('help.glossaryView.panel')} label={t('common.whatIsThis')} />
-        <Tip text={t('help.glossaryView.search')}>
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder={t('glossaryView.searchPlaceholder')}
-            aria-label={t('glossaryView.searchLabel')}
-            className="w-64 rounded-md border border-slate-300 px-2.5 py-1 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-          />
-        </Tip>
-        <span className="text-xs text-slate-500" role="status">
-          {t('glossaryView.count', { count: project.glossary.length })}
-        </span>
-      </div>
-      {project.glossary.length === 0 ? (
-        <p className="p-6 text-sm text-slate-600">
-          <Rich text={t('glossaryView.empty')} />
-        </p>
-      ) : (
-        <div className="min-h-0 flex-1">
-          <AgGridReact
-            key={`glossary-${lang}`}
-            theme={gridTheme}
-            localeText={localeText}
-            rowData={project.glossary}
-            quickFilterText={search}
-            defaultColDef={{ resizable: true, sortable: true, filter: true, flex: 1 }}
-            columnDefs={[
-              { field: 'source', headerName: t('glossaryView.col.source'), headerTooltip: t('help.glossaryView.col.source') },
-              { field: 'target', headerName: t('glossaryView.col.target'), headerTooltip: t('help.glossaryView.col.target') },
-              { field: 'note', headerName: t('glossaryView.col.note'), headerTooltip: t('help.glossaryView.col.note'), flex: 2 },
-            ]}
-          />
-        </div>
-      )}
-    </div>
-  );
-}
-
 /** Export: what will be written, what blocks it, and the last result. */
 export function ExportView({ project, onShowErrors, onShowQa, onMods }: { project: Project; onShowErrors: () => void; onShowQa: (filter: string) => void; onMods: () => void }) {
   const { t, n, m, time } = useI18n();
@@ -247,11 +196,11 @@ export function ExportView({ project, onShowErrors, onShowQa, onMods }: { projec
           <PanelHelp text={t('help.exportView.panel')} label={t('common.whatIsThis')} />
         </div>
         <p className="text-slate-700">
-          <Rich text={t('exportView.intro', { count: n(project.files.length), policy: t(`newProject.policy.${project.config.emptyPolicy}`) })} />
+          <Rich text={t('exportView.intro', { count: project.files.length, policy: t(`newProject.policy.${project.config.emptyPolicy}`) })} />
         </p>
         {errors > 0 && (
           <p className="rounded-md bg-rose-50 p-2 text-rose-800 ring-1 ring-rose-200">
-            {t('exportView.blocked', { count: n(errors) })}{' '}
+            {t('exportView.blocked', { count: errors })}{' '}
             <Tip text={t('help.export.showErrors')}>
               <button type="button" className="font-medium underline" onClick={onShowErrors}>
                 {t('export.showErrors')}

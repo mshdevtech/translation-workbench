@@ -3,6 +3,7 @@ import type { CustomCellRendererProps } from 'ag-grid-react';
 import { Fragment } from 'react';
 import { Tip, useI18n } from '../i18n/index.tsx';
 import { cut } from '../logic/marks.ts';
+import { type ShownStatus, shownStatus } from '../logic/files.ts';
 import { useStore } from '../store.ts';
 
 /** Game text writes line breaks as the two characters `\n`; show them as a dim ↵ glyph. */
@@ -157,7 +158,9 @@ export function QaCell(props: CustomCellRendererProps<Unit>) {
   return issues ? <QaCounts issues={issues} /> : null;
 }
 
-const STATUS_STYLE: Record<Status, string> = {
+const STATUS_STYLE: Record<ShownStatus, string> = {
+  kept: 'bg-white text-slate-600 ring-slate-300',
+  skipped: 'bg-white text-slate-400 ring-slate-200',
   untranslated: 'bg-slate-100 text-slate-500 ring-slate-200',
   inherited: 'bg-sky-50 text-sky-700 ring-sky-200',
   mt: 'bg-violet-50 text-violet-700 ring-violet-200',
@@ -167,7 +170,7 @@ const STATUS_STYLE: Record<Status, string> = {
 };
 
 /** A status as a coloured chip, named in the interface language; help explains the status. */
-export function StatusChip({ status }: { status: Status }) {
+export function StatusChip({ status }: { status: ShownStatus }) {
   const t = useI18n((s) => s.t);
   return (
     <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium leading-4 ring-1 ring-inset ${STATUS_STYLE[status]}`}>
@@ -177,7 +180,7 @@ export function StatusChip({ status }: { status: Status }) {
 }
 
 export function StatusCell(props: CustomCellRendererProps<Unit, Status>) {
-  return props.value ? <StatusChip status={props.value} /> : null;
+  return props.data ? <StatusChip status={shownStatus(props.data)} /> : null;
 }
 
 /** The full text of a cell in its tooltip (M8 item 3): game line breaks as real ones, QA marks (M9). */

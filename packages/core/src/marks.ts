@@ -4,6 +4,7 @@
 // Findings without a place (length, same as the original, glossary) give no marks.
 import { DASH_BETWEEN_SPACES, type QaIssue, type Severity } from './qa.ts';
 import type { Unit } from './model.ts';
+import { QUOTES } from './quotes.ts';
 import { blankMarkup, protectedSpans } from './replace.ts';
 import { brokenTags, isSeparator, isTag, isValue, type Span, unsigned } from './tags.ts';
 
@@ -121,6 +122,9 @@ export function issueMarks(unit: Pick<Unit, 'source' | 'target'>, issues: readon
         inTarget(/\p{L}/gu, (c) => found.has(c));
         break;
       }
+      case 'quotes-missing':
+        add('source', matches(blankMarkup(source), new RegExp(`[${QUOTES}]`, 'gu')));
+        break;
       case 'quotes': {
         const found = charsOf(params.found);
         inTarget(/[^\s\u0001]/gu, (c) => found.has(c));

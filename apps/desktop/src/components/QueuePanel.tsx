@@ -1,4 +1,4 @@
-// Global queue (§8): rows from all files, filtered by status, flag or QA result, grouped by
+// All rows (§8 "Global queue"): rows from all files, filtered by status, flag or QA result, grouped by
 // identical source (normalized as for grouping in §6 step 4), with full-text search across the
 // project. Choosing a group lists its rows; a target can be edited here, or opened in its file.
 import { normalizeForMatch, type Project, qaKey, type Unit } from '@tw/core';
@@ -12,7 +12,17 @@ import { agLocaleText } from './agLocale.ts';
 import { FullText, GlossaryText, glossaryHits, QaCounts, useGlossary } from './cells.tsx';
 import { FILTERS, filterHelp, filterLabel } from './filters.ts';
 import { gridTheme } from './gridTheme.ts';
-import { useUnitGrid } from './UnitGrid.tsx';
+import { ResizeHandle } from './ResizeHandle.tsx';
+import { useUi } from '../ui.ts';
+import { useFindBox, useUnitGrid } from './UnitGrid.tsx';
+
+/** Texts repeat a lot and never change: normalizing each one once keeps every edit fast. */
+const normalized = new Map<string, string>();
+function groupKey(source: string): string {
+  let k = normalized.get(source);
+  if (k === undefined) normalized.set(source, (k = normalizeForMatch(source)));
+  return k;
+}
 
 interface Group {
   id: string;
@@ -40,17 +50,20 @@ export function QueuePanel({
   onFilter,
   onOpen,
   onClose,
+  onFixAll,
 }: {
   project: Project;
   filter: string;
   onFilter: (f: string) => void;
   onOpen: (file: string, key: string) => void;
   onClose: () => void;
+  onFixAll: (rows: Unit[]) => void;
 }) {
   const { t, n, lang } = useI18n();
-  const qa = useStore((s) => s.qa);
+  // Counting and grouping every row of the project waits until the change itself is on the screen.
+  const qa = useDeferredValue(useStore((s) => s.qa));
   const qaOf = useStore((s) => s.qaOf);
-  const version = useStore((s) => s.version);
+  const version = useDeferredValue(useStore((s) => s.version));
   const [search, setSearch] = useState('');
   const query = useDeferredValue(search.trim().toLocaleLowerCase());
   const [groupId, setGroupId] = useState<string | undefined>();
@@ -76,7 +89,7 @@ export function QueuePanel({
       for (const u of f.units) {
         if (!test(u, qaOf(f.path, u.key))) continue;
         if (query && !(u.source.toLocaleLowerCase().includes(query) || u.target.toLocaleLowerCase().includes(query) || u.key.toLocaleLowerCase().includes(query))) continue;
-        const k = normalizeForMatch(u.source);
+        const k = groupKey(u.source);
         let g = byKey.get(k);
         if (!g) byKey.set(k, (g = { id: k, source: u.source, units: [], targets: 0, target: '' }));
         g.units.push(u);
@@ -137,7 +150,12 @@ export function QueuePanel({
     scopeName: 'list',
     scopeRows: () => group?.units ?? [],
     onOpen,
+    onFixAll,
+    hasDrafts: useMemo(() => project.files.some((f) => f.units.some((u) => u.mt.deepl)), [project, version]),
   });
+  const height = useUi((s) => s.widths.members);
+  const searchRef = useRef<HTMLInputElement>(null);
+  useFindBox(searchRef);
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-white">
@@ -146,6 +164,7 @@ export function QueuePanel({
         <PanelHelp text={t('help.queue.panel')} label={t('common.whatIsThis')} />
         <Tip text={t('help.queue.search')}>
           <input
+            ref={searchRef}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder={t('queue.searchPlaceholder')}
@@ -184,7 +203,7 @@ export function QueuePanel({
           </Tip>
         </span>
       </div>
-      <div className="min-h-0 flex-[3]" {...groupTips}>
+      <div className="min-h-0 flex-1" {...groupTips}>
         <AgGridReact<Group>
           key={`groups-${lang}`}
           theme={gridTheme}
@@ -202,12 +221,13 @@ export function QueuePanel({
           }}
         />
       </div>
-      <section aria-label={t('queue.membersLabel')} className="flex min-h-0 flex-[2] flex-col border-t border-slate-200">
+      <ResizeHandle panel="members" axis="y" label={t('panel.resizeMembers')} />
+      <section aria-label={t('queue.membersLabel')} style={{ height }} className="flex max-h-[calc(100%-160px)] min-h-0 shrink-0 flex-col border-t border-slate-200">
         <h3 className="flex items-center gap-1.5 bg-slate-50 px-4 py-1 text-[11px] font-medium uppercase tracking-wide text-slate-500">
           {group ? t('queue.members', { count: group.units.length }) : t('queue.noGroup')}
           <PanelHelp text={t('help.queue.members')} label={t('common.whatIsThis')} />
           <span className="ml-auto flex items-center gap-2 normal-case tracking-normal">
-            {members.reviewButton}
+            {members.bulkButtons}
             {members.columnsButton}
           </span>
         </h3>

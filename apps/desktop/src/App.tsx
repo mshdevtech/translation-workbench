@@ -1,5 +1,5 @@
 import { isTauri } from '@tauri-apps/api/core';
-import { fileProgress, isUnchangedRename, type Project, type Unit } from '@tw/core';
+import { isUnchangedRename, needsTranslation, type Project, type Unit } from '@tw/core';
 import { useEffect, useMemo, useState } from 'react';
 import { backend } from './backend.ts';
 import { AutopreparePanel } from './components/AutopreparePanel.tsx';
@@ -12,7 +12,9 @@ import { setWindowTitle } from './backend.ts';
 import { APP_VERSION, useUpdates } from './updates.tsx';
 import { ResizeHandle } from './components/ResizeHandle.tsx';
 import { filterLabel } from './components/filters.ts';
-import { FIND_EVENT, Grid, NEXT_FLAGGED_EVENT } from './components/Grid.tsx';
+import { Grid } from './components/Grid.tsx';
+import { FIND_EVENT, NEXT_FLAGGED_EVENT } from './components/UnitGrid.tsx';
+import { SimilarNotice } from './components/SimilarNotice.tsx';
 import { HelpButton, HelpGuide } from './components/HelpGuide.tsx';
 import { type Command, MenuBar, useShortcuts } from './components/MenuBar.tsx';
 import { GameModsView } from './components/GameMods.tsx';
@@ -22,9 +24,11 @@ import { QueuePanel } from './components/QueuePanel.tsx';
 import { ReplacePanel } from './components/ReplacePanel.tsx';
 import { FixNotice } from './components/RowMenu.tsx';
 import { Settings } from './components/Settings.tsx';
-import { ExportView, GlossaryView, HomeView, SettingsView } from './components/Views.tsx';
+import { GlossaryView } from './components/GlossaryView.tsx';
+import { ExportView, HomeView, SettingsView } from './components/Views.tsx';
 import { Rich, Tip, useI18n } from './i18n/index.tsx';
 import { filesBaseCanFill, type StepId } from './logic/checklist.ts';
+import { progressOf } from './logic/files.ts';
 import { canBack, canForward } from './logic/history.ts';
 import { recentProject, useStore } from './store.ts';
 import { usePlace, useUi, type View } from './ui.ts';
@@ -280,13 +284,13 @@ function ImportPanel({ project, newFiles, onClose }: { project: Project; newFile
 }
 
 /** The left navigation (item 5): the main views, the active one marked. */
-function NavRail({ active, onGo }: { active: NavItem; onGo: (v: NavItem) => void }) {
+function NavRail({ active, onGo }: { active: View; onGo: (v: View) => void }) {
   const { t, n } = useI18n();
   const qa = useStore((s) => s.qa);
   const width = useUi((s) => s.widths.nav);
   return (
     <nav aria-label={t('nav.label')} style={{ width }} className="flex shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-slate-200 bg-white p-2 text-[13px]">
-      {RAIL.map((v, i) => (
+      {NAV.map((v, i) => (
         <div key={v}>
           {NAV_GAP_BEFORE.has(v) && i > 0 && <div className="my-1.5 border-t border-slate-100" />}
           <Tip text={t(`help.nav.${v}`)} block whenTruncated>
@@ -312,11 +316,9 @@ function NavRail({ active, onGo }: { active: NavItem; onGo: (v: NavItem) => void
   );
 }
 
-const NAV: View[] = ['home', 'mods', 'translate', 'queue', 'qa', 'glossary', 'prepare', 'deepl', 'replace', 'export', 'settings'];
-/** The left navigation adds Lua scripts: the Translate view with the Lua file list (item 5). */
-type NavItem = View | 'lua';
-const RAIL: NavItem[] = ['home', 'mods', 'translate', 'lua', 'queue', 'qa', 'glossary', 'prepare', 'deepl', 'replace', 'export', 'settings'];
-const NAV_GAP_BEFORE = new Set<NavItem>(['prepare', 'export']);
+/** The views in the order of the work: translate and check, helpers, then the mod and its export. */
+const NAV: View[] = ['home', 'translate', 'queue', 'qa', 'glossary', 'prepare', 'deepl', 'replace', 'mods', 'export', 'settings'];
+const NAV_GAP_BEFORE = new Set<View>(['prepare', 'mods']);
 const VIEW_SHORTCUTS: Partial<Record<View, string>> = {
   home: 'Ctrl+1',
   translate: 'Ctrl+2',
@@ -347,12 +349,15 @@ function WorkspaceReady({ project }: { project: Project }) {
   const select = useStore((s) => s.select);
   const undoStack = useStore((s) => s.undoStack);
   const undo = useStore((s) => s.undo);
+  const similar = useStore((s) => s.similar);
   const lastStep = undoStack.at(-1);
   const [resetOpen, setResetOpen] = useState(false);
   const [fixAll, setFixAll] = useState<{ rows: Unit[]; scope: 'project' | 'list' | 'file' } | undefined>();
   const ui = useUi();
   const place = usePlace();
   const view = place.view;
+  // The offer for matching rows belongs to the table it came from.
+  useEffect(() => useStore.getState().dismissSimilar(), [view]);
   const [confirmRenames, setConfirmRenames] = useState(false);
   const [filter, setFilter] = useState('all');
 
@@ -369,7 +374,7 @@ function WorkspaceReady({ project }: { project: Project }) {
   const file = project.files.find((f) => f.path === selected);
   const totals = project.files.reduce(
     (a, f) => {
-      const p = fileProgress(f);
+      const p = progressOf(f);
       return { done: a.done + p.translated, total: a.total + p.total };
     },
     { done: 0, total: 0 },
@@ -381,6 +386,8 @@ function WorkspaceReady({ project }: { project: Project }) {
   };
   const canImport = project.config.bases.length > 0 && newFiles > 0;
 
+  // Views with a table of rows: Find and Next flagged row work in the one that is open.
+  const rowView = view === 'translate' || view === 'queue' || view === 'qa';
   const commands: Command[] = [
     // File
     { id: 'new', menu: 'file', label: t('menu.file.new'), help: t('help.menu.file.new'), run: () => void close().then(() => ui.setStartNew(true)) },
@@ -400,6 +407,16 @@ function WorkspaceReady({ project }: { project: Project }) {
       run: () => void undo(),
     },
     {
+      id: 'similar', tip: true,
+      menu: 'edit',
+      label: t('menu.edit.similar'),
+      help: t('help.similar.apply'),
+      shortcut: 'Ctrl+Shift+Enter',
+      inText: false,
+      disabled: !similar || !rowView,
+      run: () => void useStore.getState().applySimilar(),
+    },
+    {
       id: 'find',
       menu: 'edit',
       separator: true,
@@ -407,7 +424,7 @@ function WorkspaceReady({ project }: { project: Project }) {
       help: t('help.grid.search'),
       shortcut: 'Ctrl+F',
       run: () => {
-        ui.go('translate');
+        if (!rowView) ui.go('translate');
         requestAnimationFrame(() => window.dispatchEvent(new Event(FIND_EVENT)));
       },
     },
@@ -439,7 +456,7 @@ function WorkspaceReady({ project }: { project: Project }) {
         help: t(`help.menu.check.${id}`),
         shortcut,
         run: () => {
-          ui.go('translate');
+          if (!rowView) ui.go('translate');
           requestAnimationFrame(() => window.dispatchEvent(new CustomEvent(NEXT_FLAGGED_EVENT, { detail: step })));
         },
       }),
@@ -501,13 +518,14 @@ function WorkspaceReady({ project }: { project: Project }) {
     else if (id === 'prepare') ui.go('prepare');
     else if (id === 'review') ui.go('queue', 'queue');
     else if (id === 'translate') {
-      ui.setFileFilter('needs-work');
+      ui.setFileFilter(project.files.some((f) => f.units.some(needsTranslation)) ? 'untranslated' : 'needs-work');
       ui.go('translate');
     } else if (id === 'qa') ui.go('qa', (qa?.summary.errorRows ?? 0) > 0 ? 'qa-error' : 'qa-warning');
     else ui.go('export');
   };
 
-  const crumbs = [view === 'translate' && ui.kind === 'lua' ? t('nav.lua') : t(`nav.${view}`)];
+  const crumbs = [t(`nav.${view}`)];
+  if (view === 'translate' && ui.kind === 'lua') crumbs.push(t('files.kind.lua'));
   // The window title names the project and the view (M8 item 15).
   useEffect(() => {
     setWindowTitle(t('window.title', { project: project.config.game, view: crumbs[0] ?? '' }));
@@ -643,15 +661,16 @@ function WorkspaceReady({ project }: { project: Project }) {
       )}
       {ui.importOpen && newFiles > 0 && <ImportPanel project={project} newFiles={newFiles} onClose={() => ui.setImportOpen(false)} />}
       <RunReport />
-      <FixNotice />
+      {/* Over the page, not in it: a table that moves after every edit makes the next click miss. */}
+      <div className="pointer-events-none fixed inset-x-0 bottom-3 z-40 flex flex-col items-center gap-2 px-4 *:pointer-events-auto">
+        {rowView && <SimilarNotice />}
+        <FixNotice />
+      </div>
       {ui.reportOpen && <Report project={project} loadMs={loadMs} />}
       <div className="flex min-h-0 flex-1">
         <NavRail
-          active={view === 'translate' && ui.kind === 'lua' ? 'lua' : view}
-          onGo={(v) => {
-            if (v === 'lua' || v === 'translate') ui.setKind(v === 'lua' ? 'lua' : 'text');
-            ui.go(v === 'lua' ? 'translate' : v);
-          }}
+          active={view}
+          onGo={(v) => ui.go(v)}
         />
         <ResizeHandle panel="nav" label={t('panel.resizeNav')} />
         <main className="flex min-h-0 min-w-0 flex-1" aria-label={t(`nav.${view}`)}>
@@ -686,7 +705,7 @@ function WorkspaceReady({ project }: { project: Project }) {
               ) : view === 'deepl' ? (
                 <DeeplPanel project={project} currentFile={file?.path} onClose={ui.back} />
               ) : view === 'queue' ? (
-                <QueuePanel project={project} filter={place.filter ?? 'queue'} onFilter={ui.setFilter} onClose={ui.back} onOpen={openRow} />
+                <QueuePanel project={project} filter={place.filter ?? 'all'} onFilter={ui.setFilter} onClose={ui.back} onOpen={openRow} onFixAll={(rows) => setFixAll({ rows, scope: 'list' })} />
               ) : view === 'qa' ? (
                 <QaView project={project} filter={place.filter ?? 'qa-error'} onFilter={ui.setFilter} onOpen={openRow} onFixAll={(rows) => setFixAll({ rows, scope: 'list' })} />
               ) : view === 'replace' ? (

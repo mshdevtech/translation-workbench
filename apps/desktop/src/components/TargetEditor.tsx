@@ -28,6 +28,7 @@ export const SYMBOLS: { id: string; text: string; close?: string; shown?: string
   { id: 'lowQuotes', text: '„', close: '“' },
   { id: 'apostrophe', text: '’' },
   { id: 'ellipsis', text: '…' },
+  { id: 'bar', text: '|' },
   { id: 'nbsp', text: '\u00a0', shown: '⍽' },
 ];
 

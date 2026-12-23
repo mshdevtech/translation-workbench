@@ -17,6 +17,7 @@ import type { MessageParams } from './messages.ts';
 import type { Unit } from './model.ts';
 import { PACKS } from './packs/index.ts';
 import type { Project } from './project.ts';
+import { innerQuotes, QUOTES, quotePairs, quotesAt } from './quotes.ts';
 import { blankMarkup } from './replace.ts';
 import { EMPTY_STYLE, type ForbiddenWord, type StyleConfig, type StyleSettings } from './style.ts';
 import { brokenTags, isSeparator, isTag, isValue, unsigned } from './tags.ts';
@@ -93,7 +94,6 @@ const list = (xs: string[]) => (xs.length === 0 ? '—' : xs.join(' '));
 
 // ---------------------------------------------------------------- generic rules (§9 table)
 
-const QUOTES = '"“”„‟«»‹›';
 const DASHES = '-–—―';
 const APOSTROPHES = "'’ʼ‘";
 /** A dash standing between spaces, or at a line edge, in text with its markup blanked out. */
@@ -259,8 +259,31 @@ export const GENERIC_RULES: QaRule[] = [
     check(u, ctx) {
       const want = ctx.settings.quotes;
       if (!want) return [];
-      const found = [...plain(u.target)].filter((c) => QUOTES.includes(c) && !want.includes(c));
-      return found.length > 0 ? [{ found: distinct(found), expected: want }] : [];
+      const text = plain(u.target);
+      const pairs = innerQuotes(want) ? quotePairs(u.target) : undefined;
+      if (!pairs) {
+        const found = [...text].filter((c) => QUOTES.includes(c) && !want.includes(c));
+        return found.length > 0 ? [{ found: distinct(found), expected: want }] : [];
+      }
+      // A quotation inside another one has marks of its own: the same marks must not nest.
+      const wrong = (inner: boolean) =>
+        pairs.filter((p) => (p.depth % 2 === 1) === inner).flatMap((p) => [p.open, p.close].filter((at, i) => text[at] !== quotesAt(want, p.depth)![i]).map((at) => text[at]!));
+      const outer = wrong(false);
+      if (outer.length > 0) return [{ found: distinct(outer), expected: want }];
+      const nested = wrong(true);
+      return nested.length > 0 ? [{ found: distinct(nested), expected: innerQuotes(want)! }] : [];
+    },
+  },
+  {
+    // The original quotes something and the translation lost the marks.
+    id: 'quotes-missing',
+    severity: 'warning',
+    check(u, ctx) {
+      if (!ctx.settings.quotes || u.target === '') return [];
+      const pairs = (text: string) => Math.floor([...plain(text)].filter((c) => QUOTES.includes(c)).length / 2);
+      const expected = pairs(u.source);
+      const found = pairs(u.target);
+      return found < expected ? [{ expected, found, marks: ctx.settings.quotes.slice(0, 2) }] : [];
     },
   },
   {

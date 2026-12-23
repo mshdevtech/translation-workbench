@@ -5,7 +5,7 @@
 // Every change is one undoable step. A bulk fix first shows each change and the count.
 import { acceptIssues, canAcceptIssue, editTarget, FIXABLE_RULES, fixRow, hasAcceptedIssues, planFixes, type PlannedFix, type ProjectConfig, unacceptIssues, type Unit } from '@tw/core';
 import type { CellContextMenuEvent, GridApi, IRowNode } from 'ag-grid-community';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Rich, Tip, useI18n } from '../i18n/index.tsx';
 import { useStore } from '../store.ts';
 import { closeTip } from '../tooltip.tsx';
@@ -25,6 +25,10 @@ export interface RowScope {
   refresh: () => void;
   /** Marks rows reviewed; asks first when that would accept warnings of several rows. */
   review: (rows: Unit[]) => void;
+  /** Takes the DeepL drafts of these rows; asks first when that would replace translations. */
+  takeDrafts: (rows: Unit[]) => void;
+  /** Marks the rows keep-as-is, or clears the mark when all of them have it. */
+  toggleKeep: (rows: Unit[]) => void;
   /** Extra item: open the row in its file (views over many files). */
   onOpen?: ((file: string, key: string) => void) | undefined;
   /** Fix all… for these rows (the dialog with every proposed change). */
@@ -143,6 +147,16 @@ export function useRowMenu(scope: RowScope) {
       })),
     });
 
+    const drafts = rows.filter((x) => !!x.mt.deepl && x.target !== x.mt.deepl);
+    if (drafts.length > 0) {
+      items.push({
+        label: many ? t('rowMenu.draftMany', { count: drafts.length }) : t('rowMenu.draft'),
+        help: t('help.rowMenu.draft', { text: drafts[0]!.mt.deepl! }),
+        ...(many ? {} : { shortcut: 'Ctrl+Enter' }),
+        run: () => scope.takeDrafts(drafts),
+      });
+    }
+
     if (!menu.translateOnly) {
       // Safe QA fixes.
       if (qa) {
@@ -210,6 +224,12 @@ export function useRowMenu(scope: RowScope) {
         help: t('help.rowMenu.reviewed'),
         disabled: !rows.some((r) => r.target !== ''),
         run: () => scope.review(rows.filter((r) => r.target !== '')),
+      });
+      const kept = rows.every((r) => r.flags.includes('keep-as-is'));
+      items.push({
+        label: many ? t(kept ? 'rowMenu.unkeepMany' : 'rowMenu.keepMany', { count }) : t(kept ? 'rowMenu.unkeep' : 'rowMenu.keep'),
+        help: t('help.grid.keep'),
+        run: () => scope.toggleKeep(rows),
       });
       items.push({
         label: many ? t('rowMenu.resetMany', { count }) : t('rowMenu.reset'),
@@ -289,10 +309,16 @@ export function FixNotice() {
   const lastFix = useStore((s) => s.lastFix);
   const undoFix = useStore((s) => s.undo);
   const [hidden, setHidden] = useState<unknown>();
+  // It lies over the page, so it goes by itself; Ctrl+Z still takes the step back.
+  useEffect(() => {
+    if (!lastFix) return;
+    const timer = setTimeout(() => setHidden(lastFix), 12_000);
+    return () => clearTimeout(timer);
+  }, [lastFix]);
   if (!lastFix || hidden === lastFix) return null;
   return (
-    <div role="status" className="flex items-center gap-3 border-b border-emerald-200 bg-emerald-50 px-4 py-1.5 text-xs text-emerald-900">
-      <span className="flex-1">{t('fix.done', { count: lastFix.count })}</span>
+    <div role="status" className="flex items-center gap-3 rounded-lg bg-emerald-50 px-4 py-2 text-xs text-emerald-900 shadow-lg ring-1 ring-emerald-300">
+      <span className="flex-1">{t(`${lastFix.kind}.done`, { count: lastFix.count })}</span>
       <Tip text={t('help.fix.undo')} align="end">
         <button type="button" className="font-medium underline" onClick={() => undoFix()}>
           {t('fix.undo')}
