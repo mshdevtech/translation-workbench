@@ -2,7 +2,7 @@
 // one kind (text tables or Lua scripts), by default only those that need work, with search,
 // a filter, and done/total per file. Files with no text rows (0/0) only show when asked for.
 import type { ProjectFile } from '@tw/core';
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { PanelHelp, Tip, useI18n } from '../i18n/index.tsx';
 import { FILE_FILTERS, FILE_KINDS, type FileFilter, fileStats, fileToTranslate, filterFiles, kindCounts, kindOf, progressOf } from '../logic/files.ts';
 import { useStore } from '../store.ts';
@@ -68,6 +68,14 @@ export function FileList({ files }: { files: ProjectFile[] }) {
   }, [files, version, qa, qaOf]);
   const ofKind = useMemo(() => files.filter((f) => kindOf(f) === kind && f.units.length > 0), [files, kind]);
   const shown = useMemo(() => filterFiles(files, { kind, filter: fileFilter, showEmpty, search: fileSearch }, stats), [files, kind, fileFilter, showEmpty, fileSearch, stats]);
+
+  // The open file stays in the list even when the filter leaves it out (a row opened from another view).
+  const listed = useMemo(() => {
+    const kept = new Set(shown);
+    return ofKind.some((f) => f.path === selected && !kept.has(f)) ? files.filter((f) => kept.has(f) || f.path === selected) : shown;
+  }, [files, ofKind, shown, selected]);
+  const listRef = useRef<HTMLUListElement>(null);
+  useEffect(() => void listRef.current?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' }), [selected]);
 
   const perFilter = useMemo(
     () => Object.fromEntries(FILE_FILTERS.map((filter) => [filter, filterFiles(files, { kind, filter, showEmpty: false, search: '' }, stats).length])) as Record<FileFilter, number>,
@@ -135,8 +143,8 @@ export function FileList({ files }: { files: ProjectFile[] }) {
         </p>
       </div>
       {shown.length === 0 && <p className="p-3 text-xs text-slate-500">{fileFilter === 'untranslated' ? t('files.noneUntranslated') : fileFilter === 'needs-work' ? t('files.noneNeedWork') : t('files.none')}</p>}
-      <ul className="min-h-0 flex-1 overflow-y-auto py-1" aria-label={t('files.listLabel')}>
-        {shown.map((f) => {
+      <ul ref={listRef} className="min-h-0 flex-1 overflow-y-auto py-1" aria-label={t('files.listLabel')}>
+        {listed.map((f) => {
           const { total, translated } = progressOf(f);
           const st = stats(f);
           const { name, dir } = shortName(f.path);

@@ -135,17 +135,33 @@ export function Grid({
   useEffect(() => {
     const api = apiRef.current;
     const focusKey = focus?.key;
-    if (!focusKey || !api) return;
+    if (!focusKey || !api) return undefined;
     const id = rowId({ file: file.path, key: focusKey });
-    const node = api.getRowNode(id);
-    if (!node) return;
-    if (node.rowIndex === null) onFilter('all');
-    requestAnimationFrame(() => {
-      const n2 = api.getRowNode(id);
-      if (n2?.rowIndex === null || n2?.rowIndex === undefined) return;
-      api.ensureIndexVisible(n2.rowIndex, 'middle');
-      api.setFocusedCell(n2.rowIndex, 'target');
-    });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const show = () => {
+      const node = api.isDestroyed() ? undefined : api.getRowNode(id);
+      if (node?.rowIndex === null || node?.rowIndex === undefined) return undefined;
+      api.ensureIndexVisible(node.rowIndex, 'middle');
+      api.ensureColumnVisible('target');
+      api.setFocusedCell(node.rowIndex, 'target');
+      return node;
+    };
+    // A large file has its rows a moment after the grid is ready, and a filter needs a moment too.
+    const attempt = (left: number) => {
+      if (api.isDestroyed()) return;
+      if (!show()) {
+        if (api.getRowNode(id)?.rowIndex === null) onFilter('all');
+        if (left > 0) timer = setTimeout(() => attempt(left - 1), 50);
+        return;
+      }
+      // Once more when the panel of the focused row has taken its place.
+      timer = setTimeout(() => {
+        const node = show();
+        if (node) api.flashCells({ rowNodes: [node], flashDuration: 1200, fadeDuration: 1200 });
+      }, 250);
+    };
+    attempt(100);
+    return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focus?.nonce, gridReady]);
 

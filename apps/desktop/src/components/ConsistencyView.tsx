@@ -7,6 +7,7 @@ import {
   consistencyIndex,
   checkConsistency,
   editTarget,
+  longCopies,
   followRow,
   type Project,
   type RowFinding,
@@ -18,7 +19,7 @@ import {
   wordDiff,
 } from '@tw/core';
 import type { GridApi } from 'ag-grid-community';
-import { createContext, memo, useContext, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, memo, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { PanelHelp, Tip, useI18n } from '../i18n/index.tsx';
 import { useStore } from '../store.ts';
 import { GameText } from './cells.tsx';
@@ -29,7 +30,7 @@ import { rowId, useFindBox, useUnitGrid } from './UnitGrid.tsx';
 
 const SAME: SameKind[] = ['word', 'text', 'look', 'reference'];
 /** In the order worth going through: likely mistakes first. */
-export const CONSISTENCY_FILTERS = ['word', 'text', 'numbers', 'pattern', 'term', 'look', 'reference', 'accepted'] as const;
+export const CONSISTENCY_FILTERS = ['word', 'text', 'numbers', 'pattern', 'term', 'copy', 'look', 'reference', 'accepted'] as const;
 type Filter = (typeof CONSISTENCY_FILTERS)[number];
 const isSame = (f: Filter): f is SameKind => (SAME as readonly string[]).includes(f);
 
@@ -61,14 +62,19 @@ export function ConsistencyView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [index, version],
   );
+  const copies = useMemo(
+    () => longCopies(project),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [project, version],
+  );
   const counts = useMemo((): Record<Filter, number> => {
     const same = (k: SameKind) => found.same.filter((f) => f.kind === k).length;
     const rows = (l: readonly RowFinding[]) => new Set(l.map((f) => f.unit)).size;
     return {
       word: same('word'), text: same('text'), look: same('look'), reference: same('reference'),
-      numbers: rows(found.numbers), pattern: rows(found.pattern), term: rows(found.term), accepted: found.accepted.length,
+      numbers: rows(found.numbers), pattern: rows(found.pattern), term: rows(found.term), copy: copies.length, accepted: found.accepted.length,
     };
-  }, [found]);
+  }, [found, copies]);
   const [first] = useState<Filter>(() => CONSISTENCY_FILTERS.find((f) => counts[f] > 0) ?? 'word');
   const filter = CONSISTENCY_FILTERS.find((f) => f === chosen) ?? first;
   const [search, setSearch] = useState('');
@@ -110,9 +116,9 @@ export function ConsistencyView({
         </div>
       </div>
       {isSame(filter) ? (
-        <Cards key={filter} findings={found.same.filter((f) => f.kind === filter && matches(query, [f.source, ...f.variants.map((v) => v.target)]))} onOpen={onOpen} />
+        <Cards key={filter} kind={filter} findings={found.same.filter((f) => f.kind === filter && matches(query, [f.source, ...f.variants.map((v) => v.target)]))} onOpen={onOpen} />
       ) : (
-        <Rows key={filter} project={project} filter={filter} found={found} query={query} onOpen={onOpen} onFixAll={onFixAll} />
+        <Rows key={filter} project={project} filter={filter} found={found} copies={copies} query={query} onOpen={onOpen} onFixAll={onFixAll} />
       )}
     </div>
   );
@@ -120,12 +126,19 @@ export function ConsistencyView({
 
 // ---------------------------------------------------------------- one original, several translations
 
-function Cards({ findings, onOpen }: { findings: SameFinding[]; onOpen: (file: string, key: string) => void }) {
+/** Where each list of cards was left, so Back from a row returns to the same card. */
+const left = new Map<SameKind, { shown: number; top: number }>();
+
+function Cards({ kind, findings, onOpen }: { kind: SameKind; findings: SameFinding[]; onOpen: (file: string, key: string) => void }) {
   const { t } = useI18n();
-  const [shown, setShown] = useState(CARDS);
+  const [shown, setShown] = useState(() => left.get(kind)?.shown ?? CARDS);
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (box.current) box.current.scrollTop = left.get(kind)?.top ?? 0;
+  }, [kind]);
   if (findings.length === 0) return <p className="p-6 text-sm text-slate-500">{t('consistency.nothing')}</p>;
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto bg-slate-50 p-4">
+    <div ref={box} onScroll={(e) => left.set(kind, { shown, top: e.currentTarget.scrollTop })} className="min-h-0 flex-1 overflow-y-auto bg-slate-50 p-4">
       <ul className="mx-auto max-w-5xl space-y-3" aria-label={t('consistency.kinds')}>
         {findings.slice(0, shown).map((f) => (
           <Card key={f.source} finding={f} onOpen={onOpen} />
@@ -328,6 +341,31 @@ function FindingCell({ data }: { data?: Unit }) {
   );
 }
 
+/** The copy is taken out, so the row waits for a translation like any other empty one. */
+const untranslatedRow = (unit: Unit) => ({ file: unit.file, unit, next: editTarget(unit, '') });
+
+/** The decision about a text that is still in the original's language. */
+function CopyCell({ data }: { data?: Unit }) {
+  const { t } = useI18n();
+  const changeRows = useStore((s) => s.changeRows);
+  const keepMany = useStore((s) => s.keepMany);
+  if (!data) return null;
+  return (
+    <span className="flex h-full items-center gap-1.5">
+      <Tip text={t('help.consistency.toTranslate')}>
+        <button type="button" className={plain} onClick={() => changeRows('reset', [untranslatedRow(data)])}>
+          {t('consistency.toTranslate')}
+        </button>
+      </Tip>
+      <Tip text={t('help.consistency.keep')}>
+        <button type="button" className={plain} onClick={() => keepMany([{ file: data.file, unit: data }], true)}>
+          {t('grid.keep')}
+        </button>
+      </Tip>
+    </span>
+  );
+}
+
 function FindingTip({ unit, of }: { unit: Unit; of: ReadonlyMap<Unit, RowFinding[]> }) {
   const note = useNote();
   return (
@@ -345,42 +383,49 @@ function Rows({
   project,
   filter,
   found,
+  copies,
   query,
   onOpen,
   onFixAll,
 }: {
   project: Project;
-  filter: 'numbers' | 'pattern' | 'term' | 'accepted';
+  filter: 'numbers' | 'pattern' | 'term' | 'copy' | 'accepted';
   found: Consistency;
+  copies: Unit[];
   query: string;
   onOpen: (file: string, key: string) => void;
   onFixAll: (rows: Unit[]) => void;
 }) {
-  const { t } = useI18n();
+  const { t, n } = useI18n();
+  const changeRows = useStore((s) => s.changeRows);
+  const toTranslate = (list: Unit[]) => {
+    changeRows('reset', list.map(untranslatedRow));
+    apiRef.current?.deselectAll();
+  };
+  const apiRef = useRef<GridApi<Unit> | null>(null);
   const [asked, setAsked] = useState<{ unit: Unit; term: Term } | undefined>();
   const of = useMemo(() => {
     const out = new Map<Unit, RowFinding[]>();
-    if (filter !== 'accepted') for (const f of found[filter]) out.set(f.unit, [...(out.get(f.unit) ?? []), f]);
+    if (filter !== 'accepted' && filter !== 'copy') for (const f of found[filter]) out.set(f.unit, [...(out.get(f.unit) ?? []), f]);
     return out;
   }, [filter, found]);
-  const rows = useMemo(() => (filter === 'accepted' ? found.accepted : [...of.keys()]), [filter, found, of]);
+  const rows = useMemo(() => (filter === 'accepted' ? found.accepted : filter === 'copy' ? copies : [...of.keys()]), [filter, found, copies, of]);
   const shown = useMemo((): Shown => ({ of, term: (unit, term) => setAsked({ unit, term }) }), [of]);
   const latest = useRef(of);
   useEffect(() => void (latest.current = of), [of]);
   const extra = useMemo(
     (): UnitCol => ({
       colId: 'finding',
-      headerName: t('consistency.col'),
-      headerTooltip: t('help.consistency.col'),
-      cellRenderer: FindingCell,
-      width: filter === 'accepted' ? 130 : filter === 'numbers' ? 310 : 400,
+      headerName: t(filter === 'copy' ? 'consistency.colCopy' : 'consistency.col'),
+      headerTooltip: t(filter === 'copy' ? 'help.consistency.colCopy' : 'help.consistency.col'),
+      cellRenderer: filter === 'copy' ? CopyCell : FindingCell,
+      width: filter === 'copy' ? 230 : filter === 'accepted' ? 130 : filter === 'numbers' ? 310 : 400,
       sortable: false,
       filter: false,
       tips: { cell: (u, cut) => (cut && latest.current.has(u) ? { content: <FindingTip unit={u} of={latest.current} /> } : undefined) },
     }),
     [t, filter],
   );
-  const apiRef = useRef<GridApi<Unit> | null>(null);
   const grid = useUnitGrid({
     view: 'consistency',
     rows,
@@ -398,8 +443,15 @@ function Rows({
   });
   return (
     <ShownFindings.Provider value={shown}>
-      <div className="flex items-center justify-end gap-2 border-b border-slate-200 px-4 py-1.5">
-        <p className="mr-auto text-xs text-slate-600">{t(`help.consistency.${filter}`)}</p>
+      <div className="flex items-center gap-2 border-b border-slate-200 px-4 py-1.5 *:shrink-0 [&_button]:whitespace-nowrap">
+        <p className="mr-auto min-w-0 flex-1 !shrink text-xs text-slate-600">{t(`help.consistency.${filter}`)}</p>
+        {filter === 'copy' && (
+          <Tip text={t('help.consistency.toTranslate')} align="end">
+            <button type="button" className={plain} disabled={grid.selected.length === 0} onClick={() => toTranslate(grid.selected)}>
+              {t('consistency.toTranslateMany', { count: n(grid.selected.length) })}
+            </button>
+          </Tip>
+        )}
         {grid.bulkButtons}
         {grid.columnsButton}
       </div>

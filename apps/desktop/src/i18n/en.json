@@ -1672,5 +1672,14 @@
   "consistency.note.pattern": "Usually: {text}",
   "consistency.note.term": "{term}: usually “{usual}” ({followed} of {total})",
   "consistency.glossary": "To glossary…",
-  "help.consistency.glossary": "Add the term with its usual translation to the glossary. After that the glossary check watches it."
+  "help.consistency.glossary": "Add the term with its usual translation to the glossary. After that the glossary check watches it.",
+  "consistency.copy": "Still in the original",
+  "help.consistency.copy": "Long texts whose translation is a copy of the original. They count as translated, although nobody translated them. Send them to be translated or keep them as they are. Names and other short texts are not listed.",
+  "consistency.toTranslate": "To translate",
+  "consistency.toTranslateMany": "To translate ({count})",
+  "help.consistency.toTranslate": "Takes the copy out, so the row waits for a translation: by hand or with DeepL. Nothing is sent now, and until it is translated the game shows the same original. Undo takes it back.",
+  "help.consistency.keep": "The original stays in the game, and the row leaves this list.",
+  "consistency.colCopy": "What to do",
+  "help.consistency.colCopy": "Decide for one row here, or tick several rows and use the buttons above the table.",
+  "home.copies": "Long texts still in the original: {count}…"
 }

@@ -13,6 +13,7 @@
 // at least `overlap` of the query's distinct trigrams (0.5 batch, 0.3 single-row lookup) and pass
 // a length-ratio bound; they are scored by 1 - levenshtein / max length (fastest-levenshtein).
 import { distance } from 'fastest-levenshtein';
+import { isLongCopy } from './copies.ts';
 import { fuzzyKey, markupOf, normalizeForMatch } from './mask.ts';
 import type { Origin, Status } from './model.ts';
 import type { Project } from './project.ts';
@@ -218,7 +219,7 @@ export function buildTm(project: Project): Tm {
   const entries: TmEntry[] = [];
   for (const file of project.files) {
     for (const u of file.units) {
-      if (u.target === '' || u.source.trim() === '') continue;
+      if (u.target === '' || u.source.trim() === '' || isLongCopy(u.source, u.target)) continue;
       const ok = u.status === 'edited' || u.status === 'reviewed' || (u.status === 'inherited' && tmBases.has(u.origin));
       if (!ok) continue;
       entries.push({ source: u.source, target: u.target, origin: u.origin, status: u.status, file: file.path, key: u.key });

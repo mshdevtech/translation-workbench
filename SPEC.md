@@ -307,6 +307,8 @@ QA runs only on rows whose status is not `untranslated`, and an error blocks exp
 - originals that differ only in a number while the translation is worded in another way;
 - a term (a short original of 1 to 3 words in capitals) that sentences usually translate one way, translated in another way in some of them. A reference that does not use the term either, a copy of the original, a longer name around the term and glossary terms are left out.
 
+- long texts (six words or more) whose translation is a copy of the original. The user sends them to be translated, which empties the row, or keeps them as is. Autoprepare and the TM do not use such a copy as a translation.
+
 For one original the user takes one translation for all its rows, writes another one, or says "it should be so". That decision is stored on the row as the flag `consistent-ok:<kind>:<hash>`; the hash covers the original, the translation and the finding, so a change of any of them asks again. Every action is one undo step.
 
 **Language packs.** Rules specific to a target language load as a pack. The Ukrainian pack checks apostrophe form, flags Russian-only letters (ы, э, ъ, ё) and Latin letters mixed into Cyrillic words (warnings, listed first), and applies the user's own forbidden-word list. Other languages use the universal rules or ship their own pack.

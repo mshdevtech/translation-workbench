@@ -388,8 +388,10 @@ function WorkspaceReady({ project }: { project: Project }) {
   );
   const { languages } = project.config;
   const openRow = (path: string, key: string) => {
+    const target = project.files.find((f) => f.path === path);
+    if (!target) return;
     select(path);
-    ui.openRow(key);
+    ui.openRow(target, key);
   };
   const canImport = project.config.bases.length > 0 && newFiles > 0;
 
@@ -719,7 +721,7 @@ function WorkspaceReady({ project }: { project: Project }) {
           ) : (
             <section className="min-w-0 flex-1">
               {view === 'home' ? (
-                <HomeView project={project} onStep={onStep} onMods={() => ui.go('mods')} onFixAll={fixProject} onConsistency={() => ui.go('consistency')} />
+                <HomeView project={project} onStep={onStep} onMods={() => ui.go('mods')} onFixAll={fixProject} onConsistency={(f) => ui.go('consistency', f)} />
               ) : view === 'mods' ? (
                 <GameModsView project={project} onExport={() => ui.go('export')} onTranslate={() => onStep('translate')} />
               ) : view === 'prepare' ? (

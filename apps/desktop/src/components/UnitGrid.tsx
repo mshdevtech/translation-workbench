@@ -456,5 +456,5 @@ export function useUnitGrid(o: UnitGridOptions) {
     apiRef.current?.forEachNodeAfterFilterAndSort((node) => node.data && out.push(node.data));
     return out;
   };
-  return { grid, columnsButton, bulkButtons, overlays, refresh, shownRows, takeDrafts };
+  return { grid, columnsButton, bulkButtons, overlays, selected, refresh, shownRows, takeDrafts };
 }

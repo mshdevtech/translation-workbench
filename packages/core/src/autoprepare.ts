@@ -13,6 +13,7 @@
 // Rows are processed per group of identical normalized source (step 4): one lookup per group.
 // Glossary checks (step 8) are M4.
 import { billableChars, normalizeForMatch } from './mask.ts';
+import { isLongCopy } from './copies.ts';
 import type { Unit } from './model.ts';
 import type { ProjectFs } from './fs.ts';
 import { sourceHash } from './hash.ts';
@@ -140,8 +141,8 @@ export function planAutoprepare(project: Project, options: AutoprepareOptions = 
     for (const { file, unit: u } of members) {
       if (u.target !== '' || u.status !== 'untranslated') continue;
       const r = reports.get(file)!;
-      // 1. Bases, in priority order.
-      const texts = config.bases.map((b) => ({ name: b.name, text: u.bases[b.name] })).filter((x): x is { name: string; text: string } => !!x.text);
+      // 1. Bases, in priority order. A long text the base left in the original is not a translation.
+      const texts = config.bases.map((b) => ({ name: b.name, text: u.bases[b.name] })).filter((x): x is { name: string; text: string } => !!x.text && !isLongCopy(u.source, x.text));
       if (texts.length > 0) {
         const best = texts[0]!;
         const disagree = new Set(texts.map((x) => x.text)).size > 1;

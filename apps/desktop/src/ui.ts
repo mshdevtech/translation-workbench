@@ -2,7 +2,7 @@
 // the file list's choices. The project data lives in store.ts; this is only where the user is.
 import type { ProjectFile } from '@tw/core';
 import { create } from 'zustand';
-import { defaultKind, FILE_FILTERS, FILE_KINDS, type FileFilter, type FileKind } from './logic/files.ts';
+import { defaultKind, FILE_FILTERS, FILE_KINDS, type FileFilter, type FileKind, kindOf } from './logic/files.ts';
 import { back, current, forward, type History, push, replace, startHistory } from './logic/history.ts';
 import { clampWidth, type Panel, PANELS } from './logic/layout.ts';
 import { isBool, isNumber, isStringList, loadPref, oneOf, savePref } from './logic/prefs.ts';
@@ -64,7 +64,8 @@ interface UiState {
   setRowFilter(filter: string): void;
   setShowEmpty(on: boolean): void;
   setFileSearch(s: string): void;
-  openRow(key: string): void;
+  /** Opens the row's file at the row, whatever the file list and the row filter showed before. */
+  openRow(file: ProjectFile, key: string): void;
   setImportOpen(open: boolean): void;
   setReportOpen(open: boolean): void;
   /** All rows: grouped by identical original instead of one list; remembered per project. */
@@ -163,8 +164,9 @@ export const useUi = create<UiState>((set, get) => ({
     set({ showEmpty });
   },
   setFileSearch: (fileSearch) => set({ fileSearch }),
-  openRow(key) {
-    set({ jump: { key, nonce: Date.now() } });
+  openRow(file, key) {
+    // The list of the other kind would open a file of its own instead.
+    set({ jump: { key, nonce: Date.now() }, kind: kindOf(file), rowFilter: 'all', fileSearch: '' });
     get().go('translate');
   },
   setImportOpen: (importOpen) => set({ importOpen }),

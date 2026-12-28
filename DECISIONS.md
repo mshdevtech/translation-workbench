@@ -5,6 +5,15 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 
 ---
 
+## 2026-12-28 · Long texts still in the original
+
+**Status: decided** (the owner asked for the list).
+
+- A list in Consistency, with a button on step 5 of the checklist while it is not empty. Only texts of six words or more: shorter copies are mostly names, and QA lists them.
+- **"To translate" empties the row** instead of adding a new status: every existing way to translate (editor, DeepL, step 5) then works on it. With the default rule for empty rows the exported text stays the same.
+- **Autoprepare and the TM skip such copies,** or the next run would fill the row again with the same English text from the old translation.
+- **Links to a row** open its file whatever the file list showed: before, a row of a Lua script opened the first text table, and in a large file the jump could come before the rows were there. The row flashes, the open file is always in the list, and Back returns to the same card.
+
 ## 2026-12-28 · Consistency; clearer mod updates
 
 **Status: decided** (owner approved the three steps; sections 8 and 9 follow, sections 3 to 5 unchanged).

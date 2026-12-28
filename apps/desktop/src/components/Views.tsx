@@ -1,7 +1,7 @@
 // Project views of §8 "Navigation and layout" (M7 items 4 and 5): Home with the checklist,
 // Export and Settings (the Glossary is in GlossaryView.tsx). Each is a page in the main area, reached from the left
 // navigation, the menu bar and Back/Forward.
-import { planFixes, type Project, qaKey } from '@tw/core';
+import { longCopies, planFixes, type Project, qaKey } from '@tw/core';
 import { useMemo, useState } from 'react';
 import { PanelHelp, Rich, Tip, useI18n } from '../i18n/index.tsx';
 import { checklist, projectFacts, type Step, type StepId } from '../logic/checklist.ts';
@@ -34,7 +34,7 @@ export function HomeView({
   onStep: (id: StepId) => void;
   onMods: () => void;
   onFixAll: () => void;
-  onConsistency: () => void;
+  onConsistency: (filter?: string) => void;
 }) {
   const { t, n } = useI18n();
   const root = useStore((s) => s.root) ?? '';
@@ -66,6 +66,11 @@ export function HomeView({
     () => (qa ? planFixes(project.files.flatMap((f) => f.units.flatMap((unit) => ({ file: f.path, unit, issues: qa.issues.get(qaKey(f.path, unit.key)) ?? [] })).filter((r) => r.issues.length > 0)), qa.ctx).length : 0),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [project, qa, version],
+  );
+  const copies = useMemo(
+    () => longCopies(project).length,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [project, version],
   );
   const next = steps.find((s) => s.state === 'attention' || s.state === 'todo');
 
@@ -123,9 +128,16 @@ export function HomeView({
                   <p className="mt-0.5 text-xs text-slate-600">
                     {s.marked ? t(`step.marked.${s.marked}`) : t(`step.${s.id}.${s.state}`, { count: s.count })}
                   </p>
+                  {s.id === 'translate' && copies > 0 && (
+                    <Tip text={t('help.consistency.copy')}>
+                      <button type="button" onClick={() => onConsistency('copy')} className="mt-1.5 rounded-md bg-white px-2 py-1 text-xs font-medium text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50">
+                        {t('home.copies', { count: n(copies) })}
+                      </button>
+                    </Tip>
+                  )}
                   {s.id === 'qa' && (
                     <Tip text={t('help.nav.consistency')}>
-                      <button type="button" onClick={onConsistency} className="mr-2 mt-1.5 rounded-md bg-white px-2 py-1 text-xs font-medium text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50">
+                      <button type="button" onClick={() => onConsistency()} className="mr-2 mt-1.5 rounded-md bg-white px-2 py-1 text-xs font-medium text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50">
                         {t('home.consistency')}
                       </button>
                     </Tip>

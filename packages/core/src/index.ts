@@ -22,6 +22,7 @@ export * from './glossary.ts';
 export * from './quotes.ts';
 export * from './similar.ts';
 export * from './consistency.ts';
+export * from './copies.ts';
 export * from './style.ts';
 export * from './qa.ts';
 export * from './packs/index.ts';
