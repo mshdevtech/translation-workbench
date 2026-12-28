@@ -253,8 +253,8 @@ function legacyHidden(): string[] {
 }
 
 /** Hidden columns of one view, remembered per project (the project's folder path). */
-export function useHiddenColumns(project: string, view: ColumnView) {
-  const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set(loadPref(project, `columns.${view}`, view === 'translate' ? legacyHidden() : [], isStringList)));
+export function useHiddenColumns(project: string, view: ColumnView, byDefault: string[] = []) {
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set(loadPref(project, `columns.${view}`, view === 'translate' ? legacyHidden() : byDefault, isStringList)));
   const toggle = (id: string) => {
     if (ALWAYS.has(id)) return;
     const next = new Set(hidden);
@@ -267,7 +267,7 @@ export function useHiddenColumns(project: string, view: ColumnView) {
 }
 
 /** Columns whose text can wrap (not the status chip or the Quality counts). */
-const NO_WRAP = new Set(['status', 'qa']);
+const NO_WRAP = new Set(['status', 'qa', 'finding']);
 export const canWrap = (id: string) => !NO_WRAP.has(id);
 
 /** The columns for AG Grid: hidden ones marked, wrapped ones with automatic row height (M8 item 4). */

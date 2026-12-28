@@ -545,7 +545,7 @@ export function editTarget(unit: Unit, text: string): Unit {
   if (target === '') {
     // Accepted QA findings belong to the translation that is gone.
     const { prevSource, flags } = accepted(unit);
-    return { ...unit, prevSource, flags: flags.filter((f) => !f.startsWith('qa-ok:')), target: '', status: 'untranslated', origin: '', sourceHash: '' };
+    return { ...unit, prevSource, flags: flags.filter((f) => !/^(qa|consistent)-ok:/.test(f)), target: '', status: 'untranslated', origin: '', sourceHash: '' };
   }
   return { ...unit, ...accepted(unit), target, status: 'edited', origin: 'manual', sourceHash: sourceHash(unit.source) };
 }

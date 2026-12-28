@@ -18,7 +18,7 @@ import { agLocaleText } from './agLocale.ts';
 import { type CellContext, hasNewDraft, type RowActions } from './cells.tsx';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
 import { ReviewNote } from './ReviewNote.tsx';
-import { ColumnsButton, ColumnsMenu, useHiddenColumns, useUnitColumns, withLayout } from './columns.tsx';
+import { ColumnsButton, ColumnsMenu, type UnitCol, useHiddenColumns, useUnitColumns, withLayout } from './columns.tsx';
 import { gridTheme } from './gridTheme.ts';
 import { cellText, copyText, dataColumns, rangeTsv, rowsTsv } from './gridCopy.ts';
 import { useRowMenu } from './RowMenu.tsx';
@@ -56,6 +56,10 @@ export interface UnitGridOptions {
   withFile: boolean;
   hasDrafts?: boolean;
   coverage?: Coverage[] | undefined;
+  /** A column of this view only, before the translation. The same object at every render. */
+  extra?: UnitCol | undefined;
+  /** Columns not shown until the user turns them on. */
+  hiddenByDefault?: string[] | undefined;
   apiRef: React.RefObject<GridApi<Unit> | null>;
   scopeName: 'file' | 'list';
   scopeRows: () => Unit[];
@@ -80,8 +84,10 @@ export function useUnitGrid(o: UnitGridOptions) {
   const version = useStore((s) => s.version);
   const localeText = useMemo(() => agLocaleText(t), [t]);
   const { apiRef } = o;
-  const allColumns = useUnitColumns({ config: o.config, withFile: o.withFile, hasDrafts: o.hasDrafts ?? false, coverage: o.coverage });
-  const { hidden, toggle } = useHiddenColumns(root, o.view);
+  const unitColumns = useUnitColumns({ config: o.config, withFile: o.withFile, hasDrafts: o.hasDrafts ?? false, coverage: o.coverage });
+  const { extra } = o;
+  const allColumns = useMemo(() => (extra ? unitColumns.flatMap((c) => (c.colId === 'target' ? [extra, c] : [c])) : unitColumns), [unitColumns, extra]);
+  const { hidden, toggle } = useHiddenColumns(root, o.view, o.hiddenByDefault);
   const wrap = useUi((s) => s.wrap[o.view]);
   const columns = useMemo(() => withLayout(allColumns, hidden, wrap), [allColumns, hidden, wrap]);
   const [columnsAt, setColumnsAt] = useState<{ x: number; y: number } | undefined>();
@@ -114,7 +120,7 @@ export function useUnitGrid(o: UnitGridOptions) {
   }, [apiRef]);
   useEffect(() => {
     const api = apiRef.current;
-    if (!api) return;
+    if (!api || api.isDestroyed()) return;
     if (api.getEditingCells().length > 0) refreshLater.current = true;
     else showChanges();
   }, [version, apiRef, showChanges]);

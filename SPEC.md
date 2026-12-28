@@ -242,12 +242,13 @@ Two views over one data model: Files for per-file work, All rows for cross-file 
 **Navigation and layout** (M7)
 
 - **Menu bar** File, Edit, Translate, Check, View, Help. Every command is in a menu with its shortcut shown; the toolbar keeps only QA (with counts), Find and replace, DeepL and Export.
-- **Left navigation** for the views: Project steps, Files (text tables and Lua scripts), All rows, Errors and advice (QA), Glossary, then Autoprepare, DeepL, Find and replace, then Game mods (M9: which installed mods are the original, the translation to continue and the references), Export and Settings. A breadcrumb (project › view › file or filter) shows where you are. Back and Forward (Alt+Left, Alt+Right) walk the history of views and filters. Ctrl+1 to Ctrl+6 open the main views. Alt+Down and Alt+Up jump to the next or previous row with a QA finding or a flag (keep-as-is does not count), wrapping round.
+- **Left navigation** for the views: Project steps, Files (text tables and Lua scripts), All rows, Errors and advice (QA), Consistency (§9), Glossary, then Autoprepare, DeepL, Find and replace, then Game mods (M9: which installed mods are the original, the translation to continue and the references), Export and Settings. A breadcrumb (project › view › file or filter) shows where you are. Back and Forward (Alt+Left, Alt+Right) walk the history of views and filters. Ctrl+1 to Ctrl+6 open the main views. Alt+Down and Alt+Up jump to the next or previous row with a QA finding or a flag (keep-as-is does not count), wrapping round.
 - **Home** is the project's start page: a collapsible checklist of seven steps (import sources, import base, autoprepare, review suggestions, translate, QA, export). Each step's state (to do, done, needs attention, not needed) is computed from the project, with one button that opens the right place.
 - **File list:** a header explains it; a switch chooses **Text tables** or **Lua scripts** with counts; by default only files that need work are listed, with translated/total; a filter (To translate, Needs work, Has flags, All files; each with its count), a search, and empty files (0/0) only on request.
 - **Columns:** one column set is shared by Files, All rows and Errors and advice, so references and bases appear in all of them. Columns are shown or hidden with a Columns button or by right-clicking a header, remembered per project and per view; the target is always shown.
 - **QA view:** every row with a finding, filtered by errors, warnings or one rule. Hovering the QA cell shows the rule, severity, explanation and the safe fix, if there is one.
 - **Previews** of a change to several rows (matching rows, safe fixes, find and replace) show the original of each row above its old and new translation.
+- **Mod updates:** Home first says whether the user has to do anything. Only a new version of the original asks for action; a new reference is optional and changes only the hints.
 - **Safe fixes:** right-click a row for Fix this row, or fix every finding of one rule in the selection or in the file or list. Bulk fixes always show a preview with the count first. Each fix action is one undoable step (Edit → Undo last fix, Ctrl+Alt+Z). Only rules with a mechanical fix that is checked to change nothing else offer one: spaces at the ends, double spaces, ellipsis, dash, apostrophe, the exact listed form of a forbidden word, and Latin look-alike letters in Cyrillic words.
 
 **Editing, help and upkeep** (M8)
@@ -298,6 +299,15 @@ QA runs only on rows whose status is not `untranslated`, and an error blocks exp
 | Quote, dash, ellipsis or apostrophe style differs from `style.yaml` (dash: only when the original has a long dash) | warning |
 
 **Accepted findings.** The user can accept any finding except an empty target, from the QA panel or the row menu (one row or the selection, all rules or one). An accepted finding does not count and does not block export. It is stored in the work file as the flag `qa-ok:<rule>:<hash>`, where the hash covers what the rule found and the source text, so a changed source or a different finding asks again. Accepted findings have their own filter and can be taken back. Marking a row reviewed accepts its warnings, never its errors; for several rows the app first says how many.
+
+**Consistency.** A view of its own compares the whole translation with itself. It is free, works offline and is advice only: it never blocks export and is not part of the QA counts. It finds:
+
+- the same original with different translations, sorted into one word, different text, only case or punctuation, and places where a reference differs too (most likely on purpose);
+- another number than the original has (a number left out or written in words is not reported);
+- originals that differ only in a number while the translation is worded in another way;
+- a term (a short original of 1 to 3 words in capitals) that sentences usually translate one way, translated in another way in some of them. A reference that does not use the term either, a copy of the original, a longer name around the term and glossary terms are left out.
+
+For one original the user takes one translation for all its rows, writes another one, or says "it should be so". That decision is stored on the row as the flag `consistent-ok:<kind>:<hash>`; the hash covers the original, the translation and the finding, so a change of any of them asks again. Every action is one undo step.
 
 **Language packs.** Rules specific to a target language load as a pack. The Ukrainian pack checks apostrophe form, flags Russian-only letters (ы, э, ъ, ё) and Latin letters mixed into Cyrillic words (warnings, listed first), and applies the user's own forbidden-word list. Other languages use the universal rules or ship their own pack.
 

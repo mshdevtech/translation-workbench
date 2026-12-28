@@ -23,7 +23,19 @@ const STATE_STYLE: Record<Step['state'], string> = {
 const STATE_MARK: Record<Step['state'], string> = { done: '✓', todo: '○', attention: '!', skip: '–' };
 
 /** Home (item 4): the project's checklist, each step with its state and a button to do it. */
-export function HomeView({ project, onStep, onMods, onFixAll }: { project: Project; onStep: (id: StepId) => void; onMods: () => void; onFixAll: () => void }) {
+export function HomeView({
+  project,
+  onStep,
+  onMods,
+  onFixAll,
+  onConsistency,
+}: {
+  project: Project;
+  onStep: (id: StepId) => void;
+  onMods: () => void;
+  onFixAll: () => void;
+  onConsistency: () => void;
+}) {
   const { t, n } = useI18n();
   const root = useStore((s) => s.root) ?? '';
   const qa = useStore((s) => s.qa);
@@ -111,6 +123,13 @@ export function HomeView({ project, onStep, onMods, onFixAll }: { project: Proje
                   <p className="mt-0.5 text-xs text-slate-600">
                     {s.marked ? t(`step.marked.${s.marked}`) : t(`step.${s.id}.${s.state}`, { count: s.count })}
                   </p>
+                  {s.id === 'qa' && (
+                    <Tip text={t('help.nav.consistency')}>
+                      <button type="button" onClick={onConsistency} className="mr-2 mt-1.5 rounded-md bg-white px-2 py-1 text-xs font-medium text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50">
+                        {t('home.consistency')}
+                      </button>
+                    </Tip>
+                  )}
                   {s.id === 'qa' && fixable > 0 && (
                     <Tip text={t('help.fixAll.open')}>
                       <button type="button" onClick={onFixAll} className="mt-1.5 rounded-md bg-white px-2 py-1 text-xs font-medium text-emerald-800 ring-1 ring-inset ring-emerald-300 hover:bg-emerald-50">

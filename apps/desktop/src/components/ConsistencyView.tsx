@@ -1,0 +1,411 @@
+// Consistency (§9): what is translated differently in different places. Originals with several
+// translations are cards, all on one page, so each is settled with one click; single rows (other
+// numbers, terms) are the same grid as everywhere, with a column that says what was found.
+import {
+  acceptDifference,
+  type Consistency,
+  consistencyIndex,
+  checkConsistency,
+  editTarget,
+  followRow,
+  type Project,
+  type RowFinding,
+  type SameFinding,
+  type SameKind,
+  unacceptDifferences,
+  type Unit,
+  type Variant,
+  wordDiff,
+} from '@tw/core';
+import type { GridApi } from 'ag-grid-community';
+import { createContext, memo, useContext, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { PanelHelp, Tip, useI18n } from '../i18n/index.tsx';
+import { useStore } from '../store.ts';
+import { GameText } from './cells.tsx';
+import type { UnitCol } from './columns.tsx';
+import { shortName } from './FileList.tsx';
+import { GlossaryDialog, type Term } from './GlossaryForm.tsx';
+import { rowId, useFindBox, useUnitGrid } from './UnitGrid.tsx';
+
+const SAME: SameKind[] = ['word', 'text', 'look', 'reference'];
+/** In the order worth going through: likely mistakes first. */
+export const CONSISTENCY_FILTERS = ['word', 'text', 'numbers', 'pattern', 'term', 'look', 'reference', 'accepted'] as const;
+type Filter = (typeof CONSISTENCY_FILTERS)[number];
+const isSame = (f: Filter): f is SameKind => (SAME as readonly string[]).includes(f);
+
+const CARDS = 30;
+const PLACES = 3;
+const plain = 'rounded-md bg-white px-2 py-1 text-xs font-medium text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50 disabled:opacity-40';
+
+const matches = (query: string, texts: readonly string[]) => query === '' || texts.some((x) => x.toLocaleLowerCase().includes(query));
+
+export function ConsistencyView({
+  project,
+  filter: chosen,
+  onFilter,
+  onOpen,
+  onFixAll,
+}: {
+  project: Project;
+  filter: string | undefined;
+  onFilter: (f: string) => void;
+  onOpen: (file: string, key: string) => void;
+  onFixAll: (rows: Unit[]) => void;
+}) {
+  const { t, n } = useI18n();
+  // The change itself is on the screen before the project is compared again.
+  const version = useDeferredValue(useStore((s) => s.version));
+  const index = useMemo(() => consistencyIndex(project), [project]);
+  const found = useMemo(
+    () => checkConsistency(index, { entries: project.glossary }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [index, version],
+  );
+  const counts = useMemo((): Record<Filter, number> => {
+    const same = (k: SameKind) => found.same.filter((f) => f.kind === k).length;
+    const rows = (l: readonly RowFinding[]) => new Set(l.map((f) => f.unit)).size;
+    return {
+      word: same('word'), text: same('text'), look: same('look'), reference: same('reference'),
+      numbers: rows(found.numbers), pattern: rows(found.pattern), term: rows(found.term), accepted: found.accepted.length,
+    };
+  }, [found]);
+  const [first] = useState<Filter>(() => CONSISTENCY_FILTERS.find((f) => counts[f] > 0) ?? 'word');
+  const filter = CONSISTENCY_FILTERS.find((f) => f === chosen) ?? first;
+  const [search, setSearch] = useState('');
+  const query = useDeferredValue(search.trim().toLocaleLowerCase());
+  const searchRef = useRef<HTMLInputElement>(null);
+  useFindBox(searchRef);
+
+  return (
+    <div className="flex h-full min-h-0 flex-col bg-white">
+      <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 px-4 py-2">
+        <h2 className="text-sm font-semibold text-slate-900">{t('nav.consistency')}</h2>
+        <PanelHelp text={t('help.consistency.panel')} label={t('common.whatIsThis')} />
+        <Tip text={t('help.qaView.search')}>
+          <input
+            ref={searchRef}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={t('qaView.searchPlaceholder')}
+            aria-label={t('qaView.searchLabel')}
+            className="w-64 rounded-md border border-slate-300 px-2.5 py-1 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+          />
+        </Tip>
+        <div role="tablist" aria-label={t('consistency.kinds')} className="flex flex-wrap gap-1.5">
+          {CONSISTENCY_FILTERS.map((f) => (
+            <Tip key={f} text={t(`help.consistency.${f}`)}>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={filter === f}
+                onClick={() => onFilter(f)}
+                className={`rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset ${
+                  filter === f ? 'bg-slate-800 text-white ring-slate-800' : counts[f] === 0 ? 'bg-white text-slate-400 ring-slate-200' : 'bg-white text-slate-700 ring-slate-300 hover:bg-slate-50'
+                }`}
+              >
+                {t(`consistency.${f}`)} <span className="tabular-nums opacity-70">{n(counts[f])}</span>
+              </button>
+            </Tip>
+          ))}
+        </div>
+      </div>
+      {isSame(filter) ? (
+        <Cards key={filter} findings={found.same.filter((f) => f.kind === filter && matches(query, [f.source, ...f.variants.map((v) => v.target)]))} onOpen={onOpen} />
+      ) : (
+        <Rows key={filter} project={project} filter={filter} found={found} query={query} onOpen={onOpen} onFixAll={onFixAll} />
+      )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- one original, several translations
+
+function Cards({ findings, onOpen }: { findings: SameFinding[]; onOpen: (file: string, key: string) => void }) {
+  const { t } = useI18n();
+  const [shown, setShown] = useState(CARDS);
+  if (findings.length === 0) return <p className="p-6 text-sm text-slate-500">{t('consistency.nothing')}</p>;
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto bg-slate-50 p-4">
+      <ul className="mx-auto max-w-5xl space-y-3" aria-label={t('consistency.kinds')}>
+        {findings.slice(0, shown).map((f) => (
+          <Card key={f.source} finding={f} onOpen={onOpen} />
+        ))}
+      </ul>
+      {findings.length > shown && (
+        <p className="mt-3 text-center">
+          <Tip text={t('help.consistency.more')}>
+            <button type="button" className={plain} onClick={() => setShown(shown + CARDS)}>
+              {t('consistency.more', { count: findings.length - shown })}
+            </button>
+          </Tip>
+        </p>
+      )}
+    </div>
+  );
+}
+
+const refsOf = (v: Variant): [string, string][] => {
+  const out = new Map<string, Set<string>>();
+  for (const u of v.units) for (const [id, text] of Object.entries(u.refs)) if (text) out.set(id, (out.get(id) ?? new Set()).add(text));
+  return [...out].map(([id, texts]) => [id, [...texts].slice(0, 3).join(' · ')]);
+};
+
+const Card = memo(function Card({ finding, onOpen }: { finding: SameFinding; onOpen: (file: string, key: string) => void }) {
+  const { t, n } = useI18n();
+  const changeRows = useStore((s) => s.changeRows);
+  const { variants, source } = finding;
+  const [own, setOwn] = useState<string | undefined>();
+  const units = variants.flatMap((v) => v.units);
+  const refs = variants.map(refsOf);
+  // The same reference everywhere is said once, under the original.
+  const oneRef = refs.every((r) => JSON.stringify(r) === JSON.stringify(refs[0]));
+  const refLine = (r: [string, string][]) =>
+    r.map(([id, text]) => (
+      <p key={id} className="line-clamp-3 text-xs text-slate-500">
+        {id}: <GameText text={text} />
+      </p>
+    ));
+
+  const useEverywhere = (v: Variant) => {
+    const ctx = useStore.getState().qa?.ctx;
+    if (!ctx) return;
+    const leader = v.units.find((u) => u.status === 'reviewed') ?? v.units[0]!;
+    changeRows('similar', units.filter((u) => !v.units.includes(u)).map((unit) => ({ file: unit.file, unit, next: followRow(unit, leader, ctx) })));
+  };
+  const applyOwn = () => {
+    if (own === undefined || own.trim() === '') return;
+    changeRows('similar', units.map((unit) => ({ file: unit.file, unit, next: editTarget(unit, own) })));
+  };
+  // The most frequent translation stays as the one the others are compared with.
+  const allRight = () => changeRows('qaOk', variants.slice(1).flatMap((v) => v.units).map((unit) => ({ file: unit.file, unit, next: acceptDifference(unit, 'same') })));
+
+  return (
+    <li className="rounded-lg bg-white p-3 text-sm shadow-sm ring-1 ring-slate-200">
+      <div className="flex items-start gap-3">
+        <div className="min-w-0 flex-1 select-text">
+          <p className="line-clamp-4 font-medium text-slate-900">
+            <GameText text={source} />
+          </p>
+          {oneRef && refLine(refs[0]!)}
+        </div>
+        <span className="flex shrink-0 gap-2">
+          <Tip text={t('help.consistency.own')} align="end">
+            <button type="button" className={plain} aria-expanded={own !== undefined} onClick={() => setOwn(own === undefined ? variants[0]!.target : undefined)}>
+              {t('consistency.own')}
+            </button>
+          </Tip>
+          <Tip text={t('help.consistency.right')} align="end">
+            <button type="button" className={plain} onClick={allRight}>
+              {t('consistency.right')}
+            </button>
+          </Tip>
+        </span>
+      </div>
+      <ul className="mt-2 divide-y divide-slate-100 border-t border-slate-100">
+        {variants.map((v, i) => (
+          <li key={v.target} className="flex items-start gap-3 py-2">
+            <span className="w-12 shrink-0 text-right text-xs tabular-nums leading-5 text-slate-500">{t('consistency.times', { count: v.units.length })}</span>
+            <div className="min-w-0 flex-1 select-text">
+              <p className="text-slate-900">{i === 0 ? <GameText text={v.target} /> : <Differing than={variants[0]!.target} text={v.target} />}</p>
+              {!oneRef && refLine(refs[i]!)}
+              <p className="mt-0.5 flex flex-wrap gap-x-3 text-[11px] text-slate-500">
+                {v.units.slice(0, PLACES).map((u) => (
+                  <Tip key={rowId(u)} text={t('help.queue.open', { file: u.file })}>
+                    <button type="button" className="max-w-xs truncate text-blue-700 underline" onClick={() => onOpen(u.file, u.key)}>
+                      {t('consistency.place', { file: shortName(u.file).name, key: u.key })}
+                    </button>
+                  </Tip>
+                ))}
+                {v.units.length > PLACES && <span>{t('consistency.places', { count: v.units.length - PLACES })}</span>}
+              </p>
+            </div>
+            <Tip text={t('help.consistency.use')} align="end">
+              <button type="button" onClick={() => useEverywhere(v)} className="shrink-0 rounded-md bg-white px-2 py-1 text-xs font-medium text-emerald-800 ring-1 ring-inset ring-emerald-300 hover:bg-emerald-50">
+                {t('consistency.use')}
+              </button>
+            </Tip>
+          </li>
+        ))}
+      </ul>
+      {own !== undefined && (
+        <div className="mt-1 flex items-end gap-2 border-t border-slate-100 pt-2">
+          <div className="min-w-0 flex-1">
+            <Tip text={t('help.consistency.ownText')} block>
+              <textarea
+                autoFocus
+                rows={Math.min(6, 1 + Math.floor(own.length / 90))}
+                value={own}
+                onChange={(e) => setOwn(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') setOwn(undefined);
+                  // A line break in the game's text is the code \n, never a real one.
+                  else if (e.key === 'Enter') applyOwn();
+                  else return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+                aria-label={t('consistency.own')}
+                className="block w-full rounded-md border border-slate-300 px-2 py-1 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+              />
+            </Tip>
+          </div>
+          <Tip text={t('help.consistency.applyOwn')} align="end">
+            <button type="button" disabled={own.trim() === ''} onClick={applyOwn} className="shrink-0 rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-40">
+              {t('consistency.applyOwn', { count: units.length, rows: n(units.length) })}
+            </button>
+          </Tip>
+        </div>
+      )}
+    </li>
+  );
+});
+
+/** The text with the words that another translation does not have. */
+function Differing({ than, text }: { than: string; text: string }) {
+  return (
+    <>
+      {wordDiff(than, text)
+        .filter((p) => p.op !== 'del')
+        .map((p, i) =>
+          p.op === 'same' ? (
+            <GameText key={i} text={p.text} />
+          ) : (
+            <mark key={i} className="rounded-sm bg-amber-100 text-inherit">
+              <GameText text={p.text} />
+            </mark>
+          ),
+        )}
+    </>
+  );
+}
+
+// ---------------------------------------------------------------- single rows
+
+interface Shown {
+  of: ReadonlyMap<Unit, RowFinding[]>;
+  term: (unit: Unit, term: Term) => void;
+}
+const ShownFindings = createContext<Shown>({ of: new Map(), term: () => {} });
+
+function useNote() {
+  const { t, list } = { ...useI18n(), list: (x: readonly string[] | undefined) => (x ?? []).join(', ') };
+  return (f: RowFinding) =>
+    f.kind === 'numbers'
+      ? t('consistency.note.numbers', { source: list(f.missing), target: list(f.extra) })
+      : f.kind === 'pattern'
+        ? t('consistency.note.pattern', { text: f.usual ?? '' })
+        : t('consistency.note.term', { term: f.term ?? '', usual: f.usual ?? '', followed: f.followed ?? 0, total: f.total ?? 0 });
+}
+
+function FindingCell({ data }: { data?: Unit }) {
+  const { t } = useI18n();
+  const note = useNote();
+  const shown = useContext(ShownFindings);
+  const changeRows = useStore((s) => s.changeRows);
+  if (!data) return null;
+  const list = shown.of.get(data) ?? [];
+  const term = list.find((f) => f.kind === 'term');
+  // No finding: the row is in the list of accepted ones.
+  const next = () => (list.length === 0 ? unacceptDifferences(data) : list.reduce(acceptDifference, data));
+  return (
+    <span className="flex h-full items-center gap-1.5">
+      <span className="min-w-0 flex-1 truncate text-xs text-slate-700">{list.map(note).join(' · ')}</span>
+      {term && (
+        <Tip text={t('help.consistency.glossary')}>
+          <button type="button" className={plain} onClick={() => shown.term(data, { source: term.term!, target: term.usual! })}>
+            {t('consistency.glossary')}
+          </button>
+        </Tip>
+      )}
+      {(list.length > 0 || shown.of.size === 0) && (
+        <Tip text={t(list.length > 0 ? 'help.consistency.rowRight' : 'help.consistency.back')}>
+          <button type="button" className={plain} onClick={() => changeRows('qaOk', [{ file: data.file, unit: data, next: next() }])}>
+            {t(list.length > 0 ? 'consistency.right' : 'consistency.back')}
+          </button>
+        </Tip>
+      )}
+    </span>
+  );
+}
+
+function FindingTip({ unit, of }: { unit: Unit; of: ReadonlyMap<Unit, RowFinding[]> }) {
+  const note = useNote();
+  return (
+    <span className="block space-y-1">
+      {(of.get(unit) ?? []).map((f, i) => (
+        <span key={i} className="block">
+          {note(f)}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+function Rows({
+  project,
+  filter,
+  found,
+  query,
+  onOpen,
+  onFixAll,
+}: {
+  project: Project;
+  filter: 'numbers' | 'pattern' | 'term' | 'accepted';
+  found: Consistency;
+  query: string;
+  onOpen: (file: string, key: string) => void;
+  onFixAll: (rows: Unit[]) => void;
+}) {
+  const { t } = useI18n();
+  const [asked, setAsked] = useState<{ unit: Unit; term: Term } | undefined>();
+  const of = useMemo(() => {
+    const out = new Map<Unit, RowFinding[]>();
+    if (filter !== 'accepted') for (const f of found[filter]) out.set(f.unit, [...(out.get(f.unit) ?? []), f]);
+    return out;
+  }, [filter, found]);
+  const rows = useMemo(() => (filter === 'accepted' ? found.accepted : [...of.keys()]), [filter, found, of]);
+  const shown = useMemo((): Shown => ({ of, term: (unit, term) => setAsked({ unit, term }) }), [of]);
+  const latest = useRef(of);
+  useEffect(() => void (latest.current = of), [of]);
+  const extra = useMemo(
+    (): UnitCol => ({
+      colId: 'finding',
+      headerName: t('consistency.col'),
+      headerTooltip: t('help.consistency.col'),
+      cellRenderer: FindingCell,
+      width: filter === 'accepted' ? 130 : filter === 'numbers' ? 310 : 400,
+      sortable: false,
+      filter: false,
+      tips: { cell: (u, cut) => (cut && latest.current.has(u) ? { content: <FindingTip unit={u} of={latest.current} /> } : undefined) },
+    }),
+    [t, filter],
+  );
+  const apiRef = useRef<GridApi<Unit> | null>(null);
+  const grid = useUnitGrid({
+    view: 'consistency',
+    rows,
+    config: project.config,
+    withFile: true,
+    extra,
+    // Leaves room for the finding and the translation side by side.
+    hiddenByDefault: ['key', ...project.config.bases.map((b) => `base:${b.name}`)],
+    apiRef,
+    scopeName: 'list',
+    scopeRows: () => rows,
+    onOpen,
+    onFixAll,
+    quickFilterText: query,
+  });
+  return (
+    <ShownFindings.Provider value={shown}>
+      <div className="flex items-center justify-end gap-2 border-b border-slate-200 px-4 py-1.5">
+        <p className="mr-auto text-xs text-slate-600">{t(`help.consistency.${filter}`)}</p>
+        {grid.bulkButtons}
+        {grid.columnsButton}
+      </div>
+      {grid.grid}
+      {grid.overlays}
+      {asked && <GlossaryDialog unit={asked.unit} term={asked.term} onClose={() => setAsked(undefined)} />}
+    </ShownFindings.Provider>
+  );
+}

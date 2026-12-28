@@ -89,9 +89,9 @@ export function GlossaryForm({ term, onDone, onCancel }: { term: Term; onDone: (
 }
 
 /** The form over a grid, with the row's texts to look at or copy from. */
-export function GlossaryDialog({ unit, onClose }: { unit: Unit; onClose: () => void }) {
+export function GlossaryDialog({ unit, term: given, onClose }: { unit: Unit; term?: Term | undefined; onClose: () => void }) {
   const { t } = useI18n();
-  const [term] = useState(() => ({ source: termFrom(unit.source), target: termFrom(unit.target) }));
+  const [term] = useState(() => given ?? ({ source: termFrom(unit.source), target: termFrom(unit.target) }));
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/30 p-4" onMouseDown={onClose}>
       <div

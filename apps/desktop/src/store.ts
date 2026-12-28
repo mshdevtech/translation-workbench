@@ -78,7 +78,7 @@ import {
 import { create } from 'zustand';
 import type { StepId } from './logic/checklist.ts';
 import { isNumber, loadPref, savePref } from './logic/prefs.ts';
-import { packStates, takenDates } from './logic/mods.ts';
+import { modAdvice, packStates, takenDates } from './logic/mods.ts';
 import { allInstalled } from './mods.ts';
 import { EMPTY_STATE, parseState, type ProjectState, serializeState, STATE_PATH, type StepMark } from './logic/projectState.ts';
 import { popStep, pushStep, type UndoStep } from './logic/undo.ts';
@@ -219,7 +219,7 @@ interface State {
   exportError?: CoreMessage | undefined;
   /** First import or source update in progress, and the report of the last one (§10). */
   running?: 'import' | 'update' | undefined;
-  lastRun?: { kind: 'import'; report: ImportReport } | { kind: 'update'; report: UpdateReport; from: string } | undefined;
+  lastRun?: { kind: 'import'; report: ImportReport } | { kind: 'update'; report: UpdateReport; from: string; referenceOnly?: boolean } | undefined;
   runError?: CoreMessage | undefined;
   qa?: QaState | undefined;
   /** The QA issues of one row (empty for a clean or untranslated row). */
@@ -779,8 +779,11 @@ export const useStore = create<State>((set, get) => ({
       const r = await updateFromPacks(fs, project, (place) => backend.openPack(place));
       await withDrafts(fs, r.project);
       const installed = await allInstalled();
-      const from = packStates(packs, {}, installed).map((s) => s.title).join(', ');
-      set({ project: r.project, qa: computeQa(r.project), lastRun: { kind: 'update', report: r.report, from }, installed, version: get().version + 1, undoStack: [], lastFix: undefined, connected: undefined, built: undefined });
+      const states = packStates(packs, get().projectState.packs ?? {}, installed);
+      const newer = states.filter((s) => s.newer);
+      const from = (newer.length > 0 ? newer : states).map((s) => s.title).join(', ');
+      const referenceOnly = modAdvice(states) === 'reference';
+      set({ project: r.project, qa: computeQa(r.project), lastRun: { kind: 'update', report: r.report, from, referenceOnly }, installed, version: get().version + 1, undoStack: [], lastFix: undefined, connected: undefined, built: undefined });
       await get().saveState({ ...get().projectState, packs: takenDates(packs, installed) });
     } catch (e) {
       set({ updateError: messages(e)[0] });

@@ -30,10 +30,10 @@ const HEADER_M2 = WORK_COLUMNS.slice(0, 6).join('\t');
 /**
  * Flags that are written to work files: pipeline results that cannot be recomputed. Everything
  * else in `Unit.flags` (QA results, load-time checks) is derived and never stored. `keep-as-is` and
- * `qa-ok` (a QA finding the user accepted, qa.ts) are the user's own decisions. The list order is the
+ * `qa-ok` (a QA finding the user accepted, qa.ts) and `consistent-ok` (a difference the user said is right, consistency.ts) are the user's own decisions. The list order is the
  * write order.
  */
-export const STORED_FLAGS = ['key-renamed', 'source-whitespace', 'bulk-replace', 'choose', 'fuzzy', 'numbers-differ', 'keep-as-is', 'qa-ok'] as const;
+export const STORED_FLAGS = ['key-renamed', 'source-whitespace', 'bulk-replace', 'choose', 'fuzzy', 'numbers-differ', 'keep-as-is', 'qa-ok', 'consistent-ok'] as const;
 
 export const flagName = (flag: string) => flag.split(':', 1)[0]!;
 export const isStoredFlag = (flag: string) => (STORED_FLAGS as readonly string[]).includes(flagName(flag));

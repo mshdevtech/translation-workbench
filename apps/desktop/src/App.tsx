@@ -19,6 +19,7 @@ import { HelpButton, HelpGuide } from './components/HelpGuide.tsx';
 import { type Command, MenuBar, useShortcuts } from './components/MenuBar.tsx';
 import { GameModsView } from './components/GameMods.tsx';
 import { NewProject } from './components/NewProject.tsx';
+import { ConsistencyView } from './components/ConsistencyView.tsx';
 import { QaView } from './components/QaView.tsx';
 import { QueuePanel } from './components/QueuePanel.tsx';
 import { ReplacePanel } from './components/ReplacePanel.tsx';
@@ -208,7 +209,7 @@ function RunReport() {
                   status: t(`status.${lastRun!.report.status}`),
                 })
               : t('run.importTitleCurrent', { base: lastRun!.report.base, count: lastRun!.report.imported, status: t(`status.${lastRun!.report.status}`) })
-            : t('run.updateTitle', { from: lastRun!.from })}
+            : `${t(lastRun!.referenceOnly ? 'run.referenceTitle' : 'run.updateTitle', { from: lastRun!.from })} ${t(r.changed + r.added + r.renamed > 0 ? 'run.next.work' : 'run.next.none')}`}
         </p>
         <span className="text-sky-700">{dismiss}</span>
       </div>
@@ -317,7 +318,7 @@ function NavRail({ active, onGo }: { active: View; onGo: (v: View) => void }) {
 }
 
 /** The views in the order of the work: translate and check, helpers, then the mod and its export. */
-const NAV: View[] = ['home', 'translate', 'queue', 'qa', 'glossary', 'prepare', 'deepl', 'replace', 'mods', 'export', 'settings'];
+const NAV: View[] = ['home', 'translate', 'queue', 'qa', 'consistency', 'glossary', 'prepare', 'deepl', 'replace', 'mods', 'export', 'settings'];
 const NAV_GAP_BEFORE = new Set<View>(['prepare', 'mods']);
 const VIEW_SHORTCUTS: Partial<Record<View, string>> = {
   home: 'Ctrl+1',
@@ -397,7 +398,7 @@ function WorkspaceReady({ project }: { project: Project }) {
   const goView = (v: View) => ui.go(v, v === 'qa' && view !== 'qa' ? qaStart : undefined);
 
   // Views with a table of rows: Find and Next flagged row work in the one that is open.
-  const rowView = view === 'translate' || view === 'queue' || view === 'qa';
+  const rowView = view === 'translate' || view === 'queue' || view === 'qa' || view === 'consistency';
   const fixProject = () => setFixAll({ rows: project.files.flatMap((f) => f.units), scope: 'project' });
   const commands: Command[] = [
     // File
@@ -718,7 +719,7 @@ function WorkspaceReady({ project }: { project: Project }) {
           ) : (
             <section className="min-w-0 flex-1">
               {view === 'home' ? (
-                <HomeView project={project} onStep={onStep} onMods={() => ui.go('mods')} onFixAll={fixProject} />
+                <HomeView project={project} onStep={onStep} onMods={() => ui.go('mods')} onFixAll={fixProject} onConsistency={() => ui.go('consistency')} />
               ) : view === 'mods' ? (
                 <GameModsView project={project} onExport={() => ui.go('export')} onTranslate={() => onStep('translate')} />
               ) : view === 'prepare' ? (
@@ -737,6 +738,8 @@ function WorkspaceReady({ project }: { project: Project }) {
                 <QueuePanel project={project} filter={place.filter ?? 'all'} onFilter={ui.setFilter} onClose={ui.back} onOpen={openRow} onFixAll={(rows) => setFixAll({ rows, scope: 'list' })} />
               ) : view === 'qa' ? (
                 <QaView project={project} filter={place.filter ?? qaStart} onFilter={ui.setFilter} onOpen={openRow} onFixAll={(rows) => setFixAll({ rows, scope: 'list' })} />
+              ) : view === 'consistency' ? (
+                <ConsistencyView project={project} filter={place.filter} onFilter={ui.setFilter} onOpen={openRow} onFixAll={(rows) => setFixAll({ rows, scope: 'list' })} />
               ) : view === 'replace' ? (
                 <ReplacePanel project={project} currentFile={file?.path} onClose={ui.back} />
               ) : view === 'glossary' ? (

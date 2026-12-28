@@ -8,8 +8,8 @@ import { clampWidth, type Panel, PANELS } from './logic/layout.ts';
 import { isBool, isNumber, isStringList, loadPref, oneOf, savePref } from './logic/prefs.ts';
 
 /** Grids whose columns and wrapping are remembered separately. */
-export type GridView = 'translate' | 'queue' | 'qa';
-export const GRID_VIEWS: GridView[] = ['translate', 'queue', 'qa'];
+export type GridView = 'translate' | 'queue' | 'qa' | 'consistency';
+export const GRID_VIEWS: GridView[] = ['translate', 'queue', 'qa', 'consistency'];
 /** Wrap text (M8 item 4): every column, or the listed ones. */
 export interface WrapPref {
   all: boolean;
@@ -19,7 +19,7 @@ const isWrap = (v: unknown): v is WrapPref => typeof v === 'object' && v !== nul
 const NO_WRAP: WrapPref = { all: false, cols: [] };
 
 /** The main views (§8 "Navigation and layout"). */
-export const VIEWS = ['home', 'translate', 'queue', 'qa', 'glossary', 'prepare', 'deepl', 'replace', 'mods', 'export', 'settings'] as const;
+export const VIEWS = ['home', 'translate', 'queue', 'qa', 'consistency', 'glossary', 'prepare', 'deepl', 'replace', 'mods', 'export', 'settings'] as const;
 export type View = (typeof VIEWS)[number];
 
 /** The menus of the menu bar, in order. */
@@ -92,7 +92,7 @@ export const useUi = create<UiState>((set, get) => ({
   guideOpen: false,
   startNew: false,
   queueGrouped: false,
-  wrap: { translate: NO_WRAP, queue: NO_WRAP, qa: NO_WRAP },
+  wrap: { translate: NO_WRAP, queue: NO_WRAP, qa: NO_WRAP, consistency: NO_WRAP },
   widths: { nav: PANELS.nav.initial, files: PANELS.files.initial, members: PANELS.members.initial },
   setGuideOpen: (guideOpen) => set({ guideOpen }),
   setStartNew: (startNew) => set({ startNew }),

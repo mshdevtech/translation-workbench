@@ -5,6 +5,18 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 
 ---
 
+## 2026-12-28 · Consistency; clearer mod updates
+
+**Status: decided** (owner approved the three steps; sections 8 and 9 follow, sections 3 to 5 unchanged).
+
+- **A view of its own, not QA rules.** A QA rule looks at one row; these compare rows. They would also add thousands of warnings to a list that already has many.
+- **References decide what is likely a mistake.** In the owner's project 1,901 originals have several translations; for 859 of them the Russian reference differs as well ("Handgunners" of different nations), so those are in a list of their own, last. For terms inside sentences the same test, together with leaving copies of the original out, brought about 1,900 findings down to 87.
+- **Cards for one original, the usual grid for single rows.** The owner disliked picking a group to see its row, so every original is settled on one page.
+- **"It should be so"** marks the rarer translations and leaves the most frequent one as the measure, so a new, third translation is found again.
+- **Speed:** the first comparison of 94,600 rows takes about a second; after an edit only the changed sets are compared again (about 12 ms).
+- **Mod updates** said only dates. Now the message starts with what to do, and a new reference alone is no longer yellow.
+- **Finding:** 1,074 long texts in the owner's project, mostly historical unit descriptions, are copies of the English original from the earlier translation. They count as translated; the rule "same as the original" lists them.
+
 ## 2026-12-23 · All rows as one list; the original in every preview
 
 **Status: decided** (owner's request after trying the test build; section 8 follows).
