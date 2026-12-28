@@ -180,7 +180,8 @@ export function isTruncated(cell: Element): boolean {
   const el = (cell.querySelector('.ag-cell-value') as HTMLElement | null) ?? (cell as HTMLElement);
   const inner = el.firstElementChild as HTMLElement | null;
   const over = (x: HTMLElement) => x.scrollWidth > x.clientWidth + 1 || x.scrollHeight > x.clientHeight + 1;
-  return over(el) || (!!inner && over(inner));
+  // A cell with buttons cuts its text in an element of its own, deeper in.
+  return over(el) || (!!inner && over(inner)) || [...el.querySelectorAll<HTMLElement>('.truncate')].some(over);
 }
 
 /**

@@ -310,7 +310,7 @@ QA runs only on rows whose status is not `untranslated`, and an error blocks exp
 
 - long texts (six words or more) whose translation is a copy of the original. The user sends them to be translated, which empties the row, or keeps them as is. Autoprepare and the TM do not use such a copy as a translation.
 
-For one original the user takes one translation for all its rows, writes another one, or says "it should be so". That decision is stored on the row as the flag `consistent-ok:<kind>:<hash>`; the hash covers the original, the translation and the finding, so a change of any of them asks again. Every action is one undo step.
+For one original the user takes one translation for all its rows, writes another one, or says "not a mistake" (one original, the ticked rows, or the whole list at once). Long texts show the part where the translations differ and the same place in the original. That decision is stored on the row as the flag `consistent-ok:<kind>:<hash>`; the hash covers the original, the translation and the finding, so a change of any of them asks again. Every action is one undo step.
 
 **Language packs.** Rules specific to a target language load as a pack. The Ukrainian pack checks apostrophe form, flags Russian-only letters (ы, э, ъ, ё) and Latin letters mixed into Cyrillic words (warnings, listed first), and applies the user's own forbidden-word list. Other languages use the universal rules or ship their own pack.
 

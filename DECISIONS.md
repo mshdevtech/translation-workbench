@@ -5,6 +5,16 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 
 ---
 
+## 2026-12-28 · Two names for two decisions; a quieter editor
+
+**Status: decided** (owner's request).
+
+- **"Keep the original" and "Not a mistake" are the only two names.** The first is about the translation: the game shows the original. The second is about a finding: the translation is right, stop asking. Before, "As is", "Keep as is", "Back to the original", "It should be so" and "Accept" named these two, and the first and the fourth sounded the same. QA findings and consistency use the same name. Stored flags (`keep-as-is`, `consistent-ok`, QA ones) do not change.
+- **"Not a mistake" for many:** the ticked rows in the lists of rows; in the cards the whole list (what the search found), after a confirmation.
+- **Long texts on the cards** show about 260 characters around the difference. The place in the original and the references is found by the number of the sentence, or by position when the sentences do not match, so it can be a little off; one click shows the whole text.
+- **Editor:** "insert" and "DeepL" stand beside the text they use instead of two rows of buttons that repeat its name; "Fix" is there only when something can be fixed; keys are written on the buttons.
+- A cell with buttons inside never showed its full text on hover, because the cut was looked for only one level deep.
+
 ## 2026-12-28 · Kept as is: one meaning everywhere, counted apart
 
 **Status: decided** (owner's request).
