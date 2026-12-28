@@ -38,6 +38,17 @@ export function OriginalLine({ text }: { text: string }) {
   );
 }
 
+/** The references under the original in a preview, those that have a text. */
+export function ReferenceLines({ refs }: { refs: Readonly<Record<string, string>> }) {
+  return Object.entries(refs).map(([id, text]) =>
+    text.trim() === '' ? null : (
+      <span key={id} className="line-clamp-4 text-slate-500" title={text.replaceAll('\\n', '\n')}>
+        {id}: <GameText text={text} />
+      </span>
+    ),
+  );
+}
+
 export function TextCell(props: CustomCellRendererProps<Unit, string>) {
   return props.value ? <GameText text={props.value} /> : null;
 }

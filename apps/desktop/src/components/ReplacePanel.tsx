@@ -23,6 +23,7 @@ import {
   type ReplaceScope,
   STATUSES,
   type Status,
+  type Unit,
   suggestReplacement,
   undoReplace,
   type UndoResult,
@@ -31,7 +32,7 @@ import {
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { PanelHelp, Rich, Tip, useI18n } from '../i18n/index.tsx';
 import { useStore } from '../store.ts';
-import { GameText, OriginalLine, useGlossary } from './cells.tsx';
+import { GameText, OriginalLine, ReferenceLines, useGlossary } from './cells.tsx';
 import { shortName } from './FileList.tsx';
 import { rowId } from './UnitGrid.tsx';
 
@@ -243,14 +244,25 @@ export function ReplacePanel({ project, currentFile, onClose }: { project: Proje
 
   const files = hits ? new Set(hits.map((h) => h.file)).size : 0;
   const shown = hits ? (showAll ? hits : hits.slice(0, SHOWN)) : [];
-  // Hits and examples name their row; the preview shows its original too.
+  // Hits and examples name their row; the preview shows its original and references too.
   const listing = !!hits || !!rows;
-  const originals = useMemo(() => {
-    const out = new Map<string, string>();
-    if (listing) for (const f of project.files) for (const u of f.units) out.set(rowId(u), u.source);
+  const units = useMemo(() => {
+    const out = new Map<string, Unit>();
+    if (listing) for (const f of project.files) for (const u of f.units) out.set(rowId(u), u);
     return out;
   }, [project, listing]);
-  const originalOf = (row: { file: string; key: string }) => originals.get(rowId(row)) ?? '';
+  const unitOf = (row: { file: string; key: string }) => units.get(rowId(row));
+  const textsAbove = (row: { file: string; key: string }) => {
+    const unit = unitOf(row);
+    return (
+      unit && (
+        <>
+          <OriginalLine text={unit.source} />
+          <ReferenceLines refs={unit.refs} />
+        </>
+      )
+    );
+  };
   const tickedCount = rows?.filter((r) => r.ticked).length ?? 0;
   const conflictKeys = undone ? undone.conflicts.map((c) => c.key).slice(0, 3).join(', ') + (undone.conflicts.length > 3 ? '…' : '') : '';
 
@@ -568,10 +580,10 @@ export function ReplacePanel({ project, currentFile, onClose }: { project: Proje
                           />
                         </Tip>
                       </td>
-                      <td className="max-w-0 py-1 pl-3 text-xs text-slate-600" title={r.info?.examples.map((x) => `${originalOf(x)}\n${x.before}${x.match}${x.after}`).join('\n\n')}>
+                      <td className="max-w-0 py-1 pl-3 text-xs text-slate-600" title={r.info?.examples.map((x) => `${[unitOf(x)?.source, ...Object.values(unitOf(x)?.refs ?? {})].filter(Boolean).join('\n')}\n${x.before}${x.match}${x.after}`).join('\n\n')}>
                         {r.info?.examples[0] && (
                           <>
-                            <OriginalLine text={originalOf(r.info.examples[0])} />
+                            {textsAbove(r.info.examples[0])}
                             <GameText text={r.info.examples[0].before} />
                             <mark className="rounded-sm bg-amber-100 px-px text-slate-900">{r.info.examples[0].match}</mark>
                             <GameText text={r.info.examples[0].after} />
@@ -682,7 +694,7 @@ export function ReplacePanel({ project, currentFile, onClose }: { project: Proje
                           {shortName(h.file).name} · {h.key}
                         </span>
                         <span className="min-w-0 flex-1 text-[13px] leading-relaxed">
-                          <OriginalLine text={originalOf(h)} />
+                          {textsAbove(h)}
                           <GameText text={h.before} className="text-slate-600" />
                           <del className="mx-px rounded-sm bg-rose-100 text-rose-800">{h.match}</del>
                           <ins className="mx-px rounded-sm bg-emerald-100 text-emerald-800 no-underline">{h.replacement}</ins>
