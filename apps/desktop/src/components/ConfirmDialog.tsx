@@ -9,6 +9,7 @@ export function ConfirmDialog({
   confirmHelp,
   onConfirm,
   onCancel,
+  wide = false,
 }: {
   title: string;
   children: React.ReactNode;
@@ -17,6 +18,8 @@ export function ConfirmDialog({
   confirmHelp: string;
   onConfirm: () => void;
   onCancel: () => void;
+  /** For a list of rows. */
+  wide?: boolean;
 }) {
   const t = useI18n((st) => st.t);
   const ok = useRef<HTMLButtonElement>(null);
@@ -32,7 +35,7 @@ export function ConfirmDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="confirm-title"
-        className="flex max-h-[calc(100vh-32px)] w-full max-w-md flex-col rounded-xl bg-white p-5 shadow-xl ring-1 ring-slate-200"
+        className={`flex max-h-[calc(100vh-32px)] w-full ${wide ? 'max-w-3xl' : 'max-w-md'} flex-col rounded-xl bg-white p-5 shadow-xl ring-1 ring-slate-200`}
         onMouseDown={(e) => e.stopPropagation()}
         onKeyDown={(e) => trapFocus(e)}
       >

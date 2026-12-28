@@ -40,6 +40,9 @@ export function exportRows(file: ProjectFile, options: ExportOptions): { rows: S
     if (isTranslated(u)) {
       text = u.target;
       translated++;
+    } else if (u.flags.includes('keep-as-is')) {
+      // The user's own decision for this row comes before the rule for rows nobody translated.
+      text = u.source;
     } else if (options.policy === 'keep-empty') {
       text = '';
     } else if (options.policy === 'fill-reference' && options.reference !== undefined) {

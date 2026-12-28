@@ -243,12 +243,21 @@ describe('run, cache, drafts and ledger (§7 steps 5 to 8)', () => {
     expect(r.stopped).toBe('cap-run');
     expect(r.billed).toBeLessThanOrEqual(2_000);
     expect(r.sent).toBe(50); // one batch fits, the second would cross the cap
+    // The estimate said how many rows would get their draft.
+    expect(plan.report.newRows).toBe(plan.report.rows);
+    expect(plan.report.fits).toBe(r.rows);
     expect(r.left).toBe(plan.report.texts - 50);
     expect((await readLedger(fs)).at(-1)).toMatchObject({ pairs: ['en>uk'], sent: 50, stopped: 'cap-run' });
     p.config.deeplSettings.caps.run = 20_000;
     const rest = await planDeepl(fs, p, fake, { input: 'source', fallbackToSource: true });
     expect(rest.report.texts).toBe(r.left);
     expect(rest.report.cachedTexts).toBe(50);
+    expect(rest.report.newRows).toBe(plan.report.rows - r.rows);
+    expect(rest.report.fits).toBe(rest.report.rows);
+    // Rows with a draft are not billed again from another language, unless asked for.
+    const other = await planDeepl(fs, p, fake, { input: 'ru', fallbackToSource: true, skipDrafted: true });
+    expect(other.report.drafted).toBe(r.rows);
+    expect(other.rows.some((x) => x.unit.mt.deepl)).toBe(false);
     const r2 = await runDeepl(fs, p, rest, fake);
     expect(r2).toMatchObject({ sent: r.left, left: 0 });
     expect(r2.stopped).toBeUndefined();

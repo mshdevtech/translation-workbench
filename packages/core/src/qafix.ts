@@ -3,10 +3,12 @@
 // apostrophe), a forbidden word written exactly in its listed form, and Latin look-alike letters
 // inside a Cyrillic word. Markup is never touched. Every fix is checked before it is offered:
 // the markup stays the same, the rule passes afterwards, and no other rule starts failing.
-// Rules without a safe fix (markup, glossary, length, quotes, Russian letters…) offer nothing.
+// Quotation marks are fixed only when they pair up, and put back only where a quotation fills whole
+// lines. Rules without a safe fix (markup, glossary, length, Russian letters…) offer nothing.
 import { markupOf } from './mask.ts';
 import type { Unit } from './model.ts';
 import { checkUnit, type QaContext, type QaIssue } from './qa.ts';
+import { restoreQuotes, styleQuotes } from './quotes.ts';
 import { blankMarkup } from './replace.ts';
 
 type Fixer = (u: Unit, ctx: QaContext) => string | undefined;
@@ -59,6 +61,8 @@ const FIXERS: Record<string, Fixer> = {
     if (!want) return undefined;
     return outsideMarkup(u.target, /(?<=\p{L})['’ʼ‘`´′](?=\p{L})/u, (m) => (m === want ? m : want));
   },
+  quotes: (u, ctx) => (ctx.settings.quotes ? styleQuotes(u.target, ctx.settings.quotes) : undefined),
+  'quotes-missing': (u, ctx) => (ctx.settings.quotes ? restoreQuotes(u.source, u.target, ctx.settings.quotes) : undefined),
   forbidden(u, ctx) {
     let text = u.target;
     for (const h of [...ctx.forbiddenMatcher.find(u.target)].sort((a, b) => b.start - a.start)) {

@@ -54,6 +54,8 @@ export function matches(mod: InstalledMod, search: string): boolean {
 
 export interface PackState {
   place: string;
+  /** What the project uses it for. A newer reference changes no text to translate. */
+  role: 'source' | 'reference';
   title: string;
   /** When the installed version was updated; undefined when the pack is not installed. */
   updated: number | undefined;
@@ -68,11 +70,13 @@ export interface PackState {
 /** The original and reference packs of a project against the installed ones. */
 export function packStates(packs: PacksConfig, taken: Record<string, number>, installed: readonly InstalledMod[]): PackState[] {
   const byPlace = new Map(installed.map((m) => [m.place, m]));
-  return [...new Set([...packs.source, ...Object.values(packs.references).flat()])].map((place) => {
+  const source = new Set(packs.source);
+  return [...new Set([...source, ...Object.values(packs.references).flat()])].map((place) => {
     const mod = byPlace.get(place);
     const had = taken[place];
     return {
       place,
+      role: source.has(place) ? 'source' : 'reference',
       title: mod?.title ?? packFileName(place),
       updated: mod?.updated,
       taken: had,
@@ -80,6 +84,16 @@ export function packStates(packs: PacksConfig, taken: Record<string, number>, in
       waiting: mod?.waiting,
     };
   });
+}
+
+/** What the user has to do about the mods: take a new original, may take new references, wait for Steam, or nothing. */
+export type ModAdvice = 'source' | 'reference' | 'waiting' | 'check' | 'none';
+export function modAdvice(states: readonly PackState[]): ModAdvice {
+  if (states.some((s) => s.newer && s.role === 'source')) return 'source';
+  if (states.some((s) => s.waiting !== undefined && s.role === 'source')) return 'waiting';
+  if (states.some((s) => s.newer)) return 'reference';
+  if (states.some((s) => s.updated !== undefined && s.taken === undefined)) return 'check';
+  return 'none';
 }
 
 /** What to remember after the project took the installed version of its packs. */

@@ -205,7 +205,7 @@ DeepL runs only when the user starts it, only on rows still untranslated after a
 4. **Budget gate:** caps per run, per day and per project. A cap is a hard stop. Every run needs confirmation.
 5. **Request:** `tag_handling=xml` so masked tags are not billed, whitespace trimmed (whitespace is billed), batches with backoff, split on `||`. A quota error (456) stops the run and leaves it resumable.
 6. **Cache** every response by hash of provider, language pair, text and glossary version. Never pay twice for the same text.
-7. **Output** goes to `mt.deepl` only. The user accepts it into `target`, by keyboard or in bulk.
+7. **Output** goes to `mt.deepl` only. The user accepts it into `target`, by keyboard, in bulk, or all waiting drafts at once from the DeepL page. A row whose draft waits is left out of the next run unless the user ticks otherwise: from another input language it would be billed again.
 8. **Ledger:** append-only log of time, rows, estimated and reported billed characters.
 
 **Constraints to design around**
@@ -219,21 +219,23 @@ DeepL runs only when the user starts it, only on rows still untranslated after a
 
 ## 8. Editor UX
 
-Two views over one data model: Files for per-file work, Global queue for cross-file tasks.
+Two views over one data model: Files for per-file work, All rows for cross-file tasks (called the Global queue in older notes).
 
 **Views**
 
 - **Files** (default): file list with progress, then the grid for the chosen file.
-- **Global queue:** rows from all files filtered by status or flag, grouped by identical source. Includes full-text search across the project.
+- **All rows** (the global queue): rows from all files filtered by status or flag, in one list with the same buttons, menu and keys as every other table of rows. Rows with the same original stand next to each other. A switch groups them by identical source instead: the rows of the chosen group are then a table below, with a height the user can change. Includes full-text search across the project.
 
 **Grid columns** (toggleable): key (collapsed), source, references, bases, machine drafts, target, status chip, flags. When the target is empty it shows the source as grey ghost text, which is what will ship.
 
 **Editing**
 
-- Group edit: an edit applies to every key in the group, with a per-key split for context-dependent cases.
+- **Group edit:** after an edit, a review, keep-as-is or a draft taken, the other rows with exactly the same original are offered the same in one click (Ctrl+Shift+Enter), without a dialog. Rows without a translation, or with the one the changed row had, are chosen; rows translated differently are listed but not chosen. One undo step.
+- **Rows that need no translation** (keep-as-is, placeholders, empty) have their own status label and are not in the untranslated filter or file list. The progress counts only rows that need a translation; the rows kept as is are counted apart, in the header, in the file list and on the translate step.
+- **Back to the original** (a button in the row, the editor and the row menu, Shift+F9) takes the translation out and marks the row keep-as-is in one undoable step.
 - Masked tags appear as chips that cannot be deleted by accident.
 - Length gauge against the source, in characters or display width per language.
-- Glossary hits highlighted. Side panel with fuzzy matches, other bases and machine drafts.
+- Glossary hits highlighted. The Glossary view adds, changes and deletes terms; each change is written to `glossary.tsv` at once, and the other lines of the file stay as they are. A term can also be added from the row menu and from the editor, with the selected words filled in. Side panel with fuzzy matches, other bases and machine drafts.
 - Autosave to work files. Undo and redo per file.
 - **Find and replace across the project** (M2c, M2d). It searches the target text of all files or of a filtered set. Matching is by whole word with Unicode-aware boundaries, so any script works, and the replacement keeps the case (`Chief` to `Warlord`, `chief` to `warlord`, `CHIEF` to `WARLORD`). Word forms are given as pairs (`chiefs` to `warlords`), and every form is found. Keys and markup (`[[...]]`, `%n`, `<...>`, `\n`) are never changed. A preview lists each hit with context and a checkbox, and applying the selection is one undoable operation. Changed rows get the flag `bulk-replace`, and a `reviewed` row becomes `edited` so the change stays visible.
 - **Word-form discovery** (M2d). The user types one word, and the app lists every distinct word in the target text that shares its stem (the word without its last characters; the length of the stem is adjustable), with counts and example contexts. The user ticks the forms that really belong to the word, types a replacement for each, and applies them in one operation with the same preview, log and undo as M2c. No dictionary and no language-specific rules are used: the user supplies the correct forms, and irregular forms that share no stem can be added by hand. Automatic inflection is not part of v1.
@@ -241,11 +243,13 @@ Two views over one data model: Files for per-file work, Global queue for cross-f
 **Navigation and layout** (M7)
 
 - **Menu bar** File, Edit, Translate, Check, View, Help. Every command is in a menu with its shortcut shown; the toolbar keeps only QA (with counts), Find and replace, DeepL and Export.
-- **Left navigation** for the views: Home, Game mods (M9: which installed mods are the original, the translation to continue and the references), Translate, Lua scripts (Translate with the Lua file list), Global queue, QA, Glossary, then Autoprepare, DeepL, Find and replace, then Export and Settings. A breadcrumb (project › view › file or filter) shows where you are. Back and Forward (Alt+Left, Alt+Right) walk the history of views and filters. Ctrl+1 to Ctrl+6 open the main views. Alt+Down and Alt+Up jump to the next or previous row with a QA finding or a flag (keep-as-is does not count), wrapping round.
+- **Left navigation** for the views: Project steps, Files (text tables and Lua scripts), All rows, Errors and advice (QA), Consistency (§9), Glossary, then Autoprepare, DeepL, Find and replace, then Game mods (M9: which installed mods are the original, the translation to continue and the references), Export and Settings. A breadcrumb (project › view › file or filter) shows where you are. Back and Forward (Alt+Left, Alt+Right) walk the history of views and filters. Ctrl+1 to Ctrl+6 open the main views. Alt+Down and Alt+Up jump to the next or previous row with a QA finding or a flag (keep-as-is does not count), wrapping round.
 - **Home** is the project's start page: a collapsible checklist of seven steps (import sources, import base, autoprepare, review suggestions, translate, QA, export). Each step's state (to do, done, needs attention, not needed) is computed from the project, with one button that opens the right place.
-- **File list:** a header explains it; a switch chooses **Text tables** or **Lua scripts** with counts; by default only files that need work are listed, with translated/total; a filter (Needs work, Has flags, All files), a search, and empty files (0/0) only on request.
-- **Columns:** one column set is shared by the Translate grid, the Global queue and the QA view, so references and bases appear in all of them. Columns are shown or hidden with a Columns button or by right-clicking a header, remembered per project and per view; the target is always shown.
+- **File list:** a header explains it; a switch chooses **Text tables** or **Lua scripts** with counts; by default only files that need work are listed, with translated/total; a filter (To translate, Needs work, Has flags, All files; each with its count), a search, and empty files (0/0) only on request.
+- **Columns:** one column set is shared by Files, All rows and Errors and advice, so references and bases appear in all of them. Columns are shown or hidden with a Columns button or by right-clicking a header, remembered per project and per view; the target is always shown.
 - **QA view:** every row with a finding, filtered by errors, warnings or one rule. Hovering the QA cell shows the rule, severity, explanation and the safe fix, if there is one.
+- **Previews** of a change to several rows (matching rows, safe fixes, find and replace) show the original of each row above its old and new translation.
+- **Mod updates:** Home first says whether the user has to do anything. Only a new version of the original asks for action; a new reference is optional and changes only the hints.
 - **Safe fixes:** right-click a row for Fix this row, or fix every finding of one rule in the selection or in the file or list. Bulk fixes always show a preview with the count first. Each fix action is one undoable step (Edit → Undo last fix, Ctrl+Alt+Z). Only rules with a mechanical fix that is checked to change nothing else offer one: spaces at the ends, double spaces, ellipsis, dash, apostrophe, the exact listed form of a forbidden word, and Latin look-alike letters in Cyrillic words.
 
 **Editing, help and upkeep** (M8)
@@ -254,7 +258,7 @@ Two views over one data model: Files for per-file work, Global queue for cross-f
 - **Wrap text:** per column in the column menu, or for all columns; remembered per project and view. Rows grow to fit; heights are measured only for rows on screen.
 - **Cell editor:** the translation opens in a popup under the cell with the original and every reference that has text above the box. Enter saves and moves on, Ctrl+Enter also marks the row reviewed, Shift+Enter starts a new line, Esc or a click outside cancels. Cancel is left of Save. The same editor serves text tables and Lua scripts. It shows the row's key and file, and what changed in the original when the previous text is known. Buttons put the original or a reference in the box, and apply the row's safe fixes to it; nothing is written before Save.
 - **Places of problems:** the grid, its tooltips, the diff view and the cell editor mark where a finding sits: missing codes in the original, extra or wrong ones in the translation. In the editor the marks follow the typing, and hovering a mark or the legend says what is wrong.
-- **Row menu** (right click): copy cell, row(s) as tab-separated text, key, original or a reference; paste the original or a reference into the translation (free); Translate from… (DeepL, below); the safe fixes; Mark reviewed; Reset row. Ctrl+C copies a dragged or Shift+clicked cell range, else the selected rows, else the cell. Every change to a translation, from the editor, the menu, fixes, drafts or bulk actions, is one step of a single undo list (Ctrl+Z, up to 100 steps per session).
+- **Row menu** (right click): copy cell, row(s) as tab-separated text, key, original or a reference; paste the original or a reference into the translation (free); Translate from… (DeepL, below); take the DeepL draft; the safe fixes; Mark reviewed; Keep as is; Reset row; Add to glossary. The row under the pointer has buttons for the frequent ones: ✓ (reviewed), As is, and Take at the DeepL draft. The menu, the buttons for the ticked rows and the keys are the same in every table of rows. Ctrl+C copies a dragged or Shift+clicked cell range, else the selected rows, else the cell. Every change to a translation, from the editor, the menu, fixes, drafts or bulk actions, is one step of a single undo list (Ctrl+Z, up to 100 steps per session).
 - **Translate from…:** for untranslated rows, from the row menu or a small button in an empty target cell. Input is the original or any reference the row has. It uses the DeepL module with its cache, caps and ledger; more than one row, or more than 200 billable characters, shows the cost and asks first. The result is a machine draft in the target. DeepL is never called without that click.
 - **Fix all…** (Check menu, QA view, row menu): a preview of every safe fix in the project, list or file, with a checkbox per row and per rule, counts, Select all and Select none; Apply selected is one undo step.
 - **References with no match:** a reference column is never hidden by the app. The file header lists each reference's coverage (rows with text / rows) and explains an empty one; Home shows the same per project.
@@ -266,7 +270,7 @@ Two views over one data model: Files for per-file work, Global queue for cross-f
 
 **After M8:** every row grid has a Reviewed button for the ticked rows. The translation editor can ask DeepL for its text whatever the row's status: from the source, a reference, or the text in the box (DeepL detects the language). The result only goes into the box; cache, caps, ledger and the cost question for long texts apply.
 
-**Keyboard:** Enter accepts and moves on, Ctrl+Enter takes the selected base or draft, Alt+Down jumps to the next flagged row, Ctrl+F searches.
+**Keyboard:** Enter accepts and moves on, Ctrl+Enter takes the selected base or draft, F9 marks the row reviewed and moves on, Alt+Down jumps to the next flagged row, Ctrl+F searches.
 
 **Progress:** translated versus fallback counts per file and overall.
 
@@ -291,9 +295,22 @@ QA runs only on rows whose status is not `untranslated`, and an error blocks exp
 | Forbidden word from `style.yaml` | warning, listed first |
 | Glossary term missing in target | warning |
 | A script searches the text on the screen for one of its own texts, and the translations differ (`script-text`) | warning |
+| The original has quotes and the translation has fewer or none (`quotes-missing`). The safe fix puts them back only when the whole text or line is quoted | warning |
+| The same quotes inside each other: outside the first pair of the style («…»), inside the second („…“) | warning |
 | Quote, dash, ellipsis or apostrophe style differs from `style.yaml` (dash: only when the original has a long dash) | warning |
 
 **Accepted findings.** The user can accept any finding except an empty target, from the QA panel or the row menu (one row or the selection, all rules or one). An accepted finding does not count and does not block export. It is stored in the work file as the flag `qa-ok:<rule>:<hash>`, where the hash covers what the rule found and the source text, so a changed source or a different finding asks again. Accepted findings have their own filter and can be taken back. Marking a row reviewed accepts its warnings, never its errors; for several rows the app first says how many.
+
+**Consistency.** A view of its own compares the whole translation with itself. It is free, works offline and is advice only: it never blocks export and is not part of the QA counts. It finds:
+
+- the same original with different translations, sorted into one word, different text, only case or punctuation, and places where a reference differs too (most likely on purpose);
+- another number than the original has (a number left out or written in words is not reported);
+- originals that differ only in a number while the translation is worded in another way;
+- a term (a short original of 1 to 3 words in capitals) that sentences usually translate one way, translated in another way in some of them. A reference that does not use the term either, a copy of the original, a longer name around the term and glossary terms are left out.
+
+- long texts (six words or more) whose translation is a copy of the original. The user sends them to be translated, which empties the row, or keeps them as is. Autoprepare and the TM do not use such a copy as a translation.
+
+For one original the user takes one translation for all its rows, writes another one, or says "it should be so". That decision is stored on the row as the flag `consistent-ok:<kind>:<hash>`; the hash covers the original, the translation and the finding, so a change of any of them asks again. Every action is one undo step.
 
 **Language packs.** Rules specific to a target language load as a pack. The Ukrainian pack checks apostrophe form, flags Russian-only letters (ы, э, ъ, ё) and Latin letters mixed into Cyrillic words (warnings, listed first), and applies the user's own forbidden-word list. Other languages use the universal rules or ship their own pack.
 

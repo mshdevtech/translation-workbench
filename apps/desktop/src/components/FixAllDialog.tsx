@@ -8,6 +8,7 @@ import { Rich, Tip, useI18n } from '../i18n/index.tsx';
 import { useStore } from '../store.ts';
 import { trapFocus } from './ConfirmDialog.tsx';
 import { shortName } from './FileList.tsx';
+import { OriginalLine } from './cells.tsx';
 import { SpacesShown } from './RowMenu.tsx';
 
 const SHOWN = 400;
@@ -140,6 +141,7 @@ export function FixAllDialog({ rows, scope, onClose }: { rows: readonly Unit[]; 
                       <span className="break-all font-mono">{p.unit.key}</span>
                       <span className="text-slate-600">{p.rules.map((r) => t(`qa.rule.${r}`)).join(', ')}</span>
                     </p>
+                    <OriginalLine text={p.unit.source} />
                     <p className="text-rose-700 line-through decoration-rose-300">
                       <SpacesShown text={p.unit.target} />
                     </p>

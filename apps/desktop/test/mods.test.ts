@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ScannedMod } from '@tw/core';
-import { choose, fromPacks, matches, packStates, takenDates, toPacks } from '../src/logic/mods.ts';
+import { choose, fromPacks, matches, modAdvice, packStates, takenDates, toPacks } from '../src/logic/mods.ts';
 import { parseState, serializeState } from '../src/logic/projectState.ts';
 
 const mod = (place: string, title: string, more: Partial<ScannedMod> = {}): ScannedMod => ({
@@ -45,6 +45,17 @@ describe('updated mods', () => {
     const now = packStates(packs, taken, [mod(A, 'Base', { updated: 200 }), mod(B, 'Scripts', { waiting: 300 }), mod(R, 'Ru')]);
     expect(now.map((s) => [s.title, s.newer, s.waiting])).toEqual([['Base', true, undefined], ['Scripts', false, 300], ['Ru', false, undefined]]);
     expect(packStates(packs, taken, [])[0]).toMatchObject({ title: '1212base.pack', updated: undefined, newer: false });
+  });
+
+  it('says what the user has to do: only a new original needs action', () => {
+    const packs = { source: [A, B], references: { ru: [R] } };
+    const taken = { [A]: 100, [B]: 100, [R]: 100 };
+    const advice = (a: Partial<ScannedMod>, r: Partial<ScannedMod>, had: Record<string, number> = taken) => modAdvice(packStates(packs, had, [mod(A, 'Base', a), mod(B, 'Scripts'), mod(R, 'Ru', r)]));
+    expect(advice({}, {})).toBe('none');
+    expect(advice({}, { updated: 200 })).toBe('reference');
+    expect(advice({ updated: 200 }, { updated: 200 })).toBe('source');
+    expect(advice({ waiting: 300 }, { updated: 200 })).toBe('waiting');
+    expect(advice({}, {}, {})).toBe('check');
   });
 
   it('remembers the dates in the project state', () => {

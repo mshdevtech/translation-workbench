@@ -80,7 +80,7 @@ describe('catalogs', () => {
   // Keys built at run time (t(`status.${s}`)) are not seen by the literal-key check; list them here.
   it('has the keys the UI builds from codes', () => {
     const keys = [
-      ...STATUSES.flatMap((s) => [`status.${s}`, `help.status.${s}`]),
+      ...[...STATUSES, 'kept', 'skipped'].flatMap((s) => [`status.${s}`, `help.status.${s}`]),
       ...Object.keys(FILTERS).filter((f) => !(STATUSES as readonly string[]).includes(f)).flatMap((f) => [`filter.${f}`, `help.filter.${f}`]),
       ...QA_FILTERS.map((f) => `filter.${f}`),
       ...['error', 'warning'].flatMap((x) => [`qa.severity.${x}`, `help.qa.severity.${x}`]),
@@ -98,7 +98,7 @@ describe('catalogs', () => {
       ...['fill-source', 'keep-empty', 'fill-reference'].map((p) => `newProject.policy.${p}`),
       ...['source', 'reference', 'base', 'version'].map((p) => `newProject.step.${p}`),
       ...['keychain', 'env', 'project'].map((s) => `settings.deepl.source.${s}`),
-      ...[...VIEWS, 'lua'].flatMap((v) => [`nav.${v}`, `help.nav.${v}`]),
+      ...VIEWS.flatMap((v) => [`nav.${v}`, `help.nav.${v}`]),
       ...['nextFlagged', 'prevFlagged'].flatMap((c) => [`menu.check.${c}`, `help.menu.check.${c}`]),
       ...MENUS.flatMap((m) => [`menu.${m}`, `help.menu.${m}`]),
       ...FILE_KINDS.flatMap((k) => [`files.kind.${k}`, `help.files.kind.${k}`]),
@@ -109,10 +109,12 @@ describe('catalogs', () => {
       ...['open', 'file', 'edit', 'reuse', 'deepl', 'check', 'review', 'export'].flatMap((s) => [`guide.step.${s}.title`, `guide.step.${s}.text`]),
       ...['doubleClick', 'enter', 'ctrlEnter', 'ctrlF', 'ctrlZ', 'hover'].map((k) => `guide.key.${k}`),
       ...['at', 'kind', 'pairs', 'rows', 'sent', 'cached', 'estimated', 'billed', 'stopped'].flatMap((c) => [`deepl.col.${c}`, `help.deepl.col.${c}`]),
-      ...['edit', 'status', 'paste', 'fix', 'draft', 'reset', 'accept', 'keep', 'suggestion', 'mt', 'qaOk'].map((k) => `undo.kind.${k}`),
+      ...['edit', 'status', 'paste', 'fix', 'draft', 'reset', 'accept', 'keep', 'suggestion', 'mt', 'qaOk', 'similar'].map((k) => `undo.kind.${k}`),
       ...['project', 'list', 'file'].map((s) => `fixAll.title.${s}`),
+      ...['fix', 'similar'].map((k) => `${k}.done`),
+      ...['source', 'target', 'note'].flatMap((c) => [`glossaryView.col.${c}`, `help.glossaryView.col.${c}`]),
       ...['done', 'skip'].map((m) => `step.marked.${m}`),
-      ...['emDash', 'enDash', 'guillemets', 'lowQuotes', 'apostrophe', 'ellipsis', 'nbsp'].flatMap((c) => [`editor.char.${c}`, `help.editor.char.${c}`]),
+      ...['emDash', 'enDash', 'guillemets', 'lowQuotes', 'apostrophe', 'ellipsis', 'bar', 'nbsp'].flatMap((c) => [`editor.char.${c}`, `help.editor.char.${c}`]),
       ...['caches', 'deepl', 'state', 'work'].flatMap((p) => [`reset.part.${p}`, `help.reset.part.${p}`]),
     ];
     expect(keys.filter((k) => !(k in en))).toEqual([]);

@@ -56,6 +56,44 @@ export function parseGlossary(text: string): GlossaryEntry[] {
   return entries;
 }
 
+/** One change to the list: a new term, new text for the term on a line, or its removal. */
+export type GlossaryEdit = { line?: number | undefined; entry: { source: string; target: string; note: string } } | { remove: number };
+
+const HEADER = 'source\ttarget\tnote';
+const oneLine = (s: string) => s.replace(/\s+/gu, ' ').trim();
+
+/**
+ * glossary.tsv with one change. Every other line stays as it is, with its comments, extra columns
+ * and column order. The result is checked, so an empty or repeated term is refused, not written.
+ */
+export function editGlossary(text: string, edit: GlossaryEdit): string {
+  const nl = text.includes('\r\n') ? '\r\n' : '\n';
+  const lines = text.split(/\r?\n/);
+  while (lines.length > 0 && lines.at(-1)!.trim() === '') lines.pop();
+  let head = lines.findIndex((l) => l.replace(/^\uFEFF/, '').trim() !== '' && !l.startsWith('#'));
+  if (head < 0) {
+    head = lines.length;
+    lines.push(HEADER);
+  }
+  if ('remove' in edit) lines.splice(edit.remove - 1, 1);
+  else {
+    const e = { source: oneLine(edit.entry.source), target: oneLine(edit.entry.target), note: oneLine(edit.entry.note) };
+    if (e.source.startsWith('#')) throw new FormatError('glossary.comment', {}, 'a term cannot start with #');
+    let names = lines[head]!.replace(/^\uFEFF/, '').split('\t').map((c) => c.trim().toLowerCase());
+    if (!names.includes('note') && e.note !== '') {
+      lines[head] += '\tnote';
+      names = [...names, 'note'];
+    }
+    const cells = edit.line === undefined ? [] : lines[edit.line - 1]!.split('\t');
+    const row = names.map((n, i) => (n === 'source' || n === 'target' || n === 'note' ? e[n] : (cells[i] ?? ''))).join('\t');
+    if (edit.line === undefined) lines.push(row);
+    else lines[edit.line - 1] = row;
+  }
+  const out = lines.join(nl) + nl;
+  parseGlossary(out);
+  return out;
+}
+
 export interface GlossaryHit {
   start: number;
   end: number;

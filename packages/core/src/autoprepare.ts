@@ -13,6 +13,7 @@
 // Rows are processed per group of identical normalized source (step 4): one lookup per group.
 // Glossary checks (step 8) are M4.
 import { billableChars, normalizeForMatch } from './mask.ts';
+import { isLongCopy } from './copies.ts';
 import type { Unit } from './model.ts';
 import type { ProjectFs } from './fs.ts';
 import { sourceHash } from './hash.ts';
@@ -37,6 +38,25 @@ export function skipReason(unit: Pick<Unit, 'source' | 'flags'>): SkipReason | u
   for (const [a, b] of protectedSpans(unit.source).reverse()) text = text.slice(0, a) + ' ' + text.slice(b);
   if (!/\p{L}/u.test(text)) return 'no-words';
   return undefined;
+}
+
+/** A row a person or DeepL still has to translate: empty, and not one of those above. */
+export const needsTranslation = (unit: Pick<Unit, 'source' | 'flags' | 'status'>): boolean => unit.status === 'untranslated' && skipReason(unit) === undefined;
+
+/** What a row is to the project's progress. A copy of the original on a skipped row is no translation. */
+export type RowState = 'translated' | 'waiting' | 'kept' | 'skipped';
+export function rowState(unit: Pick<Unit, 'source' | 'flags' | 'status' | 'target'>): RowState {
+  const original = unit.target === '' || unit.target.trim() === unit.source.trim();
+  if (original && unit.flags.includes('keep-as-is')) return 'kept';
+  if (original && skipReason(unit) !== undefined) return 'skipped';
+  return unit.status === 'untranslated' ? 'waiting' : 'translated';
+}
+
+/** Rows per state: "translated" of "translated and waiting" is the progress, the rest is shown apart. */
+export function progressCounts(units: readonly Unit[]): Record<RowState, number> {
+  const out: Record<RowState, number> = { translated: 0, waiting: 0, kept: 0, skipped: 0 };
+  for (const u of units) out[rowState(u)]++;
+  return out;
 }
 
 export interface FileReport {
@@ -137,8 +157,8 @@ export function planAutoprepare(project: Project, options: AutoprepareOptions = 
     for (const { file, unit: u } of members) {
       if (u.target !== '' || u.status !== 'untranslated') continue;
       const r = reports.get(file)!;
-      // 1. Bases, in priority order.
-      const texts = config.bases.map((b) => ({ name: b.name, text: u.bases[b.name] })).filter((x): x is { name: string; text: string } => !!x.text);
+      // 1. Bases, in priority order. A long text the base left in the original is not a translation.
+      const texts = config.bases.map((b) => ({ name: b.name, text: u.bases[b.name] })).filter((x): x is { name: string; text: string } => !!x.text && !isLongCopy(u.source, x.text));
       if (texts.length > 0) {
         const best = texts[0]!;
         const disagree = new Set(texts.map((x) => x.text)).size > 1;

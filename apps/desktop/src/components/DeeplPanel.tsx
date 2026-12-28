@@ -1,11 +1,12 @@
 // DeepL (§7, M5): a dry run first (no cost), then a sample of 20 rows or a full run, each
 // confirmed. Caps per run, per day and per project are hard stops; drafts go to mt.deepl only and
 // are taken into targets from the grid. The ledger lists every run with estimated and billed
-// characters.
-import { type CoreMessage, type DeeplPlan, type DeeplRunResult, type LedgerEntry, messageOf, type Project, readLedger, SAMPLE_ROWS } from '@tw/core';
-import { useCallback, useEffect, useState } from 'react';
+// characters. Above it: the drafts that wait, with one button to take them all.
+import { type CoreMessage, type DeeplPlan, type DeeplRunResult, type LedgerEntry, messageOf, needsTranslation, type Project, readLedger, SAMPLE_ROWS } from '@tw/core';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { PanelHelp, Rich, Tip, useI18n } from '../i18n/index.tsx';
 import { useStore } from '../store.ts';
+import { useUi } from '../ui.ts';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
 import { shortName } from './FileList.tsx';
 
@@ -24,10 +25,18 @@ const LEDGER_COLUMNS = ['at', 'kind', 'pairs', 'rows', 'sent', 'cached', 'estima
 
 export function DeeplPanel({ project, currentFile, onClose }: { project: Project; currentFile: string | undefined; onClose: () => void }) {
   const { t, n, m, date } = useI18n();
-  const { planDeepl, runDeepl, fs } = useStore();
+  const { planDeepl, runDeepl, fs, version, acceptDrafts } = useStore();
+  const go = useUi((s) => s.go);
+  const [taken, setTaken] = useState(0);
+  const waiting = useMemo(() => {
+    const units = project.files.flatMap((f) => f.units).filter((u) => needsTranslation(u) && !!u.mt.deepl);
+    return { units, files: new Set(units.map((u) => u.file)).size };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project, version]);
   const settings = project.config.deeplSettings;
   const [input, setInput] = useState(settings.input);
   const [fallback, setFallback] = useState(settings.fallbackToSource);
+  const [redo, setRedo] = useState(false);
   const [scope, setScope] = useState<'project' | 'file'>('project');
   const [plan, setPlan] = useState<DeeplPlan | undefined>();
   const [busy, setBusy] = useState<'plan' | 'run' | undefined>();
@@ -41,10 +50,11 @@ export function DeeplPanel({ project, currentFile, onClose }: { project: Project
     (sample?: number) => ({
       input,
       fallbackToSource: fallback,
+      skipDrafted: !redo,
       ...(scope === 'file' && currentFile ? { files: [currentFile] } : {}),
       ...(sample !== undefined ? { sample } : {}),
     }),
-    [input, fallback, scope, currentFile],
+    [input, fallback, redo, scope, currentFile],
   );
 
   const refreshLedger = useCallback(async () => {
@@ -96,7 +106,30 @@ export function DeeplPanel({ project, currentFile, onClose }: { project: Project
 
   const r = plan?.report;
   const remaining = r?.usage ? r.usage.limit - r.usage.count : undefined;
-  const blocked = !r || r.unsupported.length > 0 || r.rows === 0;
+  // Rows that all have their draft: another run would change nothing.
+  const nothingNew = !!r && r.texts === 0 && r.newRows === 0;
+  const blocked = !r || r.unsupported.length > 0 || r.rows === 0 || nothingNew;
+  const files = useMemo(() => {
+    const by = new Map<string, { rows: number; fresh: number }>();
+    for (const { file, unit } of plan?.rows ?? []) {
+      const f = by.get(file) ?? { rows: 0, fresh: 0 };
+      f.rows++;
+      if (!unit.mt.deepl) f.fresh++;
+      by.set(file, f);
+    }
+    return [...by].sort((a, b) => b[1].rows - a[1].rows);
+  }, [plan]);
+  // Empty rows that no run takes: kept as they are, placeholders, no text.
+  const notNeeded = useMemo(
+    () => project.files.filter((f) => scope === 'project' || f.path === currentFile).reduce((sum, f) => sum + f.units.filter((u) => u.status === 'untranslated' && !needsTranslation(u)).length, 0),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [project, version, scope, currentFile],
+  );
+  const takeAll = () => {
+    setTaken(acceptDrafts(waiting.units.map((unit) => ({ file: unit.file, unit }))));
+    setResult(undefined);
+    void estimate();
+  };
   const inputs = [{ id: 'source', label: t('deepl.input.source', { lang: project.config.languages.source }) }, ...project.config.languages.reference.map((x) => ({ id: x.id, label: t('deepl.input.reference', { id: x.id, lang: x.lang }) }))];
 
   return (
@@ -114,6 +147,28 @@ export function DeeplPanel({ project, currentFile, onClose }: { project: Project
         </span>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3 text-sm">
+        {waiting.units.length > 0 && (
+          <section aria-label={t('deepl.waitingLabel')} className="mb-4 flex flex-wrap items-center gap-3 rounded-lg bg-violet-50 px-3 py-2 text-violet-950 ring-1 ring-violet-200">
+            <p className="min-w-64 flex-1">
+              <Rich text={t('deepl.waiting', { count: waiting.units.length, files: waiting.files })} />
+            </p>
+            <Tip text={t('help.deepl.showWaiting')}>
+              <button type="button" onClick={() => go('queue', 'draft')} className="rounded-md bg-white px-3 py-1.5 text-sm font-medium text-slate-700 shadow-sm ring-1 ring-inset ring-slate-300 hover:bg-slate-50">
+                {t('deepl.showWaiting')}
+              </button>
+            </Tip>
+            <Tip text={t('help.deepl.takeAll')} align="end">
+              <button type="button" onClick={takeAll} disabled={busy !== undefined} className="rounded-md bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50">
+                {t('deepl.takeAll', { count: waiting.units.length })}
+              </button>
+            </Tip>
+          </section>
+        )}
+        {taken > 0 && waiting.units.length === 0 && (
+          <p role="status" className="mb-4 rounded-md bg-emerald-50 px-3 py-2 text-xs text-emerald-900 ring-1 ring-emerald-200">
+            {t('deepl.taken', { count: taken })}
+          </p>
+        )}
         <div className="flex flex-wrap items-end gap-4">
           <label className="flex flex-col gap-1 text-xs font-medium text-slate-700">
             {t('deepl.input')}
@@ -146,6 +201,14 @@ export function DeeplPanel({ project, currentFile, onClose }: { project: Project
               </label>
             </Tip>
           )}
+          {waiting.units.length > 0 && (
+            <Tip text={t('help.deepl.redo')}>
+              <label className="flex items-center gap-1.5 text-xs text-slate-700">
+                <input type="checkbox" checked={redo} onChange={(e) => setRedo(e.target.checked)} />
+                {t('deepl.redo')}
+              </label>
+            </Tip>
+          )}
           <Tip text={t('help.deepl.estimate')}>
             <button type="button" onClick={() => void estimate()} disabled={busy !== undefined} className="rounded-md bg-white px-3 py-1.5 text-sm font-medium text-slate-700 shadow-sm ring-1 ring-inset ring-slate-300 hover:bg-slate-50 disabled:opacity-50">
               {busy === 'plan' ? t('deepl.estimating') : t('deepl.estimate')}
@@ -173,6 +236,16 @@ export function DeeplPanel({ project, currentFile, onClose }: { project: Project
             <Rich text={t('deepl.result', { count: result.rows, sent: result.sent, cached: result.cached, estimated: result.estimated, billed: result.billed })} />
             {result.stopped && <> {t(`deepl.stopped.${result.stopped}`, { left: result.left })}</>}
             {result.error && <> {m(result.error)}</>}
+            {result.stopped && !blocked && (
+              <>
+                {' '}
+                <Tip text={t('help.deepl.run')}>
+                  <button type="button" onClick={() => void ask(false)} disabled={busy !== undefined} className="font-medium underline disabled:opacity-50">
+                    {t('deepl.continue')}
+                  </button>
+                </Tip>
+              </>
+            )}
           </p>
         )}
 
@@ -184,7 +257,20 @@ export function DeeplPanel({ project, currentFile, onClose }: { project: Project
                 {t('deepl.unsupported', { languages: r.unsupported.join(', ') })}
               </p>
             )}
-            <div className="mt-1 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+            <p className={`mt-1 text-sm ${r.limitedBy ? 'rounded-md bg-amber-50 px-3 py-2 text-amber-900 ring-1 ring-amber-200' : 'text-slate-800'}`}>
+              <Rich
+                text={
+                  r.rows === 0 && r.drafted === 0
+                    ? t('deepl.sum.none')
+                    : nothingNew
+                      ? t('deepl.sum.allDrafted', { count: r.rows + r.drafted })
+                      : r.limitedBy
+                        ? t('deepl.sum.part', { count: r.rows, fits: r.fits, why: t(`deepl.reason.${r.limitedBy}`), allowance: r.allowance, billable: r.billable })
+                        : t('deepl.sum.all', { count: r.rows, files: files.length, billable: r.billable })
+                }
+              />
+            </p>
+            <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
               <Stat label={t('deepl.stat.rows')} value={n(r.rows)} help={t('help.deepl.stat.rows')} />
               <Stat label={t('deepl.stat.texts')} value={n(r.texts)} help={t('help.deepl.stat.texts')} />
               <Stat label={t('deepl.stat.cached')} value={n(r.cachedTexts)} help={t('help.deepl.stat.cached')} />
@@ -193,22 +279,49 @@ export function DeeplPanel({ project, currentFile, onClose }: { project: Project
               <Stat label={t('deepl.stat.allowance')} value={n(r.allowance)} help={t('help.deepl.stat.allowance')} />
             </div>
             <ul className="mt-2 space-y-0.5 text-xs text-slate-600">
-              <li>{t('deepl.byLanguage', { list: Object.entries(r.byLanguage).map(([l, c]) => `${l}: ${n(c)}`).join(', ') || '—' })}</li>
+              {r.rows > 0 && <li>{t('deepl.byLanguage', { list: Object.entries(r.byLanguage).map(([l, c]) => `${l}: ${n(c)}`).join(', ') || '—' })}</li>}
               <li>
                 {t('deepl.glossaries', {
                   list: Object.entries(plan!.glossaries).map(([l, g]) => `${l}: ${g ? g.name : t('deepl.noGlossary')}`).join(', '),
                 })}
               </li>
-              {remaining !== undefined && remaining > 0 && (
+              {remaining !== undefined && remaining > 0 && r.rows > 0 && (
                 <li>
                   {t('deepl.share', { share: pct(r.billable / remaining), coverage: r.projectBillable === 0 ? pct(1) : pct(Math.min(1, remaining / r.projectBillable)), total: r.projectBillable })}
                 </li>
               )}
               <li>{t('deepl.spent', { day: r.spent.day, dayCap: r.caps.day, project: r.spent.project, projectCap: r.caps.project, run: r.caps.run })}</li>
+              {r.drafted > 0 && !nothingNew && <li>{t('deepl.drafted', { count: r.drafted })}</li>}
               {r.noInput > 0 && <li>{t('deepl.noInput', { count: r.noInput })}</li>}
-              {r.tmExact > 0 && <li>{t('deepl.tmExact', { count: r.tmExact })}</li>}
-              {r.limitedBy && <li className="font-medium text-amber-800">{t(`deepl.limitedBy.${r.limitedBy}`, { allowance: r.allowance })}</li>}
+              {r.tmExact > 0 && (
+                <li>
+                  {t('deepl.tmExact', { count: r.tmExact })}{' '}
+                  <Tip text={t('help.header.autoprepare')}>
+                    <button type="button" onClick={() => go('prepare')} className="underline">
+                      {t('nav.prepare')}
+                    </button>
+                  </Tip>
+                </li>
+              )}
+              {notNeeded > 0 && <li>{t('deepl.notNeeded', { count: notNeeded })}</li>}
             </ul>
+            {files.length > 0 && (
+              <div className="mt-3">
+                <h4 className="flex items-center gap-1.5 text-xs font-medium text-slate-600">
+                  {t('deepl.files', { count: files.length })}
+                  <PanelHelp text={t('help.deepl.files')} label={t('common.whatIsThis')} />
+                </h4>
+                <ul className="mt-1 max-h-52 divide-y divide-slate-100 overflow-y-auto bg-white text-xs ring-1 ring-slate-200">
+                  {files.map(([path, f]) => (
+                    <li key={path} className="flex gap-3 px-2 py-1">
+                      <span className="min-w-0 flex-1 truncate">{shortName(path).name}</span>
+                      {f.fresh < f.rows && <span className="text-violet-800">{t('deepl.fileDrafts', { count: f.rows - f.fresh })}</span>}
+                      <span className="w-24 text-right tabular-nums">{t('deepl.fileRows', { count: f.rows })}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </section>
         )}
 

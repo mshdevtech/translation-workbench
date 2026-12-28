@@ -5,6 +5,68 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 
 ---
 
+## 2026-12-28 · Kept as is: one meaning everywhere, counted apart
+
+**Status: decided** (owner's request).
+
+- **"Keep as is" always means the game shows the original.** Before, the mark on a translated row left the translation in place, against its own help text. Now it takes the translation out, also as a quick button beside ✓, with Shift+F9. Several translations at once ask first; one says what it did, with Undo.
+- **Progress = translated of the rows that need a translation.** Rows kept as is and rows with nothing to translate counted as done, which made the number look like translated text. They are now apart. About 3,700 rows of the owner's project that carry the mark and a copy of the original showed as "Inherited" and now show as kept; no stored data changes.
+- **Export writes the original for a kept row** whatever the project's rule for empty rows is: the user decided about this row.
+- Kept rows have no QA findings, and an accepted consistency difference no longer makes a file "need work".
+
+## 2026-12-28 · Long texts still in the original
+
+**Status: decided** (the owner asked for the list).
+
+- A list in Consistency, with a button on step 5 of the checklist while it is not empty. Only texts of six words or more: shorter copies are mostly names, and QA lists them.
+- **"To translate" empties the row** instead of adding a new status: every existing way to translate (editor, DeepL, step 5) then works on it. With the default rule for empty rows the exported text stays the same.
+- **Autoprepare and the TM skip such copies,** or the next run would fill the row again with the same English text from the old translation.
+- **Links to a row** open its file whatever the file list showed: before, a row of a Lua script opened the first text table, and in a large file the jump could come before the rows were there. The row flashes, the open file is always in the list, and Back returns to the same card.
+
+## 2026-12-28 · Consistency; clearer mod updates
+
+**Status: decided** (owner approved the three steps; sections 8 and 9 follow, sections 3 to 5 unchanged).
+
+- **A view of its own, not QA rules.** A QA rule looks at one row; these compare rows. They would also add thousands of warnings to a list that already has many.
+- **References decide what is likely a mistake.** In the owner's project 1,901 originals have several translations; for 859 of them the Russian reference differs as well ("Handgunners" of different nations), so those are in a list of their own, last. For terms inside sentences the same test, together with leaving copies of the original out, brought about 1,900 findings down to 87.
+- **Cards for one original, the usual grid for single rows.** The owner disliked picking a group to see its row, so every original is settled on one page.
+- **"It should be so"** marks the rarer translations and leaves the most frequent one as the measure, so a new, third translation is found again.
+- **Speed:** the first comparison of 94,600 rows takes about a second; after an edit only the changed sets are compared again (about 12 ms).
+- **Mod updates** said only dates. Now the message starts with what to do, and a new reference alone is no longer yellow.
+- **Finding:** 1,074 long texts in the owner's project, mostly historical unit descriptions, are copies of the English original from the earlier translation. They count as translated; the rule "same as the original" lists them.
+
+## 2026-12-23 · All rows as one list; the original in every preview
+
+**Status: decided** (owner's request after trying the test build; section 8 follows).
+
+- **All rows is one list by default.** Most groups had a single row, so each row took a click on its group first. Rows with the same original still stand next to each other, and "Group the same originals" brings the two tables back; the choice is remembered per project.
+- **Previews show the original** of each row: matching rows, safe fixes, find and replace, and the examples of word forms. An old and a new translation alone do not say which one is right.
+
+## 2026-12-23 · Fewer clicks: row buttons, F9, terms from a row
+
+**Status: decided** (owner chose items 1 to 5 of the proposals; section 8 follows).
+
+- **Buttons in the row under the pointer:** ✓ (reviewed) and As is in the translation, Take at the DeepL draft itself, so an empty translation can still be double-clicked. Only buttons that would change the row are shown.
+- **F9** marks the focused row reviewed and moves on. Ctrl+Enter already takes the draft in the grid, and one key for both could replace a translation by mistake.
+- **The file filter "To translate"** opens files with only their untranslated rows; leaving it shows all rows again.
+- **Errors and advice** opens with the advice when there are no errors.
+- **Fix the safe ones** in Project steps opens the same preview as Fix all; nothing is written before Apply.
+- **A term from a row or the editor** goes through the same check as the Glossary view. In the editor the form is part of the editor, so the text in the box is kept.
+- **Finding:** AG Grid applies its filters again whenever it gets new filter functions, and that closes an open editor. The functions are now the same at every render, and a refresh waits until the editor closes.
+
+## 2026-12-23 · Daily work: same rows, drafts, quotes, glossary, names
+
+**Status: decided** (owner approved the list of nine changes; section 7 step 7 and sections 8 and 9 follow).
+
+- **Same original, same decision.** Only an identical original counts, not a similar one, so the offer is never a guess. It lies over the page: a table that moves after every edit makes the next click miss. In the owner's project 17,571 originals repeat, and 1,944 of them have different translations; those rows are listed but never chosen by themselves.
+- **Rows with a waiting draft are not sent again.** The owner had 689 rows with paid drafts from Russian. With English chosen, the next run would have billed about 24,700 characters for the same rows. The DeepL page now leaves them out, unless a box is ticked. The command line is unchanged.
+- **Drafts stay drafts.** A run still does not write into translations; "Take all drafts" does, in one undoable step, with the status Machine draft.
+- **The estimate says how many rows fit** under the caps, counted with the same batches the run uses.
+- **Keep-as-is** rows, placeholders and empty rows count as done everywhere. `n` is not recognised as a placeholder by itself (owner's choice).
+- **Quotes.** Marks are paired first; a text whose marks do not pair is reported, never changed. The missing ones are restored only around a whole text or line, because inside a sentence nobody but the translator knows the place. In the owner's project 2,058 rows lost quotes, and 1,827 can be fixed safely.
+- **Glossary editing** changes one line of `glossary.tsv` and keeps comments and other columns. If the file was changed outside the app, the change is refused and the list is read again.
+- **Names.** Home, Translate, Global queue and QA became Project steps, Files, All rows, Errors and advice. "Lua scripts" left the navigation: the switch in Files does the same.
+
 ## 2026-12-23 · M9 step 4: install into the game; texts a script searches for
 
 **Status: decided** (owner asked for both in the 0.4.0 release).

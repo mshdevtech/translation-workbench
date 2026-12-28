@@ -6,7 +6,7 @@ import type { GridApi } from 'ag-grid-community';
 import { useDeferredValue, useMemo, useRef, useState } from 'react';
 import { PanelHelp, Tip, useI18n } from '../i18n/index.tsx';
 import { useStore } from '../store.ts';
-import { useUnitGrid } from './UnitGrid.tsx';
+import { useFindBox, useUnitGrid } from './UnitGrid.tsx';
 
 /** qa-error, qa-language (wrong letters and words), qa-warning, qa-accepted (findings the user accepted), or rule:<id>. */
 export const QA_FILTERS = ['qa-error', 'qa-language', 'qa-warning', 'qa-accepted'] as const;
@@ -30,6 +30,8 @@ export function QaView({
   const [search, setSearch] = useState('');
   const query = useDeferredValue(search);
   const apiRef = useRef<GridApi<Unit> | null>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  useFindBox(searchRef);
 
   const rows = useMemo(() => {
     if (!qa) return [];
@@ -72,6 +74,7 @@ export function QaView({
     rows,
     config: project.config,
     withFile: true,
+    hasDrafts: project.files.some((f) => f.units.some((u) => u.mt.deepl)),
     apiRef,
     scopeName: 'list',
     scopeRows: () => {
@@ -95,6 +98,7 @@ export function QaView({
         <PanelHelp text={t('help.qaView.panel')} label={t('common.whatIsThis')} />
         <Tip text={t('help.qaView.search')}>
           <input
+            ref={searchRef}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder={t('qaView.searchPlaceholder')}
@@ -124,19 +128,10 @@ export function QaView({
           </Tip>
         </label>
         <span className="text-xs text-slate-500" role="status">
-          {t('qaView.summary', { count: n(rows.length) })}
+          {t('qaView.summary', { count: rows.length })}
         </span>
         <span className="ml-auto flex items-center gap-2">
-          {unitGrid.reviewButton}
-          <Tip text={t('help.fixAll.open')}>
-            <button
-              type="button"
-              onClick={() => onFixAll(unitGrid.shownRows())}
-              className="rounded-md bg-white px-2 py-1 text-xs font-medium text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50"
-            >
-              {t('fixAll.button')}
-            </button>
-          </Tip>
+          {unitGrid.bulkButtons}
           {unitGrid.columnsButton}
         </span>
       </div>
