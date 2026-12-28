@@ -5,6 +5,14 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 
 ---
 
+## 2026-12-28 · Find and replace marks the word in the original and the references
+
+**Status: decided** (owner's request).
+
+- **No dictionary and no service.** A word of the original counts as the counterpart when it is in the same rows as the replaced word and rarely elsewhere; for words seen in a few rows, mostly names, words that sound alike count too. Checked on 18 words of the owner's project: names and common nouns are found in nearly all rows that have them. It is a guess for the eye only: it changes nothing, and with no likely word nothing is marked.
+- The list appears first and the marks follow, a few rows at a time: the first count of 94,600 rows takes about half a second for each language.
+- A long text shows the part around the marked word.
+
 ## 2026-12-28 · Two names for two decisions; a quieter editor
 
 **Status: decided** (owner's request).

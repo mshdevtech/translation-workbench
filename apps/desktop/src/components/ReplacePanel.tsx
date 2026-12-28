@@ -8,6 +8,7 @@ import {
   type ApplyResult,
   CoreError,
   type CoreMessage,
+  type CounterpartPlaces,
   defaultStemLength,
   discoverForms,
   findHits,
@@ -15,6 +16,7 @@ import {
   messageOf,
   parsePairs,
   renderingCandidates,
+  samePlace,
   type Project,
   readReplaceLog,
   type ReplaceLogEntry,
@@ -35,6 +37,7 @@ import { useStore } from '../store.ts';
 import { GameText, OriginalLine, ReferenceLines, useGlossary } from './cells.tsx';
 import { shortName } from './FileList.tsx';
 import { rowId } from './UnitGrid.tsx';
+import { useCounterparts, type WordInRow } from './useCounterparts.ts';
 
 const SHOWN = 400;
 const SEARCHABLE: Status[] = STATUSES.filter((s) => s !== 'untranslated');
@@ -243,7 +246,7 @@ export function ReplacePanel({ project, currentFile, onClose }: { project: Proje
   const setRow = (i: number, patch: Partial<FormRow>) => setRows(rows!.map((r, j) => (j === i ? { ...r, ...patch } : r)));
 
   const files = hits ? new Set(hits.map((h) => h.file)).size : 0;
-  const shown = hits ? (showAll ? hits : hits.slice(0, SHOWN)) : [];
+  const shown = useMemo(() => (hits ? (showAll ? hits : hits.slice(0, SHOWN)) : []), [hits, showAll]);
   // Hits and examples name their row; the preview shows its original and references too.
   const listing = !!hits || !!rows;
   const units = useMemo(() => {
@@ -252,15 +255,43 @@ export function ReplacePanel({ project, currentFile, onClose }: { project: Proje
     return out;
   }, [project, listing]);
   const unitOf = (row: { file: string; key: string }) => units.get(rowId(row));
-  const textsAbove = (row: { file: string; key: string }) => {
+  // The words these ones stand for are marked in the original and the references. Typing a
+  // replacement changes the list of forms but not the forms, so nothing is looked up again.
+  const formKey = (rows ?? []).map((r) => r.form).join('\n');
+  const forms = useMemo(() => formKey.split('\n').filter((f) => f !== ''), [formKey]);
+  const examples = useMemo(
+    () =>
+      (rows ?? []).flatMap((r): WordInRow[] => {
+        const x = r.info?.examples[0];
+        const unit = x && units.get(rowId(x));
+        if (!x || !unit) return [];
+        const start = Math.max(0, unit.target.indexOf(x.before + x.match + x.after)) + x.before.length;
+        return [{ id: r.form, unit, word: x.match, at: start / Math.max(1, unit.target.length) }];
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [formKey, units],
+  );
+  const hitRows = useMemo(
+    () =>
+      shown.flatMap((h): WordInRow[] => {
+        const unit = units.get(rowId(h));
+        return unit ? [{ id: h.id, unit, word: h.match, at: h.start / Math.max(1, h.target.length) }] : [];
+      }),
+    [shown, units],
+  );
+  const finds = useMemo(() => pairs.map((p) => p.find), [pairs]);
+  const inExamples = useCounterparts(project, forms, examples);
+  const inHits = useCounterparts(project, finds, hitRows);
+  const textsAbove = (row: { file: string; key: string }, places: CounterpartPlaces | undefined, before: string, match: string) => {
     const unit = unitOf(row);
+    if (!unit) return null;
+    const start = Math.max(0, unit.target.indexOf(before + match)) + before.length;
+    const at = (text: string) => samePlace(unit.target, { start, end: start + match.length }, text);
     return (
-      unit && (
-        <>
-          <OriginalLine text={unit.source} />
-          <ReferenceLines refs={unit.refs} />
-        </>
-      )
+      <>
+        <OriginalLine text={unit.source} place={{ marks: places?.source ?? [], at: at(unit.source) }} />
+        <ReferenceLines refs={unit.refs} place={(id, text) => ({ marks: places?.refs[id] ?? [], at: at(text) })} />
+      </>
     );
   };
   const tickedCount = rows?.filter((r) => r.ticked).length ?? 0;
@@ -583,7 +614,7 @@ export function ReplacePanel({ project, currentFile, onClose }: { project: Proje
                       <td className="max-w-0 py-1 pl-3 text-xs text-slate-600" title={r.info?.examples.map((x) => `${[unitOf(x)?.source, ...Object.values(unitOf(x)?.refs ?? {})].filter(Boolean).join('\n')}\n${x.before}${x.match}${x.after}`).join('\n\n')}>
                         {r.info?.examples[0] && (
                           <>
-                            {textsAbove(r.info.examples[0])}
+                            {textsAbove(r.info.examples[0], inExamples.get(r.form), r.info.examples[0].before, r.info.examples[0].match)}
                             <GameText text={r.info.examples[0].before} />
                             <mark className="rounded-sm bg-amber-100 px-px text-slate-900">{r.info.examples[0].match}</mark>
                             <GameText text={r.info.examples[0].after} />
@@ -694,7 +725,7 @@ export function ReplacePanel({ project, currentFile, onClose }: { project: Proje
                           {shortName(h.file).name} · {h.key}
                         </span>
                         <span className="min-w-0 flex-1 text-[13px] leading-relaxed">
-                          {textsAbove(h)}
+                          {textsAbove(h, inHits.get(h.id), h.before, h.match)}
                           <GameText text={h.before} className="text-slate-600" />
                           <del className="mx-px rounded-sm bg-rose-100 text-rose-800">{h.match}</del>
                           <ins className="mx-px rounded-sm bg-emerald-100 text-emerald-800 no-underline">{h.replacement}</ins>

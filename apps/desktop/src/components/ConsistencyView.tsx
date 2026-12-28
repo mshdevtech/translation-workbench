@@ -26,7 +26,7 @@ import { createContext, memo, useContext, useDeferredValue, useEffect, useLayout
 import { PanelHelp, Tip, useI18n } from '../i18n/index.tsx';
 import { useStore } from '../store.ts';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
-import { GameText } from './cells.tsx';
+import { TextPart } from './cells.tsx';
 import type { UnitCol } from './columns.tsx';
 import { shortName } from './FileList.tsx';
 import { GlossaryDialog, type Term } from './GlossaryForm.tsx';
@@ -215,7 +215,7 @@ const Card = memo(function Card({ finding, onOpen }: { finding: SameFinding; onO
   const long = source.length > LONG || variants.some((v) => v.target.length > LONG);
   const part = (text: string, at: TextRange) => (whole ? { start: 0, end: text.length } : excerptAround(text, at, LONG));
   /** A text in another language, at the place where translation `i` differs. */
-  const besides = (text: string, i: number) => <Part text={text} range={part(text, samePlace(variants[i]!.target, place(i), text))} />;
+  const besides = (text: string, i: number) => <TextPart text={text} range={part(text, samePlace(variants[i]!.target, place(i), text))} />;
   const refLine = (r: [string, string][], i: number) =>
     r.map(([id, text]) => (
       <p key={id} className="text-xs text-slate-500">
@@ -273,7 +273,7 @@ const Card = memo(function Card({ finding, onOpen }: { finding: SameFinding; onO
             <span className="w-12 shrink-0 text-right text-xs tabular-nums leading-5 text-slate-500">{t('consistency.times', { count: v.units.length })}</span>
             <div className="min-w-0 flex-1 select-text">
               <p className="text-slate-900">
-                <Part text={v.target} range={part(v.target, place(i))} marks={marks[i]!} />
+                <TextPart text={v.target} range={part(v.target, place(i))} marks={marks[i]!} />
               </p>
               {!oneRef && refLine(refs[i]!, i)}
               <p className="mt-0.5 flex flex-wrap gap-x-3 text-[11px] text-slate-500">
@@ -327,36 +327,6 @@ const Card = memo(function Card({ finding, onOpen }: { finding: SameFinding; onO
     </li>
   );
 });
-
-/** A part of a text, with the words that another translation does not have. */
-function Part({ text, range, marks = [] }: { text: string; range: TextRange; marks?: readonly TextRange[] }) {
-  const out: React.ReactNode[] = [];
-  let at = range.start;
-  const plainTo = (end: number) => {
-    if (end > at) out.push(<GameText key={at} text={text.slice(at, end)} />);
-    at = Math.max(at, end);
-  };
-  for (const m of marks) {
-    const start = Math.max(m.start, range.start);
-    const end = Math.min(m.end, range.end);
-    if (end <= start) continue;
-    plainTo(start);
-    out.push(
-      <mark key={`m${start}`} className="rounded-sm bg-amber-100 text-inherit">
-        <GameText text={text.slice(start, end)} />
-      </mark>,
-    );
-    at = end;
-  }
-  plainTo(range.end);
-  return (
-    <>
-      {range.start > 0 && '… '}
-      {out}
-      {range.end < text.length && ' …'}
-    </>
-  );
-}
 
 // ---------------------------------------------------------------- single rows
 
