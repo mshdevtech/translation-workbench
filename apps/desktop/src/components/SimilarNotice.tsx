@@ -103,7 +103,7 @@ function SimilarDialog({ offer, onClose }: { offer: SimilarOffer; onClose: () =>
               </p>
               <OriginalLine text={unit.source} />
               {unit.target !== '' && <p className={unit.target === next.target ? '' : 'text-rose-700 line-through decoration-rose-300'}><GameText text={unit.target} /></p>}
-              {unit.target !== next.target && <p className="text-emerald-800"><GameText text={next.target} /></p>}
+              {unit.target !== next.target && <p className="text-emerald-800"><GameText text={next.target || unit.source} /></p>}
             </div>
           </li>
         ))}

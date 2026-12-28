@@ -3,7 +3,7 @@
 // the same kind of problem in the selection, file or list), Mark reviewed and Reset row. With
 // several rows selected and the clicked row among them, the row actions apply to all of them.
 // Every change is one undoable step. A bulk fix first shows each change and the count.
-import { acceptIssues, canAcceptIssue, editTarget, FIXABLE_RULES, fixRow, hasAcceptedIssues, planFixes, type PlannedFix, type ProjectConfig, unacceptIssues, type Unit } from '@tw/core';
+import { acceptIssues, canAcceptIssue, editTarget, FIXABLE_RULES, fixRow, hasAcceptedIssues, planFixes, type PlannedFix, type ProjectConfig, rowState, unacceptIssues, type Unit } from '@tw/core';
 import type { CellContextMenuEvent, GridApi, IRowNode } from 'ag-grid-community';
 import { useCallback, useEffect, useState } from 'react';
 import { Rich, Tip, useI18n } from '../i18n/index.tsx';
@@ -228,10 +228,12 @@ export function useRowMenu(scope: RowScope) {
         disabled: !rows.some((r) => r.target !== ''),
         run: () => scope.review(rows.filter((r) => r.target !== '')),
       });
-      const kept = rows.every((r) => r.flags.includes('keep-as-is'));
+      const kept = rows.every((r) => rowState(r) === 'kept');
+      const translated = rows.some((r) => r.target !== '' && r.target.trim() !== r.source.trim());
       items.push({
-        label: many ? t(kept ? 'rowMenu.unkeepMany' : 'rowMenu.keepMany', { count }) : t(kept ? 'rowMenu.unkeep' : 'rowMenu.keep'),
+        label: many ? t(kept ? 'rowMenu.unkeepMany' : translated ? 'rowMenu.originalMany' : 'rowMenu.keepMany', { count }) : t(kept ? 'rowMenu.unkeep' : translated ? 'rowMenu.original' : 'rowMenu.keep'),
         help: t('help.grid.keep'),
+        ...(many || kept ? {} : { shortcut: 'Shift+F9' }),
         run: () => scope.toggleKeep(rows),
       });
       items.push({

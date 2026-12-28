@@ -122,6 +122,11 @@ export function TargetEditor(props: CustomCellEditorProps<Unit, string, { editor
   }, []);
 
   const qa = useStore((s) => s.qa?.ctx);
+  const backToOriginal = () => {
+    if (!unit) return;
+    props.stopEditing(true);
+    useStore.getState().keepMany([{ file: unit.file, unit }], true);
+  };
   const save = (reviewed = false) => {
     if (reviewed && (!unit || text === '')) return;
     const row = props.node.rowIndex;
@@ -501,6 +506,13 @@ export function TargetEditor(props: CustomCellEditorProps<Unit, string, { editor
             {t('common.cancel')}
           </button>
         </Tip>
+        {unit && (
+          <Tip text={t('help.inline.original')}>
+            <button type="button" onClick={backToOriginal} className="rounded-md bg-white px-3 py-1 text-xs font-medium text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50">
+              {t('rowMenu.original')}
+            </button>
+          </Tip>
+        )}
         <Tip text={t('help.editor.saveReviewed')}>
           <button
             type="button"

@@ -115,9 +115,9 @@ describe('rows that need no translation', () => {
   it('are shown with their own status and not as untranslated', () => {
     expect([kept, code, unit('n'), done('d'), unit('t', { target: 'Т', status: 'edited', flags: ['keep-as-is'] })].map(shownStatus)).toEqual(['kept', 'skipped', 'untranslated', 'reviewed', 'edited']);
   });
-  it('count as done, and their file is not listed among those to translate', () => {
+  it('count apart from the progress, and their file is not listed among those to translate', () => {
     const f = file('text/db/kept.loc.tsv', [kept, code, done('d')]);
-    expect(progressOf(f)).toEqual({ total: 3, translated: 3 });
+    expect(progressOf(f)).toEqual({ total: 1, translated: 1, kept: 1, skipped: 1 });
     expect(paths(filterFiles([...files, f], q({ filter: 'untranslated' }), stats))).toEqual(['text/db/names.loc.tsv']);
   });
 });

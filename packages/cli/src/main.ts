@@ -23,7 +23,7 @@ import {
   type Adapter,
   buildKeyIndex,
   exportProject,
-  fileProgress,
+  progressCounts,
   findStrayCr,
   firstImport,
   joinFiles,
@@ -134,9 +134,9 @@ function join(left: string, right: string, ref: string | undefined): number {
 
 function printReport(p: Project, ms: number): void {
   const r = p.report;
-  const translated = p.files.reduce((n, f) => n + fileProgress(f).translated, 0);
+  const { translated, waiting, kept } = progressCounts(p.files.flatMap((f) => f.units));
   console.log(`project ${p.config.game}: ${p.config.languages.source} → ${p.config.languages.target}, loaded in ${ms} ms`);
-  console.log(`  sources: ${r.files} files, ${r.units} rows, ${translated} translated; ${r.skippedFiles.length} files with no adapter yet`);
+  console.log(`  sources: ${r.files} files, ${r.units} rows, ${translated} translated, ${waiting} to translate, ${kept} kept as is; ${r.skippedFiles.length} files with no adapter yet`);
   for (const x of r.refs) {
     console.log(`  ref ${x.id}: ${x.files} files (${x.combinedFiles} combined), ${x.rows} rows, mapped ${x.mapped}, ambiguous ${x.ambiguous}, unmapped ${x.unmapped}`);
   }

@@ -8,6 +8,7 @@ import { checklist, projectFacts, type Step, type StepId } from '../logic/checkl
 import { projectCoverage } from '../logic/coverage.ts';
 import { isBool, loadPref, savePref } from '../logic/prefs.ts';
 import { MARKABLE, withMarks } from '../logic/projectState.ts';
+import { progressOf } from '../logic/files.ts';
 import { useStore } from '../store.ts';
 import { ModPack, WarningsNote } from './ModPack.tsx';
 import { ModUpdates } from './ModUpdates.tsx';
@@ -66,6 +67,11 @@ export function HomeView({
     () => (qa ? planFixes(project.files.flatMap((f) => f.units.flatMap((unit) => ({ file: f.path, unit, issues: qa.issues.get(qaKey(f.path, unit.key)) ?? [] })).filter((r) => r.issues.length > 0)), qa.ctx).length : 0),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [project, qa, version],
+  );
+  const kept = useMemo(
+    () => project.files.reduce((sum, f) => sum + progressOf(f).kept, 0),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [project, version],
   );
   const copies = useMemo(
     () => longCopies(project).length,
@@ -127,6 +133,7 @@ export function HomeView({
                   </p>
                   <p className="mt-0.5 text-xs text-slate-600">
                     {s.marked ? t(`step.marked.${s.marked}`) : t(`step.${s.id}.${s.state}`, { count: s.count })}
+                    {s.id === 'translate' && kept > 0 && <> {t('step.translate.kept', { count: kept })}</>}
                   </p>
                   {s.id === 'translate' && copies > 0 && (
                     <Tip text={t('help.consistency.copy')}>

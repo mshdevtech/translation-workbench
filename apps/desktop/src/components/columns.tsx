@@ -31,7 +31,7 @@ function changeLabel(t: T, u: Unit): string {
     return u.flags.includes('numbers-differ') ? `${label} #` : label;
   }
   if (u.flags.includes('choose')) return t('change.choose');
-  if (u.flags.includes('keep-as-is')) return t('change.keep');
+  if (u.flags.includes('keep-as-is') && shownStatus(u) !== 'kept') return t('change.keep');
   if (renamedFrom(u) !== undefined) return t('change.renamed');
   if (u.flags.includes('source-whitespace')) return t('change.whitespace');
   if (u.flags.includes('source-changed')) return t('change.outside');
@@ -186,7 +186,7 @@ export function useUnitColumns(o: ColumnOptions): UnitCol[] {
         width: 128,
         cellRenderer: StatusCell,
         tips: { cell: (u) => ({ content: t(`help.status.${shownStatus(u)}`), variant: 'help' }) },
-        editable: (p) => (p.data?.target ?? '') !== '',
+        editable: (p) => !!p.data && p.data.target !== '' && shownStatus(p.data) !== 'kept',
         getQuickFilterText: (p) => (p.data ? t(`status.${shownStatus(p.data)}`) : ''),
         cellEditor: 'agSelectCellEditor',
         cellEditorParams: (p: { data?: Unit }) => ({

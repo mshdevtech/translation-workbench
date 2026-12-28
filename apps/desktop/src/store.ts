@@ -269,7 +269,7 @@ interface State {
   /** Undoes the last step; returns how many rows went back. */
   undo(): number;
   /** The last fix or "same rows" step, while it is the last step (for the notice with Undo). */
-  lastFix?: { count: number; kind: 'fix' | 'similar' } | undefined;
+  lastFix?: { count: number; kind: 'fix' | 'similar' | 'keep' } | undefined;
   similar?: SimilarOffer | undefined;
   /** Gives rows of the offer (default: those offered ticked) the same translation and status, as one undoable step. */
   applySimilar(units?: ReadonlySet<Unit>): number;
@@ -539,9 +539,11 @@ export const useStore = create<State>((set, get) => ({
       touched.add(file);
     }
     if (rows.length === 0) return 0;
+    // A translation taken out by one click says so, with Undo beside it.
+    const removed = kind === 'keep' ? rows.filter((r) => r.unit.target === '' && r.before.target.trim() !== '' && r.before.target.trim() !== r.unit.source.trim()).length : 0;
     set({
       undoStack: pushStep(get().undoStack, { label: kind, rows }),
-      lastFix: kind === 'fix' || kind === 'similar' ? { count: rows.length, kind } : undefined,
+      lastFix: kind === 'fix' || kind === 'similar' ? { count: rows.length, kind } : removed > 0 ? { count: removed, kind: 'keep' } : undefined,
       similar: offerSimilar(get(), kind, rows),
     });
     for (const f of touched) get().changed(f);

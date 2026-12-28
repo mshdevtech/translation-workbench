@@ -3,7 +3,7 @@
 // wrapped columns (remembered per project and view), the tooltips, the editor, the right-click
 // menu, the cell range (drag or Shift+click), the buttons for the ticked rows and the keys: Ctrl+C,
 // Ctrl+Enter (take the draft), F9 (reviewed, next row), Alt+Down and Alt+Up (next and previous flagged row).
-import { inReview, type ProjectConfig, reviewableWarnings, reviewSummary, type Unit } from '@tw/core';
+import { inReview, type ProjectConfig, reviewableWarnings, reviewSummary, rowState, type Unit } from '@tw/core';
 import type { CellFocusedEvent, ColDef, GridApi, IRowNode, RowSelectionOptions } from 'ag-grid-community';
 import { AgGridReact } from 'ag-grid-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -30,6 +30,11 @@ export const FIND_EVENT = 'tw:find';
 export const NEXT_FLAGGED_EVENT = 'tw:next-flagged';
 /** Check → Reviewed, next row (F9): the focused row, then the focus moves on. */
 export const REVIEW_EVENT = 'tw:review';
+/** Check → Back to the original, next row (Shift+F9). */
+export const ORIGINAL_EVENT = 'tw:original';
+
+const isKept = (u: Unit) => rowState(u) === 'kept';
+const hasOwnText = (u: Unit) => u.target.trim() !== '' && u.target.trim() !== u.source.trim();
 
 const ROW_SELECTION: RowSelectionOptions = { mode: 'multiRow', checkboxes: true, headerCheckbox: true, selectAll: 'filtered', enableClickSelection: false };
 
@@ -85,6 +90,7 @@ export function useUnitGrid(o: UnitGridOptions) {
   const localeText = useMemo(() => agLocaleText(t), [t]);
   const { apiRef } = o;
   const unitColumns = useUnitColumns({ config: o.config, withFile: o.withFile, hasDrafts: o.hasDrafts ?? false, coverage: o.coverage });
+  const [toKeep, setToKeep] = useState<Unit[] | undefined>();
   const { extra } = o;
   const allColumns = useMemo(() => (extra ? unitColumns.flatMap((c) => (c.colId === 'target' ? [extra, c] : [c])) : unitColumns), [unitColumns, extra]);
   const { hidden, toggle } = useHiddenColumns(root, o.view, o.hiddenByDefault);
@@ -154,11 +160,19 @@ export function useUnitGrid(o: UnitGridOptions) {
   };
   const keepMany = useStore((s) => s.keepMany);
   const applySimilar = useStore((s) => s.applySimilar);
-  /** Marks the rows keep-as-is, or clears the mark when all of them have it. */
-  const toggleKeep = (rows: Unit[]) => {
-    keepMany(rows.map((unit) => ({ file: unit.file, unit })), !rows.every((u) => u.flags.includes('keep-as-is')));
+  /** Keeps the original in the rows, or lets them wait for a translation when all are kept already. */
+  const setKeep = (rows: Unit[], keep: boolean) => {
+    setToKeep(undefined);
+    keepMany(rows.map((unit) => ({ file: unit.file, unit })), keep);
     if (rows.length > 1) apiRef.current?.deselectAll();
     refresh();
+  };
+
+  const toggleKeep = (rows: Unit[]) => {
+    const keep = !rows.every(isKept);
+    // Several translations at once are worth a question.
+    if (keep && rows.length > 1 && rows.some(hasOwnText)) setToKeep(rows);
+    else setKeep(rows, keep);
   };
 
   /** One row from its own button or F9: the ticks of other rows stay. */
@@ -167,20 +181,24 @@ export function useUnitGrid(o: UnitGridOptions) {
     refresh();
   };
   const rowActions = useRef<RowActions>(undefined);
-  rowActions.current = { review: reviewOne, draft: (u) => takeDrafts([u]), keep: (u) => toggleKeep([u]) };
+  rowActions.current = { review: reviewOne, draft: (u) => takeDrafts([u]), keep: (u) => setKeep([u], true), original: (u) => setKeep([u], true), unkeep: (u) => setKeep([u], false) };
   useEffect(() => {
-    const onReview = () => {
+    const onReview = (e: Event) => {
       const api = apiRef.current;
       const cell = api?.getFocusedCell();
       const u = cell ? api?.getDisplayedRowAtIndex(cell.rowIndex)?.data : undefined;
-      if (!api || !cell || !u || u.target === '' || api.getEditingCells().length > 0) return;
+      const original = e.type === ORIGINAL_EVENT;
+      if (!api || !cell || !u || (original ? isKept(u) : u.target === '') || api.getEditingCells().length > 0) return;
       const next = api.getDisplayedRowAtIndex(cell.rowIndex + 1);
-      rowActions.current?.review(u);
+      if (original) rowActions.current?.original(u);
+      else rowActions.current?.review(u);
       // The row may leave the list (its filter); the focus still goes to the one after it.
       if (next) focusRow(api, next, cell.column.getColId());
     };
-    window.addEventListener(REVIEW_EVENT, onReview);
-    return () => window.removeEventListener(REVIEW_EVENT, onReview);
+    for (const name of [REVIEW_EVENT, ORIGINAL_EVENT]) window.addEventListener(name, onReview);
+    return () => {
+      for (const name of [REVIEW_EVENT, ORIGINAL_EVENT]) window.removeEventListener(name, onReview);
+    };
   }, [apiRef]);
 
   // §8: Alt+Down jumps to the next row with a QA finding or a flag, Alt+Up to the previous one, in the
@@ -259,7 +277,7 @@ export function useUnitGrid(o: UnitGridOptions) {
     (): CellContext & { onOpen?: typeof o.onOpen; t: typeof t; editor: EditorContext } => ({
       onOpen: o.onOpen,
       t,
-      rowActions: { review: (u) => rowActions.current?.review(u), draft: (u) => rowActions.current?.draft(u), keep: (u) => rowActions.current?.keep(u) },
+      rowActions: { review: (u) => rowActions.current?.review(u), draft: (u) => rowActions.current?.draft(u), keep: (u) => rowActions.current?.keep(u), original: (u) => rowActions.current?.original(u), unkeep: (u) => rowActions.current?.unkeep(u) },
       openTranslate: (node, at) => rowMenu.openTranslate(node as IRowNode<Unit>, at),
       editor: { refs: o.config.languages.reference.map((r) => ({ id: r.id, lang: r.lang })), sourceLang: o.config.languages.source },
     }),
@@ -405,7 +423,7 @@ export function useUnitGrid(o: UnitGridOptions) {
       )}
       <Tip text={t('help.grid.keep')}>
         <button type="button" disabled={selected.length === 0} onClick={() => toggleKeep(selected)} className={button}>
-          {t(selected.length > 0 && selected.every((u) => u.flags.includes('keep-as-is')) ? 'grid.unkeep' : 'grid.keep')}
+          {t(selected.length > 0 && selected.every(isKept) ? 'grid.unkeep' : 'grid.keep')}
         </button>
       </Tip>
       {o.onFixAll && (
@@ -434,6 +452,17 @@ export function useUnitGrid(o: UnitGridOptions) {
       )}
       {columnsAt && <ColumnsMenu columns={allColumns} hidden={hidden} onToggle={toggle} view={o.view} at={columnsAt} onClose={closeColumns} />}
       {rowMenu.element}
+      {toKeep && (
+        <ConfirmDialog
+          title={t('keep.title', { count: toKeep.filter(hasOwnText).length })}
+          confirmLabel={t('keep.confirm', { count: toKeep.length })}
+          confirmHelp={t('help.inline.original')}
+          onCancel={() => setToKeep(undefined)}
+          onConfirm={() => setKeep(toKeep, true)}
+        >
+          <p>{t('keep.body')}</p>
+        </ConfirmDialog>
+      )}
       {toConfirm && (
         <ConfirmDialog
           title={t('review.title')}

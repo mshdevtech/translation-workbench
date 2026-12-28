@@ -126,10 +126,16 @@ export interface RowActions {
   review: (u: Unit) => void;
   draft: (u: Unit) => void;
   keep: (u: Unit) => void;
+  /** Takes the translation out and keeps the original. */
+  original: (u: Unit) => void;
+  /** Clears "keep as is": the row waits for a translation. */
+  unkeep: (u: Unit) => void;
 }
 
 /** A draft that would change the row. */
 export const hasNewDraft = (u: Unit) => !!u.mt.deepl && u.target !== u.mt.deepl;
+
+const isOriginal = (u: Unit) => ['kept', 'skipped'].includes(shownStatus(u));
 
 /** The buttons of the row under the pointer, at the right end of a cell: only those that would change it. */
 function RowButtons({ unit, actions, ids, inline = false }: { unit: Unit; actions: RowActions | undefined; ids: readonly (keyof RowActions)[]; inline?: boolean }) {
@@ -139,7 +145,9 @@ function RowButtons({ unit, actions, ids, inline = false }: { unit: Unit; action
   const buttons = ([
     { id: 'draft', on: hasNewDraft(unit), run: actions.draft, style: 'text-blue-700 ring-blue-200 hover:bg-blue-50' },
     { id: 'keep', on: needsTranslation(unit), run: actions.keep, style: 'text-slate-700 ring-slate-300 hover:bg-slate-50' },
-    { id: 'review', on: unit.target !== '' && (unit.status !== 'reviewed' || warned), run: actions.review, style: 'text-emerald-800 ring-emerald-300 hover:bg-emerald-50' },
+    { id: 'unkeep', on: shownStatus(unit) === 'kept', run: actions.unkeep, style: 'text-blue-700 ring-blue-200 hover:bg-blue-50' },
+    { id: 'original', on: unit.target !== '' && !isOriginal(unit), run: actions.original, style: 'text-slate-700 ring-slate-300 hover:bg-slate-50' },
+    { id: 'review', on: shownStatus(unit) !== 'kept' && unit.target !== '' && (unit.status !== 'reviewed' || warned), run: actions.review, style: 'text-emerald-800 ring-emerald-300 hover:bg-emerald-50' },
   ] satisfies { id: keyof RowActions; [k: string]: unknown }[]).filter((b) => b.on && ids.includes(b.id));
   if (buttons.length === 0) return null;
   return (
@@ -184,7 +192,14 @@ export function TargetCell(props: CustomCellRendererProps<Unit, string, CellCont
     return (
       <>
         <GlossaryText text={props.value} hits={glossaryHits(glossary, props.data).target} side="target" marks={marks.target} />
-        <RowButtons unit={props.data} actions={props.context?.rowActions} ids={['review']} />
+        <RowButtons unit={props.data} actions={props.context?.rowActions} ids={['original', 'unkeep', 'review']} />
+      </>
+    );
+  if (props.data && shownStatus(props.data) === 'kept')
+    return (
+      <>
+        <GameText text={props.data.source} className="text-slate-500" />
+        <RowButtons unit={props.data} actions={props.context?.rowActions} ids={['unkeep']} />
       </>
     );
   const open = props.context?.openTranslate;

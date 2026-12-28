@@ -8,7 +8,7 @@
 //
 // Each rule returns one parameter set per problem; the issue's message code is `qa.<rule id>`,
 // translated by the UI. style.yaml can change a rule's severity or switch it off (`rules:`).
-import { skipReason } from './autoprepare.ts';
+import { rowState, skipReason } from './autoprepare.ts';
 import { Glossary, type GlossaryEntry } from './glossary.ts';
 import { sourceHash } from './hash.ts';
 import { linkedRows, type LinkedRows, linkKey } from './links.ts';
@@ -431,7 +431,7 @@ export function checkUnit(unit: Unit, ctx: QaContext): QaIssue[] {
 }
 
 function allIssues(unit: Unit, ctx: QaContext): QaIssue[] {
-  if (unit.status === 'untranslated') return [];
+  if (unit.status === 'untranslated' || rowState(unit) === 'kept') return [];
   const issues: QaIssue[] = [];
   for (const { rule, severity } of ctx.rules) {
     for (const params of rule.check(unit, ctx)) issues.push({ rule: rule.id, severity, params });

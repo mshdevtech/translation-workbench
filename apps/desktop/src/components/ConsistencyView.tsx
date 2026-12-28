@@ -166,6 +166,7 @@ const refsOf = (v: Variant): [string, string][] => {
 const Card = memo(function Card({ finding, onOpen }: { finding: SameFinding; onOpen: (file: string, key: string) => void }) {
   const { t, n } = useI18n();
   const changeRows = useStore((s) => s.changeRows);
+  const keepMany = useStore((s) => s.keepMany);
   const { variants, source } = finding;
   const [own, setOwn] = useState<string | undefined>();
   const units = variants.flatMap((v) => v.units);
@@ -205,6 +206,11 @@ const Card = memo(function Card({ finding, onOpen }: { finding: SameFinding; onO
           <Tip text={t('help.consistency.own')} align="end">
             <button type="button" className={plain} aria-expanded={own !== undefined} onClick={() => setOwn(own === undefined ? variants[0]!.target : undefined)}>
               {t('consistency.own')}
+            </button>
+          </Tip>
+          <Tip text={t('help.consistency.original')} align="end">
+            <button type="button" className={plain} onClick={() => keepMany(units.map((unit) => ({ file: unit.file, unit })), true)}>
+              {t('rowMenu.original')}
             </button>
           </Tip>
           <Tip text={t('help.consistency.right')} align="end">

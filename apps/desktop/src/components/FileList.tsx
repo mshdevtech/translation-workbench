@@ -16,7 +16,7 @@ export function shortName(path: string): { name: string; dir: string } {
 }
 
 export function Progress({ done, total }: { done: number; total: number }) {
-  const pct = total === 0 ? 0 : (100 * done) / total;
+  const pct = total === 0 ? 100 : (100 * done) / total;
   return (
     <div className="h-1 w-full overflow-hidden rounded-full bg-slate-200" role="progressbar" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100}>
       <div className="h-full rounded-full bg-emerald-500" style={{ width: `${pct}%` }} />
@@ -145,13 +145,13 @@ export function FileList({ files }: { files: ProjectFile[] }) {
       {shown.length === 0 && <p className="p-3 text-xs text-slate-500">{fileFilter === 'untranslated' ? t('files.noneUntranslated') : fileFilter === 'needs-work' ? t('files.noneNeedWork') : t('files.none')}</p>}
       <ul ref={listRef} className="min-h-0 flex-1 overflow-y-auto py-1" aria-label={t('files.listLabel')}>
         {listed.map((f) => {
-          const { total, translated } = progressOf(f);
+          const { total, translated, kept } = progressOf(f);
           const st = stats(f);
           const { name, dir } = shortName(f.path);
           const active = f.path === selected;
           return (
             <li key={f.path}>
-              <Tip text={t('help.files.item', { path: f.path, translated, total, review: st.review, flagged: st.flagged, untranslated: st.untranslated })} block whenTruncated>
+              <Tip text={t('help.files.item', { path: f.path, translated, total, kept, review: st.review, flagged: st.flagged, untranslated: st.untranslated })} block whenTruncated>
                 <button
                   type="button"
                   onClick={() => {
@@ -188,6 +188,11 @@ export function FileList({ files }: { files: ProjectFile[] }) {
                         </span>
                       )}
                       {n(translated)}/{n(total)}
+                      {kept > 0 && (
+                        <span className="rounded-full bg-white px-1.5 text-slate-500 ring-1 ring-inset ring-slate-300" aria-label={t('header.kept', { count: kept })}>
+                          {t('files.kept', { count: kept })}
+                        </span>
+                      )}
                     </span>
                   </div>
                   <div className="mt-1">

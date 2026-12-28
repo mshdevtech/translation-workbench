@@ -5,6 +5,15 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 
 ---
 
+## 2026-12-28 · Kept as is: one meaning everywhere, counted apart
+
+**Status: decided** (owner's request).
+
+- **"Keep as is" always means the game shows the original.** Before, the mark on a translated row left the translation in place, against its own help text. Now it takes the translation out, also as a quick button beside ✓, with Shift+F9. Several translations at once ask first; one says what it did, with Undo.
+- **Progress = translated of the rows that need a translation.** Rows kept as is and rows with nothing to translate counted as done, which made the number look like translated text. They are now apart. About 3,700 rows of the owner's project that carry the mark and a copy of the original showed as "Inherited" and now show as kept; no stored data changes.
+- **Export writes the original for a kept row** whatever the project's rule for empty rows is: the user decided about this row.
+- Kept rows have no QA findings, and an accepted consistency difference no longer makes a file "need work".
+
 ## 2026-12-28 · Long texts still in the original
 
 **Status: decided** (the owner asked for the list).

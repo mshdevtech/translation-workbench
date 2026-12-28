@@ -33,7 +33,7 @@ export interface SimilarRow {
 
 /** A row brought in line with another one: its translation and, when that is reviewed, its status. */
 export function followRow(unit: Unit, leader: Unit, ctx: QaContext): Unit {
-  if (leader.target === '') return leader.flags.includes('keep-as-is') && unit.target === '' ? setKeepAsIs(unit, true) : unit;
+  if (leader.target === '') return leader.flags.includes('keep-as-is') ? setKeepAsIs(unit, true) : unit;
   let next = unit;
   if (unit.target !== leader.target) {
     const edited = editTarget(unit, leader.target);
@@ -65,6 +65,8 @@ export function similarRows(index: SourceIndex, changed: readonly { unit: Unit; 
       if (own.has(unit)) continue;
       const next = followRow(unit, l.unit, ctx);
       if (next === unit) continue;
+      // Keeping a row as is takes out the same translation elsewhere, never another one.
+      if (l.unit.target === '' && unit.target !== '' && !l.before.has(unit.target)) continue;
       out.push({ unit, next, chosen: !unit.flags.includes('keep-as-is') && (unit.target === '' || unit.target === l.unit.target || l.before.has(unit.target)) });
     }
   }

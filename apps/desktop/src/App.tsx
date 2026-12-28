@@ -13,7 +13,7 @@ import { APP_VERSION, useUpdates } from './updates.tsx';
 import { ResizeHandle } from './components/ResizeHandle.tsx';
 import { filterLabel } from './components/filters.ts';
 import { Grid } from './components/Grid.tsx';
-import { FIND_EVENT, NEXT_FLAGGED_EVENT, REVIEW_EVENT } from './components/UnitGrid.tsx';
+import { FIND_EVENT, NEXT_FLAGGED_EVENT, ORIGINAL_EVENT, REVIEW_EVENT } from './components/UnitGrid.tsx';
 import { SimilarNotice } from './components/SimilarNotice.tsx';
 import { HelpButton, HelpGuide } from './components/HelpGuide.tsx';
 import { type Command, MenuBar, useShortcuts } from './components/MenuBar.tsx';
@@ -379,13 +379,12 @@ function WorkspaceReady({ project }: { project: Project }) {
     [project, version],
   );
   const file = project.files.find((f) => f.path === selected);
-  const totals = project.files.reduce(
-    (a, f) => {
-      const p = progressOf(f);
-      return { done: a.done + p.translated, total: a.total + p.total };
-    },
-    { done: 0, total: 0 },
+  const totals = useMemo(
+    () => progressOf({ units: project.files.flatMap((f) => f.units) }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [project, version],
   );
+  const allDone = totals.translated === totals.total;
   const { languages } = project.config;
   const openRow = (path: string, key: string) => {
     const target = project.files.find((f) => f.path === path);
@@ -487,6 +486,17 @@ function WorkspaceReady({ project }: { project: Project }) {
       run: () => window.dispatchEvent(new Event(REVIEW_EVENT)),
     },
     {
+      id: 'originalNext',
+      menu: 'check',
+      tip: true,
+      label: t('menu.check.originalNext'),
+      help: t('help.inline.original'),
+      shortcut: 'Shift+F9',
+      inText: false,
+      disabled: !rowView,
+      run: () => window.dispatchEvent(new Event(ORIGINAL_EVENT)),
+    },
+    {
       id: 'fixAll',
       menu: 'check',
       tip: true,
@@ -583,11 +593,18 @@ function WorkspaceReady({ project }: { project: Project }) {
           </div>
           <div className="w-44">
             <div className="mb-1 flex justify-between text-[11px] text-slate-500">
-              <span>{t('header.translated')}</span>
-              <span className="tabular-nums">{t('header.progress', { done: totals.done, total: totals.total })}</span>
+              <span className={allDone ? 'font-medium text-emerald-700' : ''}>{t(allDone ? 'header.allTranslated' : 'header.translated')}</span>
+              <span className="tabular-nums">{t('header.progress', { done: totals.translated, total: totals.total })}</span>
             </div>
-            <Progress done={totals.done} total={totals.total} />
+            <Progress done={totals.translated} total={totals.total} />
           </div>
+          {totals.kept > 0 && (
+            <Tip text={t('help.header.kept', { skipped: totals.skipped })}>
+              <button type="button" onClick={() => ui.go('queue', 'keep')} className="rounded-full bg-white px-2 py-0.5 text-[11px] tabular-nums text-slate-600 ring-1 ring-inset ring-slate-300 hover:bg-slate-50">
+                {t('header.kept', { count: totals.kept })}
+              </button>
+            </Tip>
+          )}
           <span
             className={`text-xs ${save === 'error' ? 'text-rose-700' : save === 'saved' ? 'text-slate-500' : 'text-amber-700'}`}
             role="status"

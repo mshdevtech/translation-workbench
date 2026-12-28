@@ -1,6 +1,6 @@
 // The file list (§8 "Navigation and layout", M7 items 3 and 8): which files need work, the filter
 // and search, and the kind of file (text tables or Lua scripts). Pure: tested without a UI.
-import { flagName, needsTranslation, type ProjectFile, type QaIssue, type Status, type Unit } from '@tw/core';
+import { flagName, needsTranslation, progressCounts, rowState, type ProjectFile, type QaIssue, type Status, type Unit } from '@tw/core';
 
 export type FileKind = 'text' | 'lua';
 export const FILE_KINDS: readonly FileKind[] = ['text', 'lua'];
@@ -8,13 +8,24 @@ export const FILE_KINDS: readonly FileKind[] = ['text', 'lua'];
 export type FileFilter = 'untranslated' | 'needs-work' | 'flagged' | 'all';
 export const FILE_FILTERS: readonly FileFilter[] = ['untranslated', 'needs-work', 'flagged', 'all'];
 
-/** The status shown for a row. An empty row that needs no translation says so instead of "untranslated". */
+/** The status shown for a row. A row that needs no translation says so instead of its stored status. */
 export type ShownStatus = Status | 'kept' | 'skipped';
-export const shownStatus = (u: Unit): ShownStatus => (u.status !== 'untranslated' || needsTranslation(u) ? u.status : u.flags.includes('keep-as-is') ? 'kept' : 'skipped');
+export function shownStatus(u: Unit): ShownStatus {
+  const s = rowState(u);
+  return s === 'kept' || s === 'skipped' ? s : u.status;
+}
 
-/** Done and total rows; a row that needs no translation is done. */
-export function progressOf(f: Pick<ProjectFile, 'units'>): { total: number; translated: number } {
-  return { total: f.units.length, translated: f.units.reduce((n, u) => n + (needsTranslation(u) ? 0 : 1), 0) };
+export interface RowProgress {
+  /** Rows that need a translation: translated or still waiting. */
+  total: number;
+  translated: number;
+  /** Left in the original on purpose, and rows with nothing to translate: apart from the progress. */
+  kept: number;
+  skipped: number;
+}
+export function progressOf(f: Pick<ProjectFile, 'units'>): RowProgress {
+  const { translated, waiting, kept, skipped } = progressCounts(f.units);
+  return { total: translated + waiting, translated, kept, skipped };
 }
 
 export const kindOf = (f: Pick<ProjectFile, 'adapter'>): FileKind => (f.adapter.id === 'lua' ? 'lua' : 'text');
@@ -39,8 +50,8 @@ export interface FileStats {
   needsWork: boolean;
 }
 
-/** Flags that need no attention: the translator's own decisions (keep-as-is, an accepted QA finding). */
-const QUIET_FLAGS = new Set(['keep-as-is', 'qa-ok']);
+/** Flags that need no attention: the translator's own decisions (keep-as-is, an accepted QA finding or difference). */
+const QUIET_FLAGS = new Set(['keep-as-is', 'qa-ok', 'consistent-ok']);
 
 /** A row that needs a look: a QA finding or a flag that is not the translator's own decision (Alt+Down stops here). */
 export function rowFlagged(u: Unit, issues: readonly QaIssue[]): boolean {

@@ -32,10 +32,12 @@ describe('rows with the same original', () => {
     expect(run(units, { ...units[0]!, target: 'Ворота', status: 'mt', origin: 'deepl' })).toEqual([['2', 'Ворота', 'mt', true]]);
   });
 
-  it('offers keep-as-is only to rows without a translation', () => {
+  it('offers keep-as-is to rows without a translation, or with the one just taken out', () => {
     const units = [unit('1', 'n'), unit('2', 'n'), unit('3', 'n', 'н')];
     expect(run(units, setKeepAsIs(units[0]!, true))).toEqual([['2', '', 'untranslated', true]]);
     expect(units.map(needsTranslation)).toEqual([false, true, false]);
+    const wrong = [unit('1', 'n', 'н'), unit('2', 'n', 'н'), unit('3', 'n', 'ен')];
+    expect(run(wrong, setKeepAsIs(wrong[0]!, true))).toEqual([['2', '', 'untranslated', true]]);
   });
 
   it('two changed rows that disagree are no model', () => {

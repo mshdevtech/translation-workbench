@@ -231,7 +231,8 @@ Two views over one data model: Files for per-file work, All rows for cross-file 
 **Editing**
 
 - **Group edit:** after an edit, a review, keep-as-is or a draft taken, the other rows with exactly the same original are offered the same in one click (Ctrl+Shift+Enter), without a dialog. Rows without a translation, or with the one the changed row had, are chosen; rows translated differently are listed but not chosen. One undo step.
-- **Rows that need no translation** (keep-as-is, placeholders, empty) have their own status label, count as done, and are not in the untranslated filter or file list.
+- **Rows that need no translation** (keep-as-is, placeholders, empty) have their own status label and are not in the untranslated filter or file list. The progress counts only rows that need a translation; the rows kept as is are counted apart, in the header, in the file list and on the translate step.
+- **Back to the original** (a button in the row, the editor and the row menu, Shift+F9) takes the translation out and marks the row keep-as-is in one undoable step.
 - Masked tags appear as chips that cannot be deleted by accident.
 - Length gauge against the source, in characters or display width per language.
 - Glossary hits highlighted. The Glossary view adds, changes and deletes terms; each change is written to `glossary.tsv` at once, and the other lines of the file stay as they are. A term can also be added from the row menu and from the editor, with the selected words filled in. Side panel with fuzzy matches, other bases and machine drafts.

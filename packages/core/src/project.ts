@@ -579,11 +579,17 @@ export function useSuggestion(unit: Unit, text: string): Unit {
   return next.target === '' ? next : { ...next, status: 'edited', origin: 'tm' };
 }
 
-/** Marks a row keep-as-is (skipped by autoprepare, §6 step 2), or clears the mark. */
+/**
+ * Marks a row keep-as-is: the game shows the original, so a translation it has is taken out. The
+ * mark is skipped by autoprepare (§6 step 2). Clearing the mark lets the row wait for a translation.
+ */
 export function setKeepAsIs(unit: Unit, keep: boolean): Unit {
   const has = unit.flags.includes('keep-as-is');
-  if (has === keep) return unit;
-  return { ...unit, flags: keep ? [...unit.flags, 'keep-as-is'] : unit.flags.filter((f) => f !== 'keep-as-is') };
+  const copy = unit.target.trim() === unit.source.trim();
+  if (keep ? has && (unit.target === '' || copy) : !has) return unit;
+  const flags = unit.flags.filter((f) => f !== 'keep-as-is');
+  const bare = !keep && !copy ? { ...unit, flags } : editTarget({ ...unit, flags }, '');
+  return keep ? { ...bare, flags: [...bare.flags, 'keep-as-is'] } : bare;
 }
 
 /** "Accept": the target stays as it is and is now reviewed against the current source. */

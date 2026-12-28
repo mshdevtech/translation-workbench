@@ -43,6 +43,22 @@ export function skipReason(unit: Pick<Unit, 'source' | 'flags'>): SkipReason | u
 /** A row a person or DeepL still has to translate: empty, and not one of those above. */
 export const needsTranslation = (unit: Pick<Unit, 'source' | 'flags' | 'status'>): boolean => unit.status === 'untranslated' && skipReason(unit) === undefined;
 
+/** What a row is to the project's progress. A copy of the original on a skipped row is no translation. */
+export type RowState = 'translated' | 'waiting' | 'kept' | 'skipped';
+export function rowState(unit: Pick<Unit, 'source' | 'flags' | 'status' | 'target'>): RowState {
+  const original = unit.target === '' || unit.target.trim() === unit.source.trim();
+  if (original && unit.flags.includes('keep-as-is')) return 'kept';
+  if (original && skipReason(unit) !== undefined) return 'skipped';
+  return unit.status === 'untranslated' ? 'waiting' : 'translated';
+}
+
+/** Rows per state: "translated" of "translated and waiting" is the progress, the rest is shown apart. */
+export function progressCounts(units: readonly Unit[]): Record<RowState, number> {
+  const out: Record<RowState, number> = { translated: 0, waiting: 0, kept: 0, skipped: 0 };
+  for (const u of units) out[rowState(u)]++;
+  return out;
+}
+
 export interface FileReport {
   file: string;
   rows: number;
