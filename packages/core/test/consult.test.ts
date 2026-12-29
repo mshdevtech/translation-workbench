@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { answerParts, consultFirst, consultNext, type ConsultRow, consultSystem, CoreError, GEMINI_DEFAULT_MODEL, GEMINI_PATHS, geminiClient } from '../src/index.ts';
+import { answerParts, consultFirst, consultNext, type ConsultRow, consultSystem, CoreError, GEMINI_DEFAULT_MODEL, GEMINI_PATHS, geminiClient, standIns } from '../src/index.ts';
 
 const row: ConsultRow = {
   key: 'unit_7', file: 'text/db/units.loc.tsv', source: 'The Chief\\nrides', refs: [{ id: 'de', lang: 'de', text: 'Der Chef' }, { id: 'fr', lang: 'fr', text: ' ' }],
@@ -13,7 +13,7 @@ const fake = (status: number, body: unknown) => {
   const client = geminiClient(async (method, path, text) => {
     sent.push({ method, path, body: text });
     return { status, body: typeof body === 'string' ? body : JSON.stringify(body) };
-  });
+  }, async () => {});
   return { client, sent };
 };
 const codeOf = (p: Promise<unknown>) => p.then(() => 'no error', (e: unknown) => (e instanceof CoreError ? e.code : String(e)));
@@ -63,7 +63,7 @@ describe('answers', () => {
 describe('Gemini', () => {
   it('sends the whole conversation to an allowed path and leaves thoughts out of the answer', async () => {
     const { client, sent } = fake(200, { candidates: [{ content: { parts: [{ text: 'thinking', thought: true }, { text: 'Good' }, { text: ' work' }] } }] });
-    expect(await client.ask(GEMINI_DEFAULT_MODEL, 'sys', [consultNext('a'), { role: 'model', text: 'b' }, consultNext('c')])).toBe('Good work');
+    expect(await client.ask(GEMINI_DEFAULT_MODEL, 'sys', [consultNext('a'), { role: 'model', text: 'b' }, consultNext('c')])).toEqual({ text: 'Good work' });
     expect(sent[0]!.path).toMatch(GEMINI_PATHS);
     expect(JSON.parse(sent[0]!.body!)).toEqual({
       systemInstruction: { parts: [{ text: 'sys' }] },
@@ -88,6 +88,50 @@ describe('Gemini', () => {
     expect(await error(400, 'bad request')).toBe('gemini.http');
     expect(await codeOf(fake(502, '<html>').client.models())).toBe('gemini.busy');
     expect(await codeOf(fake(200, { promptFeedback: { blockReason: 'SAFETY' } }).client.ask('m', 's', []))).toBe('gemini.noAnswer');
+  });
+
+  /** Answers with 503 for the models in `busy`, and counts the questions to each model. */
+  const crowded = (busy: Set<string>, answer = { status: 200, body: JSON.stringify({ candidates: [{ content: { parts: [{ text: 'ok' }] } }] }) }) => {
+    const asked: string[] = [];
+    const list = ['gemini-3.6-flash', 'gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-4-preview-flash', GEMINI_DEFAULT_MODEL];
+    const client = geminiClient(async (method, path) => {
+      if (method === 'GET') return { status: 200, body: JSON.stringify({ models: list.map((n) => ({ name: `models/${n}`, supportedGenerationMethods: ['generateContent'] })) }) };
+      const id = /models\/(.+):/.exec(path)![1]!;
+      asked.push(id);
+      return busy.has(id) ? { status: 503, body: JSON.stringify({ error: { message: 'overloaded' } }) } : answer;
+    }, async () => {});
+    return { client, asked };
+  };
+
+  it('asks an overloaded model again', async () => {
+    const busy = new Set([GEMINI_DEFAULT_MODEL]);
+    const { client, asked } = crowded(busy);
+    expect(await client.ask(GEMINI_DEFAULT_MODEL, 's', [], () => busy.clear())).toEqual({ text: 'ok' });
+    expect(asked).toEqual([GEMINI_DEFAULT_MODEL, GEMINI_DEFAULT_MODEL]);
+  });
+
+  it('then asks another Flash, says which one, and starts with it the next time', async () => {
+    const { client, asked } = crowded(new Set([GEMINI_DEFAULT_MODEL]));
+    expect(await client.ask(GEMINI_DEFAULT_MODEL, 's', [])).toEqual({ text: 'ok', by: 'gemini-3.6-flash' });
+    expect(asked).toHaveLength(4);
+    expect(await client.ask(GEMINI_DEFAULT_MODEL, 's', [])).toEqual({ text: 'ok', by: 'gemini-3.6-flash' });
+    expect(asked).toHaveLength(5);
+  });
+
+  it('reports the overload when every model is overloaded, and does not repeat other failures', async () => {
+    const all = crowded(new Set([GEMINI_DEFAULT_MODEL, 'gemini-3.6-flash', 'gemini-3.5-flash-lite']));
+    expect(await codeOf(all.client.ask(GEMINI_DEFAULT_MODEL, 's', []))).toBe('gemini.busy');
+    expect(all.asked).toHaveLength(5);
+    const quota = crowded(new Set(), { status: 429, body: '{}' });
+    expect(await codeOf(quota.client.ask(GEMINI_DEFAULT_MODEL, 's', []))).toBe('gemini.quota');
+    expect(quota.asked).toHaveLength(1);
+  });
+
+  it('never picks the overloaded model itself as its stand-in', () => {
+    const list = ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'].map((id) => ({ id, name: id }));
+    expect(standIns(list, 'gemini-3.6-flash')).toEqual(['gemini-3.8-flash', 'gemini-3.5-flash-lite']);
+    expect(standIns(list, GEMINI_DEFAULT_MODEL)).toEqual(['gemini-3.6-flash', 'gemini-3.5-flash-lite']);
+    expect(standIns([], 'x')).toEqual([]);
   });
 
   it('allows no other path', () => {

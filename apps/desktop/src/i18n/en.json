@@ -1835,7 +1835,9 @@
   "core.gemini.key": "Google did not accept the key: {detail}",
   "core.gemini.model": "This model is not available. Choose another one in Settings. ({detail})",
   "core.gemini.quota": "The limit of your Gemini key is used up. Wait a little or check the limits in Google AI Studio. ({detail})",
-  "core.gemini.busy": "Gemini is overloaded or out of order right now ({status}). Try again in a minute.",
+  "consult.slow": "Gemini is overloaded. Trying again, then another model…",
+  "consult.by": "Answered by {model}: the chosen model is overloaded.",
+  "core.gemini.busy": "Google's servers are overloaded ({status}): several tries and other models did not help. Your key is fine. Try again in a few minutes. ({detail})",
   "core.gemini.http": "Gemini refused the request ({status}): {detail}",
   "core.gemini.noAnswer": "Gemini gave no answer ({reason}). Try to ask in other words."
 }

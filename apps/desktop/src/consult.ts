@@ -12,6 +12,8 @@ import { useStore } from './store.ts';
 export interface Chat {
   turns: ConsultTurn[];
   busy: boolean;
+  /** The model is overloaded: asked again, or another one asked. */
+  slow?: boolean;
   error?: CoreMessage | undefined;
   /** The translation the model has seen last. */
   known: string;
@@ -76,8 +78,10 @@ export const useConsult = create<ConsultState>((set, get) => {
         about: consultAbout(),
         answerIn: i18n().lang,
       });
-      const text = await backend.gemini.ask(geminiModel(), system, turns);
-      if (mine()) put(id, { turns: [...turns, { role: 'model', text }], busy: false, known });
+      const answer = await backend.gemini.ask(geminiModel(), system, turns, () => {
+        if (mine()) put(id, { turns, busy: true, slow: true, known: knownBefore });
+      });
+      if (mine()) put(id, { turns: [...turns, { role: 'model', ...answer }], busy: false, known });
     } catch (e) {
       if (mine()) put(id, { turns, busy: false, error: messageOf(e), known: knownBefore });
     }

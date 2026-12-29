@@ -170,10 +170,11 @@ export function ConsultChat({
                   </div>
                 ),
               )}
+              {turn.by && <p className="text-[11px] text-slate-500">{t('consult.by', { model: turn.by })}</p>}
             </div>
           ),
         )}
-        {busy && <p role="status" className="text-xs text-slate-500">{t('consult.thinking')}</p>}
+        {busy && <p role="status" className="text-xs text-slate-500">{t(chat?.slow ? 'consult.slow' : 'consult.thinking')}</p>}
         {chat?.error && (
           <p role="alert" className="text-xs text-rose-700">
             {m(chat.error)}{' '}

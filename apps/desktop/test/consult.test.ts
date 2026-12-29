@@ -17,7 +17,7 @@ describe('conversation', () => {
   });
 
   it('sends the row first, then only the question, and the translation again once it changed', async () => {
-    ask.mockResolvedValue('answer');
+    ask.mockResolvedValue({ text: 'answer' });
     await useConsult.getState().ask('a', row('one'), 'q1');
     expect(sent()[0]).toContain('<original>\nChief');
     await useConsult.getState().ask('a', row('one'), 'q2');
@@ -36,19 +36,19 @@ describe('conversation', () => {
     await useConsult.getState().ask('a', row('one'), 'q2');
     expect(sent()).toHaveLength(1);
     expect(sent()[0]).toMatch(/<original>[\s\S]*q2$/);
-    ask.mockResolvedValueOnce('fine');
+    ask.mockResolvedValueOnce({ text: 'fine' });
     await useConsult.getState().retry('a');
     expect([chat().error, chat().turns.length, chat().known]).toEqual([undefined, 2, 'one']);
   });
 
   it('drops an answer to a conversation that was forgotten, and asks one question at a time', async () => {
-    let answer = (_: string) => {};
-    ask.mockReturnValueOnce(new Promise<string>((ok) => (answer = ok)));
+    let answer = (_: { text: string }) => {};
+    ask.mockReturnValueOnce(new Promise<{ text: string }>((ok) => (answer = ok)));
     const first = useConsult.getState().ask('a', row('one'), 'q1');
     await useConsult.getState().ask('a', row('one'), 'q2');
     expect(ask).toHaveBeenCalledTimes(1);
     useConsult.getState().forget('a');
-    answer('late');
+    answer({ text: 'late' });
     await first;
     expect(useConsult.getState().chats.a).toBeUndefined();
   });

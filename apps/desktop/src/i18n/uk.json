@@ -1938,7 +1938,9 @@
   "core.gemini.key": "Google не прийняв ключ: {detail}",
   "core.gemini.model": "Ця модель недоступна. Виберіть іншу в налаштуваннях. ({detail})",
   "core.gemini.quota": "Ліміт вашого ключа Gemini вичерпано. Зачекайте трохи або перевірте ліміти в Google AI Studio. ({detail})",
-  "core.gemini.busy": "Gemini зараз перевантажений або не працює ({status}). Спробуйте за хвилину.",
+  "consult.slow": "Gemini перевантажений. Пробую ще раз, а тоді іншу модель…",
+  "consult.by": "Відповіла {model}, бо вибрана модель перевантажена.",
+  "core.gemini.busy": "Сервери Google перевантажені ({status}): кілька спроб та інші моделі не допомогли. Ваш ключ справний. Спробуйте за кілька хвилин. ({detail})",
   "core.gemini.http": "Gemini відхилив запит ({status}): {detail}",
   "core.gemini.noAnswer": "Gemini не дав відповіді ({reason}). Спробуйте запитати інакше."
 }

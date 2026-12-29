@@ -36,6 +36,8 @@ export interface ConsultTurn {
   text: string;
   /** User: the question alone, without the row's data around it. */
   question?: string;
+  /** Model: which one answered, when it stood in for an overloaded one. */
+  by?: string;
 }
 
 const block = (name: string, text: string, attrs = '') => `<${name}${attrs}>\n${text}\n</${name}>`;
@@ -105,10 +107,35 @@ export interface GeminiModel {
 export interface GeminiClient {
   /** Models that hold a text conversation. Free of charge: also the check of a key. */
   models(): Promise<GeminiModel[]>;
-  ask(model: string, system: string, turns: readonly ConsultTurn[]): Promise<string>;
+  /**
+   * An overloaded model (HTTP 5xx) is asked again after a short wait, then other Flash models are
+   * asked instead. `by` is set when another model answered; `onBusy` says that it takes longer.
+   */
+  ask(model: string, system: string, turns: readonly ConsultTurn[], onBusy?: () => void): Promise<{ text: string; by?: string }>;
 }
 
 const NOT_CHAT = /tts|image|audio|live|robotics|computer-use|embedding|omni/;
+
+/** Waits before asking an overloaded model again. */
+const RETRY_MS = [1500, 4000];
+/** After a model stood in, it is asked first for this long: the other one is likely still overloaded. */
+const STAND_IN_MS = 10 * 60_000;
+
+/** Flash models to ask instead of an overloaded one, newest first; previews and dated versions are left out. */
+export function standIns(models: readonly GeminiModel[], busy: string): string[] {
+  const flash = models
+    .flatMap(({ id }) => {
+      const m = /^gemini-(\d+(?:\.\d+)?)-flash(-lite)?$/.exec(id);
+      return m ? [{ id, version: Number(m[1]), lite: m[2] !== undefined }] : [];
+    })
+    .sort((a, b) => Number(a.lite) - Number(b.lite) || b.version - a.version);
+  // Google's alias is the newest Flash, so that one is overloaded as well.
+  const same = busy === GEMINI_DEFAULT_MODEL ? flash.find((m) => !m.lite)?.id : busy;
+  const others = flash.filter((m) => m.id !== same);
+  const full = others.find((m) => !m.lite);
+  const lite = others.find((m) => m.lite);
+  return [full, lite].flatMap((m) => (m ? [m.id] : []));
+}
 
 function failure(status: number, body: string): CoreError {
   let detail = body.slice(0, 300);
@@ -130,21 +157,24 @@ interface Generated {
   promptFeedback?: { blockReason?: string };
 }
 
-export function geminiClient(request: GeminiRequest): GeminiClient {
+export function geminiClient(request: GeminiRequest, wait = (ms: number) => new Promise<void>((done) => void setTimeout(done, ms))): GeminiClient {
   const call = async (method: 'GET' | 'POST', path: string, body?: string): Promise<unknown> => {
     const r = await request(method, path, body);
     if (r.status < 200 || r.status >= 300) throw failure(r.status, r.body);
     return JSON.parse(r.body) as unknown;
   };
-  return {
-    async models() {
+  const isBusy = (e: unknown) => e instanceof CoreError && e.code === 'gemini.busy';
+  let standIn: { of: string; id: string; until: number } | undefined;
+
+  const client = {
+    async models(): Promise<GeminiModel[]> {
       const r = (await call('GET', GEMINI_MODELS_PATH)) as { models?: { name: string; displayName?: string; supportedGenerationMethods?: string[] }[] };
       return (r.models ?? [])
         .map((m) => ({ id: m.name.replace(/^models\//, ''), name: m.displayName ?? m.name, can: m.supportedGenerationMethods ?? [] }))
         .filter((m) => m.id.startsWith('gemini-') && m.can.includes('generateContent') && !NOT_CHAT.test(m.id))
         .map(({ id, name }) => ({ id, name }));
     },
-    async ask(model, system, turns) {
+    async once(model: string, system: string, turns: readonly ConsultTurn[]): Promise<string> {
       const body = JSON.stringify({
         systemInstruction: { parts: [{ text: system }] },
         contents: turns.map((t) => ({ role: t.role, parts: [{ text: t.text }] })),
@@ -155,6 +185,44 @@ export function geminiClient(request: GeminiRequest): GeminiClient {
       if (text !== '') return text;
       const reason = r.promptFeedback?.blockReason ?? first?.finishReason ?? '';
       throw new CoreError('gemini.noAnswer', { reason }, `Gemini gave no answer: ${reason}`);
+    },
+  };
+
+  return {
+    models: client.models,
+    async ask(model, system, turns, onBusy) {
+      let first: unknown;
+      if (standIn && standIn.of === model && Date.now() < standIn.until) {
+        const by = standIn.id;
+        try {
+          return { text: await client.once(by, system, turns), by };
+        } catch (e) {
+          if (!isBusy(e)) throw e;
+          standIn = undefined;
+        }
+      }
+      for (let i = 0; ; i++) {
+        try {
+          return { text: await client.once(model, system, turns) };
+        } catch (e) {
+          if (!isBusy(e)) throw e;
+          first ??= e;
+          onBusy?.();
+          if (i >= RETRY_MS.length) break;
+          await wait(RETRY_MS[i]!);
+        }
+      }
+      // When no other model helps, the user hears about the one they chose.
+      for (const by of standIns(await client.models().catch(() => []), model)) {
+        try {
+          const text = await client.once(by, system, turns);
+          standIn = { of: model, id: by, until: Date.now() + STAND_IN_MS };
+          return { text, by };
+        } catch {
+          /* the next one */
+        }
+      }
+      throw first;
     },
   };
 }
