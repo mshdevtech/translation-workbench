@@ -1,7 +1,7 @@
 // Conversations with an AI about single rows (§8 "Ask AI"). They live as long as the app is open,
 // so closing the editor or going to another row keeps them; an answer that comes late still lands
 // in its conversation. Nothing is sent without a click, and nothing here changes a row.
-import { answerParts, consultFirst, consultNext, type ConsultRow, consultSystem, type ConsultTurn, type CoreMessage, GEMINI_DEFAULT_MODEL, messageOf, type Unit } from '@tw/core';
+import { answerParts, consultFirst, consultNext, type ConsultProject, consultPrompt, type ConsultRow, consultSystem, type ConsultTurn, type CoreMessage, GEMINI_DEFAULT_MODEL, messageOf, type Unit } from '@tw/core';
 import { create } from 'zustand';
 import { backend } from './backend.ts';
 import { i18n } from './i18n/index.tsx';
@@ -41,10 +41,27 @@ export function consultRow(unit: Unit, target: string, others?: string[]): Consu
     prevSource: unit.prevSource || undefined,
     refs: (project?.config.languages.reference ?? []).map((r) => ({ id: r.id, lang: r.lang, text: unit.refs[r.id] ?? '' })),
     target,
-    terms: (qa?.ctx.glossary.entriesIn(unit.source) ?? []).map(({ source, target: to, note }) => ({ source, target: to, note })),
+    terms: (qa?.ctx.glossary.entriesIn(unit) ?? []).map(({ source, target: to, note }) => ({ source, target: to, note })),
     others,
   };
 }
+
+const consultProject = (): ConsultProject => {
+  const config = useStore.getState().project?.config;
+  return {
+    game: config?.game ?? '',
+    source: config?.languages.source ?? '',
+    target: config?.languages.target ?? '',
+    about: consultAbout(),
+    answerIn: i18n().lang,
+  };
+};
+
+/** Everything a question sends, as one text for another chat. */
+export const promptFor = (row: ConsultRow, question: string) => consultPrompt(consultProject(), row, question);
+
+/** The first question, by whether there is a translation to judge. */
+export const firstQuestion = (target: string) => i18n().t(target.trim() === '' ? 'consult.first.empty' : 'consult.first');
 
 /** The proposed text as the editor shows it, whichever way the model wrote its line breaks. */
 export const proposed = (text: string) => toEditor(fromEditor(text));
@@ -70,14 +87,7 @@ export const useConsult = create<ConsultState>((set, get) => {
     // Forgotten or asked again meanwhile: this answer has no place any more.
     const mine = () => get().chats[id]?.turns === turns;
     try {
-      const config = useStore.getState().project?.config;
-      const system = consultSystem({
-        game: config?.game ?? '',
-        source: config?.languages.source ?? '',
-        target: config?.languages.target ?? '',
-        about: consultAbout(),
-        answerIn: i18n().lang,
-      });
+      const system = consultSystem(consultProject());
       const answer = await backend.gemini.ask(geminiModel(), system, turns, () => {
         if (mine()) put(id, { turns, busy: true, slow: true, known: knownBefore });
       });

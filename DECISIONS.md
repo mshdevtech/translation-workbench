@@ -5,6 +5,26 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 
 ---
 
+## 2026-12-29 · Find and replace: ticked word forms first, the preview in their place
+
+**Status: decided** (owner's request).
+
+- Ticked forms are always at the top of the list; an unticked one goes back to its place. With 400 forms the ones that matter were hard to find.
+- The preview takes the place of the list of forms instead of appearing under it, where a long list hid it. "Back to word forms" returns with every tick and replacement kept.
+- The line with the count and the button stays in view while a list scrolls.
+
+## 2026-12-29 · Glossary terms in a reference's language; faster and portable AI questions
+
+**Status: decided** (owner's request; the new column of section 4 was approved by the owner the same day).
+
+- **`glossary.tsv` has an optional `lang` column.** Empty means the original, so existing files keep their meaning, and the column is written only once a term needs it. The language of a reference makes the term look into the row's references in that language (all of them, when there are several). The same word may appear once per language.
+- **The target language is shown, not chosen:** a project translates into one language, so another one would never be checked.
+- **A term of a reference also matches with other endings** (the stem matching of targets). The original stays exact. Without a dictionary this can find a related word too; the finding is a warning.
+- **Gemini thinks at the level `low`.** Google's defaults are medium for Flash and high for Helium, which costs most of the wait. Flash-Lite and the 2.x models are sent no level, and a model that refuses the setting is asked without it.
+- **A used-up limit (HTTP 429, 402) goes to the next Flash and Flash-Lite at once,** because Google sets the limits for each model. The user hears of it only when all are used up.
+- **A Gemini app subscription does not pay for the API**, so the question can be copied as one text for any chat. There a proposal is asked for in a code block, since nothing reads the `<translation>` marks.
+- "Copy key" in the editor became one icon that copies the key, the original and the references together. The key alone can still be copied from its column.
+
 ## 2026-12-29 · Ask AI: a conversation with Gemini about a row
 
 **Status: decided** (owner's request: ask an AI, for example Gemini, about the accuracy of a translation and go on in a chat).

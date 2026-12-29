@@ -39,16 +39,19 @@ export interface ReplaceScope {
    * glossary-driven replace limits itself to rows whose source has the glossary term).
    */
   sourceTerm?: string;
+  /** The term belongs to these references: it is looked for in their texts, with other endings too. */
+  termRefs?: string[];
 }
 
 /** A row filter for a scope: the target must be non-empty, and the row must match the scope. */
 export function scopeFilter(scope: ReplaceScope = {}): { file(path: string): boolean; unit(u: Unit): boolean } {
   const files = scope.files ? new Set(scope.files) : undefined;
   const statuses = scope.statuses ? new Set(scope.statuses) : undefined;
-  const term = scope.sourceTerm?.trim() ? compileTerms([{ text: scope.sourceTerm, stem: false }]) : undefined;
+  const term = scope.sourceTerm?.trim() ? compileTerms([{ text: scope.sourceTerm, stem: scope.termRefs !== undefined }]) : undefined;
+  const hasTerm = (u: Unit) => !term || (scope.termRefs ? scope.termRefs.some((id) => term.has(u.refs[id] ?? '', 0)) : term.has(u.source, 0));
   return {
     file: (path) => !files || files.has(path),
-    unit: (u) => u.target !== '' && (!statuses || statuses.has(u.status)) && (!term || term.has(u.source, 0)),
+    unit: (u) => u.target !== '' && (!statuses || statuses.has(u.status)) && hasTerm(u),
   };
 }
 

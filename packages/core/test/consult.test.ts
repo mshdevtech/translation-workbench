@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { answerParts, consultFirst, consultNext, type ConsultRow, consultSystem, CoreError, GEMINI_DEFAULT_MODEL, GEMINI_PATHS, geminiClient, standIns } from '../src/index.ts';
+import { answerParts, consultFirst, consultNext, consultPrompt, type ConsultRow, consultSystem, CoreError, GEMINI_DEFAULT_MODEL, GEMINI_PATHS, geminiClient, standIns, thinksLess } from '../src/index.ts';
 
 const row: ConsultRow = {
   key: 'unit_7', file: 'text/db/units.loc.tsv', source: 'The Chief\\nrides', refs: [{ id: 'de', lang: 'de', text: 'Der Chef' }, { id: 'fr', lang: 'fr', text: ' ' }],
@@ -40,6 +40,15 @@ describe('what is sent', () => {
     expect(consultNext('And now?', 'New')).toEqual({ role: 'user', question: 'And now?', text: '<current_translation>\nNew\n</current_translation>\n\nAnd now?' });
   });
 
+  it('the prompt for another chat has everything in one text and asks for code blocks', () => {
+    const text = consultPrompt(project, row, 'Is it good?');
+    expect(text).toContain('A mod set in 1212.');
+    expect(text).toContain(`<key>\n${row.key}`);
+    expect(text).toMatch(/Is it good\?$/);
+    expect(text).toContain('code block');
+    expect(text).not.toContain('<translation>');
+  });
+
   it('the instructions name the languages and hold what the user says about the project', () => {
     const s = consultSystem(project);
     expect(s).toContain('from "en" to "uk"');
@@ -68,6 +77,7 @@ describe('Gemini', () => {
     expect(JSON.parse(sent[0]!.body!)).toEqual({
       systemInstruction: { parts: [{ text: 'sys' }] },
       contents: [{ role: 'user', parts: [{ text: 'a' }] }, { role: 'model', parts: [{ text: 'b' }] }, { role: 'user', parts: [{ text: 'c' }] }],
+      generationConfig: { thinkingConfig: { thinkingLevel: 'low' } },
     });
   });
 
@@ -122,9 +132,40 @@ describe('Gemini', () => {
     const all = crowded(new Set([GEMINI_DEFAULT_MODEL, 'gemini-3.6-flash', 'gemini-3.5-flash-lite']));
     expect(await codeOf(all.client.ask(GEMINI_DEFAULT_MODEL, 's', []))).toBe('gemini.busy');
     expect(all.asked).toHaveLength(5);
-    const quota = crowded(new Set(), { status: 429, body: '{}' });
-    expect(await codeOf(quota.client.ask(GEMINI_DEFAULT_MODEL, 's', []))).toBe('gemini.quota');
-    expect(quota.asked).toHaveLength(1);
+    const key = crowded(new Set(), { status: 403, body: '{}' });
+    expect(await codeOf(key.client.ask(GEMINI_DEFAULT_MODEL, 's', []))).toBe('gemini.key');
+    expect(key.asked).toHaveLength(1);
+  });
+
+  it('asks another model at once when the limit of the chosen one is used up', async () => {
+    const run = (usedUp: string[], status = 429) => {
+      const asked: string[] = [];
+      const client = geminiClient(async (method, path) => {
+        if (method === 'GET') return { status: 200, body: JSON.stringify({ models: ['gemini-helium', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'].map((n) => ({ name: `models/${n}`, supportedGenerationMethods: ['generateContent'] })) }) };
+        const id = /models\/(.+):/.exec(path)![1]!;
+        asked.push(id);
+        return usedUp.includes(id) ? { status, body: '{}' } : { status: 200, body: JSON.stringify({ candidates: [{ content: { parts: [{ text: 'ok' }] } }] }) };
+      }, async () => { throw new Error('no wait expected'); });
+      return { client, asked };
+    };
+    const one = run(['gemini-helium']);
+    expect(await one.client.ask('gemini-helium', 's', [])).toEqual({ text: 'ok', by: 'gemini-3.8-flash' });
+    expect(one.asked).toEqual(['gemini-helium', 'gemini-3.8-flash']);
+    const all = run(['gemini-helium', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'], 402);
+    expect(await codeOf(all.client.ask('gemini-helium', 's', []))).toBe('gemini.quota');
+    expect(all.asked).toHaveLength(3);
+  });
+
+  it('asks for little thinking where the model knows the setting, and without it when refused', async () => {
+    expect(['gemini-helium', 'gemini-flash-latest', 'gemini-3.8-flash'].every(thinksLess)).toBe(true);
+    expect(['gemini-2.5-flash', 'gemini-3.5-flash-lite', 'gemini-flash-lite-latest'].some(thinksLess)).toBe(false);
+    const bodies: string[] = [];
+    const client = geminiClient(async (_m, _p, body) => {
+      bodies.push(body!);
+      return body!.includes('thinkingLevel') ? { status: 400, body: JSON.stringify({ error: { message: 'Thinking level is not supported.' } }) } : { status: 200, body: JSON.stringify({ candidates: [{ content: { parts: [{ text: 'ok' }] } }] }) };
+    });
+    expect(await client.ask('gemini-x', 's', [])).toEqual({ text: 'ok' });
+    expect(bodies).toHaveLength(2);
   });
 
   it('never picks the overloaded model itself as its stand-in', () => {

@@ -148,12 +148,13 @@ export function GlossaryText({ text, hits, side, marks = [], className = '' }: {
   );
 }
 
-/** Glossary hits of a row: source terms, and the targets of those terms found in the target. */
-export function glossaryHits(glossary: Glossary | undefined, unit: Pick<Unit, 'source' | 'target'>): { source: GlossaryHit[]; target: GlossaryHit[] } {
+/** Glossary hits of a row: source terms, and the targets found for them and for the terms of the references. */
+export function glossaryHits(glossary: Glossary | undefined, unit: Pick<Unit, 'source' | 'target'> & Partial<Pick<Unit, 'refs'>>): { source: GlossaryHit[]; target: GlossaryHit[] } {
   if (!glossary || glossary.entries.length === 0) return { source: [], target: [] };
   const source = glossary.sourceHits(unit.source);
-  if (source.length === 0) return { source, target: [] };
-  return { source, target: unit.target ? glossary.targetHits(unit.target, [...new Set(source.map((h) => h.entry))]) : [] };
+  if (!unit.target) return { source, target: [] };
+  const entries = glossary.entriesIn(unit);
+  return { source, target: entries.length > 0 ? glossary.targetHits(unit.target, entries) : [] };
 }
 
 export const useGlossary = () => useStore((s) => s.qa?.ctx.glossary);
@@ -163,6 +164,14 @@ export function SourceCell(props: CustomCellRendererProps<Unit, string>) {
   const marks = useMarks(props.data);
   if (!props.value || !props.data) return null;
   return <GlossaryText text={props.value} hits={glossaryHits(glossary, props.data).source} side="source" marks={marks.source} />;
+}
+
+/** A reference, with the terms that are in its language. */
+export function RefCell(props: CustomCellRendererProps<Unit, string>) {
+  const glossary = useGlossary();
+  if (!props.value) return null;
+  const id = props.column?.getColId().replace(/^ref:/, '') ?? '';
+  return <GlossaryText text={props.value} hits={glossary?.refHits(id, props.value) ?? []} side="source" />;
 }
 
 /** What a grid passes to its cells. */

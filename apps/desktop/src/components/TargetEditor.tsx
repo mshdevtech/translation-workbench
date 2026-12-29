@@ -10,12 +10,13 @@ import { Tip, useI18n } from '../i18n/index.tsx';
 import { editorKey, fromEditor, toEditor } from '../logic/editor.ts';
 import { toBox } from '../logic/marks.ts';
 import { MARGIN } from '../logic/placement.ts';
-import { termFrom } from '../logic/term.ts';
+import { termFrom, termIn } from '../logic/term.ts';
 import { useStore } from '../store.ts';
 import { closeTip, leaveTip, requestTip } from '../tooltip.tsx';
 import { IssueNotes, MarkedLines, MarkedUnderlay, markStyle } from './cells.tsx';
-import { chatId, consultRow, useConsult } from '../consult.ts';
+import { chatId, consultRow, firstQuestion, promptFor, useConsult } from '../consult.ts';
 import { ConsultChat } from './ConsultChat.tsx';
+import { CopyButton } from './CopyButton.tsx';
 import { ContextMenu } from './ContextMenu.tsx';
 import { GlossaryForm, type Term } from './GlossaryForm.tsx';
 import { copyText } from './gridCopy.ts';
@@ -221,20 +222,22 @@ export function TargetEditor(props: CustomCellEditorProps<Unit, string, { editor
     });
 
   // Right-click on the original or a reference: Copy the selected words, or the whole text.
-  const [menu, setMenu] = useState<{ at: { x: number; y: number }; whole: string; selected: string; isSource: boolean } | undefined>();
-  const onTextMenu = (whole: string, isSource = false) => (e: React.MouseEvent) => {
+  const [menu, setMenu] = useState<{ at: { x: number; y: number }; whole: string; selected: string; lang: string } | undefined>();
+  const onTextMenu = (whole: string, lang = '') => (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    setMenu({ at: { x: e.clientX, y: e.clientY }, whole, selected: window.getSelection()?.toString() ?? '', isSource });
+    setMenu({ at: { x: e.clientX, y: e.clientY }, whole, selected: window.getSelection()?.toString() ?? '', lang });
   };
-  // A new glossary term from the words selected in the original and in the box.
+  // A new glossary term from the words selected in the original or a reference, and in the box.
   const [term, setTerm] = useState<Term | undefined>();
-  const picked = useRef('');
+  const picked = useRef({ text: '', lang: '' });
+  const pick = (lang = '') => () => (picked.current = { text: window.getSelection()?.toString() ?? '', lang });
   const openTerm = () => {
     const el = area.current;
     if (!unit || !el) return;
     setNote(undefined);
-    setTerm({ source: termFrom(toEditor(unit.source), picked.current), target: termFrom(text, text.slice(el.selectionStart, el.selectionEnd)) });
+    const from = picked.current;
+    setTerm({ source: termIn(unit, from.lang, from.text, ctx?.refs), lang: from.lang, target: termFrom(text, text.slice(el.selectionStart, el.selectionEnd)) });
   };
   const closeTerm = () => {
     setTerm(undefined);
@@ -288,6 +291,8 @@ export function TargetEditor(props: CustomCellEditorProps<Unit, string, { editor
       return { ...p, start };
     });
   }, [unit]);
+  /** A reference in the language of the original has no terms of its own. */
+  const termLang = (lang: string) => (lang.toLowerCase() === (ctx?.sourceLang ?? '').toLowerCase() ? '' : lang);
   const refs = (ctx?.refs ?? []).filter((r) => (unit?.refs[r.id] ?? '').trim() !== '');
   /** The name of a text to translate from, with what can be done with that text beside it. */
   const inputHead = (label: string, from: string, lang: string) => (
@@ -334,23 +339,26 @@ export function TargetEditor(props: CustomCellEditorProps<Unit, string, { editor
             <span className="font-mono text-slate-700" data-testid="editor-key">{unit.key}</span>
             {` · ${unit.file}`}
           </p>
-          <Tip text={t('help.editor.copyKey')}>
-            <button
-              type="button"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => void copyText(unit.key)}
-              className={`${small} shrink-0 text-slate-600`}
-            >
-              {t('editor.copyKey')}
-            </button>
-          </Tip>
+          <CopyButton
+            label={t('editor.copyRow')}
+            help={t('help.editor.copyRow')}
+            className="shrink-0"
+            text={() =>
+              [
+                unit.key,
+                t('editor.original', { lang: ctx?.sourceLang ?? '' }),
+                toEditor(unit.source),
+                ...refs.flatMap((r) => [t('editor.reference', { id: r.id, lang: r.lang }), toEditor(unit.refs[r.id]!)]),
+              ].join('\n')
+            }
+          />
         </div>
       )}
       {unit && (
         <dl className="mb-2 max-h-60 space-y-2 overflow-y-auto text-[13px] leading-5">
           <div>
             {inputHead(t('editor.original', { lang: ctx?.sourceLang ?? '' }), unit.source, ctx?.sourceLang ?? AUTO_LANG)}
-            <dd tabIndex={-1} onMouseUp={() => (picked.current = window.getSelection()?.toString() ?? '')} onContextMenu={onTextMenu(toEditor(unit.source), true)} className="cursor-text select-text whitespace-pre-wrap break-words text-slate-800 outline-none">
+            <dd tabIndex={-1} onMouseUp={pick()} onContextMenu={onTextMenu(toEditor(unit.source))} className="cursor-text select-text whitespace-pre-wrap break-words text-slate-800 outline-none">
               {changes ? (
                 changes.map((p, i) =>
                   p.op === 'del' ? (
@@ -372,7 +380,7 @@ export function TargetEditor(props: CustomCellEditorProps<Unit, string, { editor
           {refs.map((r) => (
             <div key={r.id}>
               {inputHead(t('editor.reference', { id: r.id, lang: r.lang }), unit.refs[r.id]!, r.lang)}
-              <dd tabIndex={-1} onContextMenu={onTextMenu(toEditor(unit.refs[r.id]!))} className="cursor-text select-text whitespace-pre-wrap break-words text-slate-700 outline-none">
+              <dd tabIndex={-1} onMouseUp={pick(termLang(r.lang))} onContextMenu={onTextMenu(toEditor(unit.refs[r.id]!), termLang(r.lang))} className="cursor-text select-text whitespace-pre-wrap break-words text-slate-700 outline-none">
                 {toEditor(unit.refs[r.id]!)}
               </dd>
             </div>
@@ -460,6 +468,12 @@ export function TargetEditor(props: CustomCellEditorProps<Unit, string, { editor
                 {t(talked && !consulting ? 'editor.consultGoOn' : 'editor.consult')}
               </button>
             </Tip>
+            {/* The conversation has its own. */}
+            {!consulting && (
+              <CopyButton label={t('consult.copyPrompt')} help={t('help.consult.copyPrompt')} className="text-xs" text={() => promptFor(consultRow(unit, fromEditor(text)), firstQuestion(text))}>
+                {t('consult.prompt')}
+              </CopyButton>
+            )}
             {fix && (
               <Tip text={t('help.editor.fix', { rules: fix.rules.map((r) => t(`qa.rule.${r}`)).join(', ') })} align="end">
                 <button type="button" disabled={busy} onMouseDown={(e) => e.preventDefault()} onClick={() => replaceText(toEditor(fix.target))} className={`${small} font-medium text-emerald-700`}>
@@ -500,6 +514,7 @@ export function TargetEditor(props: CustomCellEditorProps<Unit, string, { editor
         <div className="mt-2 rounded-md bg-slate-50 p-2 ring-1 ring-slate-200">
           <GlossaryForm
             term={term}
+            unit={unit}
             onCancel={closeTerm}
             onDone={(added) => {
               closeTerm();
@@ -541,7 +556,7 @@ export function TargetEditor(props: CustomCellEditorProps<Unit, string, { editor
             <ConsultChat
               id={chat}
               row={() => consultRow(unit, fromEditor(area.current?.value ?? text))}
-              first={t(text.trim() === '' ? 'consult.first.empty' : 'consult.first')}
+              first={firstQuestion(text)}
               onUse={replaceText}
               onClose={() => {
                 setConsulting(false);
@@ -559,7 +574,7 @@ export function TargetEditor(props: CustomCellEditorProps<Unit, string, { editor
           items={[
             { label: t('editor.copySelected'), help: t('help.editor.copySelected'), shortcut: 'Ctrl+C', disabled: menu.selected === '', run: () => void copyText(menu.selected) },
             { label: t('editor.copyWhole'), help: t('help.editor.copyWhole'), run: () => void copyText(menu.whole) },
-            ...(menu.isSource ? [{ separator: true, label: t('term.add'), help: t('help.editor.term'), run: () => ((picked.current = menu.selected), openTerm()) }] : []),
+            { separator: true, label: t('term.add'), help: t('help.editor.term'), run: () => ((picked.current = { text: menu.selected, lang: menu.lang }), openTerm()) },
           ]}
         />
       )}

@@ -31,7 +31,7 @@ import {
   type UndoResult,
   type WordForm,
 } from '@tw/core';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PanelHelp, Rich, Tip, useI18n } from '../i18n/index.tsx';
 import { useStore } from '../store.ts';
 import { GameText, OriginalLine, ReferenceLines, useGlossary } from './cells.tsx';
@@ -61,6 +61,9 @@ const fail = (code: string, params: Record<string, string | number> = {}): never
  * (warlord, Warlord, WARLORD). Typed by the user, it is used as is.
  */
 const asWord = (term: string | undefined) => (term ? term.charAt(0).toLocaleLowerCase() + term.slice(1) : '');
+
+/** The line with the count and the button of a long list stays in view while the list scrolls. */
+const bar = 'sticky -top-3 z-10 flex flex-wrap items-center gap-3 border-b border-slate-200 bg-white py-2';
 
 const input = 'rounded-md border border-slate-300 px-2 py-1 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100';
 
@@ -107,9 +110,13 @@ export function ReplacePanel({ project, currentFile, onClose }: { project: Proje
     if (where === 'file' && currentFile) s.files = [currentFile];
     if (where === 'path') s.files = project.files.map((f) => f.path).filter((p) => p.toLowerCase().includes(pathFilter.trim().toLowerCase()));
     if (statuses.size < SEARCHABLE.length) s.statuses = [...statuses];
-    if (entry) s.sourceTerm = entry.source;
+    if (entry) {
+      s.sourceTerm = entry.source;
+      const refs = glossary?.refsOf(entry);
+      if (refs) s.termRefs = refs;
+    }
     return s;
-  }, [where, currentFile, pathFilter, statuses, project, entry]);
+  }, [where, currentFile, pathFilter, statuses, project, entry, glossary]);
 
   // Rows with the glossary term in the source, those without its target, and likely renderings.
   const termStats = useMemo(() => {
@@ -118,7 +125,7 @@ export function ReplacePanel({ project, currentFile, onClose }: { project: Proje
     let missing = 0;
     for (const f of project.files) {
       for (const u of f.units) {
-        if (u.target === '' || !glossary.sourceHas(entry, u.source)) continue;
+        if (u.target === '' || !glossary.sourceHas(entry, u)) continue;
         rows++;
         if (!glossary.hasTarget(entry, u.target)) missing++;
       }
@@ -244,7 +251,20 @@ export function ReplacePanel({ project, currentFile, onClose }: { project: Proje
     else next.add(id);
     setSelected(next);
   };
-  const setRow = (i: number, patch: Partial<FormRow>) => setRows(rows!.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  const setRow = (form: string, patch: Partial<FormRow>) => setRows(rows!.map((r) => (r.form === form ? { ...r, ...patch } : r)));
+  // The ticked forms first, both groups in the order they were found: an unticked one goes back to its place.
+  const ordered = useMemo(() => [...(rows ?? []).filter((r) => r.ticked), ...(rows ?? []).filter((r) => !r.ticked)], [rows]);
+  // What was asked for comes into view: the forms, or the preview that takes their place.
+  const panel = useRef<HTMLDivElement>(null);
+  const formsList = useRef<HTMLElement>(null);
+  const previewList = useRef<HTMLElement>(null);
+  const listedAs = !hits && rows ? stem : undefined;
+  useEffect(() => {
+    const box = panel.current;
+    const list = (hits ? previewList : formsList).current;
+    // Only this panel moves: scrollIntoView would move the whole window too.
+    if (box && list) box.scrollTop += list.getBoundingClientRect().top - box.getBoundingClientRect().top;
+  }, [hits, listedAs]);
 
   const files = hits ? new Set(hits.map((h) => h.file)).size : 0;
   const shown = useMemo(() => (hits ? (showAll ? hits : hits.slice(0, SHOWN)) : []), [hits, showAll]);
@@ -332,7 +352,7 @@ export function ReplacePanel({ project, currentFile, onClose }: { project: Proje
           </Tip>
         </span>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3 text-sm">
+      <div ref={panel} className="min-h-0 flex-1 overflow-y-auto px-4 py-3 text-sm">
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
           {mode !== 'pairs' ? (
             <div className="space-y-2">
@@ -351,7 +371,7 @@ export function ReplacePanel({ project, currentFile, onClose }: { project: Proje
                         >
                           {glossary.entries.map((g, i) => (
                             <option key={g.line} value={i}>
-                              {t('replace.glossary.option', { source: g.source, target: g.target })}
+                              {t('replace.glossary.option', { source: g.lang ? `${g.source} (${g.lang})` : g.source, target: g.target })}
                             </option>
                           ))}
                         </select>
@@ -542,9 +562,9 @@ export function ReplacePanel({ project, currentFile, onClose }: { project: Proje
           </div>
         </div>
 
-        {mode !== 'pairs' && rows && (
-          <section className="mt-4" aria-label={t('replace.formsSection')}>
-            <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 pb-2">
+        {mode !== 'pairs' && rows && !hits && (
+          <section ref={formsList} className="mt-4" aria-label={t('replace.formsSection')}>
+            <div className={bar}>
               <p className="text-sm text-slate-800">
                 <Rich text={t('replace.formsFound', { count: rows.filter((r) => r.info).length, stem, ticked: tickedCount })} />
               </p>
@@ -585,11 +605,11 @@ export function ReplacePanel({ project, currentFile, onClose }: { project: Proje
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {rows.map((r, i) => (
-                    <tr key={r.form} className={r.ticked ? '' : 'text-slate-400'}>
+                  {ordered.map((r, i) => (
+                    <tr key={r.form} className={r.ticked ? '' : `text-slate-400 ${ordered[i - 1]?.ticked ? 'border-t-2 border-slate-300' : ''}`}>
                       <td className="py-1">
                         <Tip text={t('help.replace.tickForm')}>
-                          <input type="checkbox" checked={r.ticked} onChange={(e) => setRow(i, { ticked: e.target.checked })} aria-label={t('replace.tickForm', { form: r.form })} />
+                          <input type="checkbox" checked={r.ticked} onChange={(e) => setRow(r.form, { ticked: e.target.checked })} aria-label={t('replace.tickForm', { form: r.form })} />
                         </Tip>
                       </td>
                       <td className="py-1">
@@ -606,7 +626,7 @@ export function ReplacePanel({ project, currentFile, onClose }: { project: Proje
                         <Tip text={t('help.replace.formReplacement')}>
                           <input
                             value={r.replacement}
-                            onChange={(e) => setRow(i, { replacement: e.target.value })}
+                            onChange={(e) => setRow(r.form, { replacement: e.target.value })}
                             aria-label={t('replace.replacementFor', { form: r.form })}
                             className="w-40 rounded border border-slate-300 px-1.5 py-0.5 text-[13px]"
                           />
@@ -685,8 +705,15 @@ export function ReplacePanel({ project, currentFile, onClose }: { project: Proje
         )}
 
         {hits && (
-          <section className="mt-4" aria-label={t('replace.previewSection')}>
-            <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 pb-2">
+          <section ref={previewList} className="mt-4" aria-label={t('replace.previewSection')}>
+            <div className={bar}>
+              {mode !== 'pairs' && rows && (
+                <Tip text={t('help.replace.backToForms')}>
+                  <button type="button" onClick={() => setHits(undefined)} className="rounded-md bg-white px-2.5 py-1 text-xs font-medium text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50">
+                    ← {t('replace.backToForms')}
+                  </button>
+                </Tip>
+              )}
               <p className="text-sm text-slate-800">
                 <Rich text={t('replace.previewSummary', { count: hits.length, files, selected: selected.size })} />
               </p>

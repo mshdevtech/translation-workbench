@@ -67,7 +67,7 @@ A project folder looks like this (see `examples/mk1212/project.yaml`):
 | `refs/<id>/` | Other translations to look at, for example Russian |
 | `bases/<name>/` | An existing translation to start from |
 | `work/<lang>/` | **Your translation.** Small text files, saved automatically |
-| `glossary.tsv` | Your terms: `source`, `target`, `note` (optional) |
+| `glossary.tsv` | Your terms: `source`, `target`, `note` (optional), `lang` (optional: a reference's language) |
 | `style.yaml` | Your style rules: quotes, dash, forbidden words (optional) |
 | `export/` | The finished game files, made by **Export** |
 

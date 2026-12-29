@@ -7,7 +7,7 @@ import { acceptIssues, canAcceptIssue, editTarget, FIXABLE_RULES, fixRow, hasAcc
 import type { CellContextMenuEvent, GridApi, IRowNode } from 'ag-grid-community';
 import { useCallback, useEffect, useState } from 'react';
 import { Rich, Tip, useI18n } from '../i18n/index.tsx';
-import { chatId, useConsult } from '../consult.ts';
+import { chatId, consultRow, firstQuestion, promptFor, useConsult } from '../consult.ts';
 import { useStore } from '../store.ts';
 import { closeTip } from '../tooltip.tsx';
 import { GameText } from './cells.tsx';
@@ -166,6 +166,7 @@ export function useRowMenu(scope: RowScope) {
           });
         },
       });
+      items.push({ label: t('consult.copyPrompt'), help: t('help.consult.copyPrompt'), run: () => void copyText(promptFor(consultRow(u, u.target), firstQuestion(u.target))) });
     }
 
     const drafts = rows.filter((x) => !!x.mt.deepl && x.target !== x.mt.deepl);

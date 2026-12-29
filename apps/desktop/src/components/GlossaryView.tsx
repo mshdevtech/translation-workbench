@@ -7,11 +7,14 @@ import { useMemo, useRef, useState } from 'react';
 import { PanelHelp, Rich, Tip, useI18n } from '../i18n/index.tsx';
 import { useStore } from '../store.ts';
 import { agLocaleText } from './agLocale.ts';
+import { termLangs } from '../logic/term.ts';
+import { TermLang } from './GlossaryForm.tsx';
 import { gridTheme } from './gridTheme.ts';
 
 const FIELDS = ['source', 'target', 'note'] as const;
-type Draft = Pick<GlossaryEntry, (typeof FIELDS)[number]>;
-const EMPTY: Draft = { source: '', target: '', note: '' };
+type Draft = Pick<GlossaryEntry, (typeof FIELDS)[number]> & { lang: string };
+const EMPTY: Draft = { source: '', target: '', note: '', lang: '' };
+const draftOf = (e: GlossaryEntry): Draft => ({ source: e.source, target: e.target, note: e.note, lang: e.lang ?? '' });
 
 export function GlossaryView({ project }: { project: Project }) {
   const { t, m, lang } = useI18n();
@@ -42,12 +45,15 @@ export function GlossaryView({ project }: { project: Project }) {
   const ready = draft.source.trim() !== '' && draft.target.trim() !== '';
   const add = async () => {
     if (!ready || !(await change({ entry: draft }))) return;
-    setDraft(EMPTY);
+    // The next term is likely in the same language.
+    setDraft({ ...EMPTY, lang: draft.lang });
     first.current?.focus();
   };
   const remove = useRef<(e: GlossaryEntry) => void>(() => {});
-  remove.current = (e) => void change({ remove: e.line }).then((ok) => ok && setDeleted({ source: e.source, target: e.target, note: e.note }));
+  remove.current = (e) => void change({ remove: e.line }).then((ok) => ok && setDeleted(draftOf(e)));
 
+  const languages = project.config.languages;
+  const langs = termLangs(languages);
   const columns = useMemo(
     (): ColDef<GlossaryEntry>[] => [
       ...FIELDS.map(
@@ -60,11 +66,32 @@ export function GlossaryView({ project }: { project: Project }) {
           // The file decides: the cell shows the new text once it is written.
           valueSetter: (p) => {
             const value = String(p.newValue ?? '');
-            if (value !== p.data[field]) void change({ line: p.data.line, entry: { source: p.data.source, target: p.data.target, note: p.data.note, [field]: value } });
+            if (value !== p.data[field]) void change({ line: p.data.line, entry: { ...draftOf(p.data), [field]: value } });
             return false;
           },
         }),
       ),
+      ...(langs.length < 2
+        ? []
+        : [
+            {
+              colId: 'lang',
+              headerName: t('glossaryView.col.lang'),
+              headerTooltip: t('help.glossaryView.col.lang'),
+              width: 130,
+              flex: 0,
+              editable: true,
+              valueGetter: (p) => p.data?.lang ?? '',
+              valueFormatter: (p) => t('glossaryView.langs', { from: p.value || languages.source, to: languages.target }),
+              cellEditor: 'agSelectCellEditor',
+              cellEditorParams: { values: langs },
+              valueSetter: (p) => {
+                const lang = String(p.newValue ?? '');
+                if (lang !== (p.data.lang ?? '')) void change({ line: p.data.line, entry: { ...draftOf(p.data), lang } });
+                return false;
+              },
+            } satisfies ColDef<GlossaryEntry>,
+          ]),
       {
         colId: 'delete',
         headerName: t('glossaryView.delete'),
@@ -78,7 +105,7 @@ export function GlossaryView({ project }: { project: Project }) {
       },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [t],
+    [t, languages, langs.length],
   );
 
   return (
@@ -107,6 +134,7 @@ export function GlossaryView({ project }: { project: Project }) {
           void add();
         }}
       >
+        <TermLang value={draft.lang} onChange={(lang) => setDraft({ ...draft, lang })} />
         {FIELDS.map((field) => (
           <div key={field} className={field === 'note' ? 'min-w-40 flex-[2]' : 'min-w-40 flex-1'}>
             <Tip block text={t(`help.glossaryView.col.${field}`)}>
@@ -153,7 +181,7 @@ export function GlossaryView({ project }: { project: Project }) {
             theme={gridTheme}
             localeText={localeText}
             rowData={project.glossary}
-            getRowId={(p) => p.data.source.toLocaleLowerCase()}
+            getRowId={(p) => `${p.data.lang ?? ''}\t${p.data.source.toLocaleLowerCase()}`}
             quickFilterText={search}
             defaultColDef={{ resizable: true, sortable: true, filter: true, flex: 1 }}
             columnDefs={columns}

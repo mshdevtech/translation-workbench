@@ -3,7 +3,7 @@
 import { type CoreMessage, messageOf, type Unit } from '@tw/core';
 import { useEffect, useRef, useState } from 'react';
 import { Tip, useI18n } from '../i18n/index.tsx';
-import { termFrom } from '../logic/term.ts';
+import { termFrom, termIn, termLangs } from '../logic/term.ts';
 import { useStore } from '../store.ts';
 import { GameText } from './cells.tsx';
 import { trapFocus } from './ConfirmDialog.tsx';
@@ -11,19 +11,46 @@ import { trapFocus } from './ConfirmDialog.tsx';
 export interface Term {
   source: string;
   target: string;
+  /** The language of the term when it is a reference's; '' or none for the original. */
+  lang?: string;
 }
 
 const FIELDS = ['source', 'target', 'note'] as const;
 
-export function GlossaryForm({ term, onDone, onCancel }: { term: Term; onDone: (added: Term) => void; onCancel: () => void }) {
+/** Which language a term is in, and into which it is translated. Left out when there is no choice. */
+export function TermLang({ value, onChange }: { value: string; onChange: (lang: string) => void }) {
+  const { t } = useI18n();
+  const languages = useStore((s) => s.project?.config.languages);
+  const langs = languages ? termLangs(languages) : [''];
+  if (!languages || langs.length < 2) return null;
+  return (
+    <Tip text={t('help.glossaryView.col.lang')}>
+      <select value={value} onChange={(e) => onChange(e.target.value)} aria-label={t('glossaryView.col.lang')} className="rounded-md border border-slate-300 bg-white px-2 py-1 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100">
+        {langs.map((l) => (
+          <option key={l} value={l}>
+            {t('glossaryView.langs', { from: l || languages.source, to: languages.target })}
+          </option>
+        ))}
+      </select>
+    </Tip>
+  );
+}
+
+export function GlossaryForm({ term, unit, onDone, onCancel }: { term: Term; unit?: Unit | undefined; onDone: (added: Term) => void; onCancel: () => void }) {
   const { t, m } = useI18n();
   const edit = useStore((s) => s.editGlossary);
-  const [draft, setDraft] = useState({ ...term, note: '' });
+  const [draft, setDraft] = useState({ ...term, lang: term.lang ?? '', note: '' });
   const [error, setError] = useState<CoreMessage | undefined>();
   const [busy, setBusy] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   // The first field that still needs text.
   useEffect(() => box.current?.querySelectorAll('input')[term.source === '' ? 0 : 1]?.focus(), [term]);
+  const refs = useStore((s) => s.project?.config.languages.reference);
+  /** Another language: the row's short text in it takes the place of a term the user has not typed. */
+  const setLang = (lang: string) => {
+    const untouched = draft.source === term.source || draft.source.trim() === '' || (unit && draft.source === termIn(unit, draft.lang, '', refs));
+    setDraft({ ...draft, lang, source: lang === (term.lang ?? '') && untouched ? term.source : unit && untouched ? termIn(unit, lang, '', refs) : draft.source });
+  };
   const ready = draft.source.trim() !== '' && draft.target.trim() !== '' && !busy;
   const add = async () => {
     if (!ready) return;
@@ -53,6 +80,7 @@ export function GlossaryForm({ term, onDone, onCancel }: { term: Term; onDone: (
       }}
     >
       <div className="flex flex-wrap gap-2">
+        <TermLang value={draft.lang} onChange={setLang} />
         {FIELDS.map((field) => (
           <div key={field} className="min-w-32 flex-1">
             <Tip block text={t(`help.glossaryView.col.${field}`)}>
@@ -88,9 +116,12 @@ export function GlossaryForm({ term, onDone, onCancel }: { term: Term; onDone: (
   );
 }
 
+const NO_REFS: { id: string; lang: string }[] = [];
+
 /** The form over a grid, with the row's texts to look at or copy from. */
 export function GlossaryDialog({ unit, term: given, onClose }: { unit: Unit; term?: Term | undefined; onClose: () => void }) {
   const { t } = useI18n();
+  const refs = useStore((s) => s.project?.config.languages.reference ?? NO_REFS).filter((r) => (unit.refs[r.id] ?? '').trim() !== '');
   const [term] = useState(() => given ?? ({ source: termFrom(unit.source), target: termFrom(unit.target) }));
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/30 p-4" onMouseDown={onClose}>
@@ -109,11 +140,16 @@ export function GlossaryDialog({ unit, term: given, onClose }: { unit: Unit; ter
           <p className="cursor-text select-text break-words text-slate-800">
             <GameText text={unit.source} />
           </p>
+          {refs.map((r) => (
+            <p key={r.id} className="cursor-text select-text break-words text-slate-600">
+              {r.id}: <GameText text={unit.refs[r.id]!} />
+            </p>
+          ))}
           <p className="cursor-text select-text break-words text-slate-500">
             <GameText text={unit.target} />
           </p>
         </div>
-        <GlossaryForm term={term} onDone={onClose} onCancel={onClose} />
+        <GlossaryForm term={term} unit={unit} onDone={onClose} onCancel={onClose} />
       </div>
     </div>
   );

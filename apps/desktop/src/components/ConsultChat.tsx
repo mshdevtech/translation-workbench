@@ -4,8 +4,9 @@
 import type { ConsultRow } from '@tw/core';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { backend, type KeyStatus } from '../backend.ts';
-import { answerParts, consultAbout, proposed, setConsultAbout, useConsult } from '../consult.ts';
+import { answerParts, consultAbout, promptFor, proposed, setConsultAbout, useConsult } from '../consult.ts';
 import { Tip, useI18n } from '../i18n/index.tsx';
+import { CopyButton } from './CopyButton.tsx';
 import { KeySetting } from './KeySetting.tsx';
 
 const link = 'rounded px-1.5 leading-5 text-slate-600 hover:bg-slate-200 disabled:opacity-40';
@@ -93,6 +94,13 @@ export function ConsultChat({
     >
       <header className="flex items-center gap-1 border-b border-slate-200 px-2 py-1 text-xs">
         <span className="mr-auto font-medium text-slate-700">{t('consult.title')}</span>
+        <CopyButton
+          label={t('consult.copyPrompt')}
+          help={t('help.consult.copyPrompt')}
+          text={() => promptFor(row(), draft.trim() || (turns.findLast((x) => x.role === 'user')?.question ?? first))}
+        >
+          {t('consult.prompt')}
+        </CopyButton>
         <Tip text={t('help.consult.about')} align="end">
           <button type="button" className={link} aria-expanded={aboutOpen} onClick={() => setAboutOpen(!aboutOpen)}>
             {t('consult.about')}
