@@ -37,6 +37,7 @@ export { luaUse, type LuaScript, type LuaUse } from './luaflow.ts';
 export { isOrderKey, pairLua } from './luapair.ts';
 export * from './scripts.ts';
 export * from './carry.ts';
+export * from './backup.ts';
 export * from './qafix.ts';
 export * from './links.ts';
 export * from './marks.ts';

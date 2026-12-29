@@ -5,6 +5,18 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 
 ---
 
+## 2026-12-29 · Backups
+
+**Status: decided** (owner's request: by hand, before risky actions, and by time).
+
+- **A zip for each backup, no new dependency.** The platform's CompressionStream packs it; any program opens it, so the work is safe even without this app. The owner's work is 19 MB on disk and 3.4 MB packed.
+- **Work never lands on other originals.** The game texts change only with an update, so they are kept once per version and shared. Restoring a backup from before an update brings its texts back, and the update is offered again. References and the mod's own `pack/` files: references are included, `pack/` (26 MB of fonts and images, which the app does not change) and `export/` are not.
+- **A change on screen is saved later than it is made**, so a big change takes the files it touches as they were, in memory, and the backup is written before the save.
+- **An action that waits for its backup does not start when it fails.** A change in the table goes on (Undo still has it) and the failure is shown.
+- DeepL runs are not backed up: they write drafts only. Taking 50 drafts or more is.
+- Backups are on the same disk: they help against mistakes, not against a broken disk.
+- `backups/` is added to the `.gitignore` of new projects; an older project keeps its own file.
+
 ## 2026-12-29 · Types of findings as buttons in Errors and advice
 
 **Status: decided** (owner's request).

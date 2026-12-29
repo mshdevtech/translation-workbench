@@ -1,8 +1,9 @@
 import { isTauri } from '@tauri-apps/api/core';
-import { isUnchangedRename, type Project, type Unit } from '@tw/core';
+import { isUnchangedRename, messageOf, type Project, type Unit } from '@tw/core';
 import { useEffect, useMemo, useState } from 'react';
 import { backend } from './backend.ts';
 import { AutopreparePanel } from './components/AutopreparePanel.tsx';
+import { BackupNotice, BackupsView } from './components/BackupsView.tsx';
 import { ConfirmDialog } from './components/ConfirmDialog.tsx';
 import { DeeplPanel } from './components/DeeplPanel.tsx';
 import { FileList, Progress, shortName } from './components/FileList.tsx';
@@ -318,7 +319,7 @@ function NavRail({ active, onGo }: { active: View; onGo: (v: View) => void }) {
 }
 
 /** The views in the order of the work: translate and check, helpers, then the mod and its export. */
-const NAV: View[] = ['home', 'translate', 'queue', 'qa', 'consistency', 'glossary', 'prepare', 'deepl', 'replace', 'mods', 'export', 'settings'];
+const NAV: View[] = ['home', 'translate', 'queue', 'qa', 'consistency', 'glossary', 'prepare', 'deepl', 'replace', 'mods', 'export', 'backups', 'settings'];
 const NAV_GAP_BEFORE = new Set<View>(['prepare', 'mods']);
 const VIEW_SHORTCUTS: Partial<Record<View, string>> = {
   home: 'Ctrl+1',
@@ -358,6 +359,7 @@ function WorkspaceReady({ project }: { project: Project }) {
   const undoStack = useStore((s) => s.undoStack);
   const undo = useStore((s) => s.undo);
   const similar = useStore((s) => s.similar);
+  const backupBusy = useStore((s) => s.backupBusy);
   const lastStep = undoStack.at(-1);
   const [resetOpen, setResetOpen] = useState(false);
   const [fixAll, setFixAll] = useState<{ rows: Unit[]; scope: 'project' | 'list' | 'file' } | undefined>();
@@ -408,6 +410,20 @@ function WorkspaceReady({ project }: { project: Project }) {
     { id: 'close', menu: 'file', label: t('header.close'), help: t('help.header.close'), run: () => void close(), disabled: running !== undefined || exporting },
     { id: 'export', menu: 'file', tip: true, separator: true, label: t('menu.file.export'), help: t('help.header.export', { policy: project.config.emptyPolicy }), shortcut: 'Ctrl+E', disabled: exporting, run: () => (ui.go('export'), void runExport()) },
     { id: 'report', menu: 'file', label: t('header.report'), help: t('help.header.report'), run: () => ui.setReportOpen(!ui.reportOpen), checked: ui.reportOpen },
+    {
+      id: 'backup',
+      menu: 'file',
+      tip: true,
+      separator: true,
+      label: t('backups.make'),
+      help: t('help.backups.make'),
+      disabled: running !== undefined || backupBusy !== undefined,
+      run: () => {
+        ui.go('backups');
+        // The view shows it in the list, or says why it was not made.
+        void useStore.getState().backupNow('manual').catch((e: unknown) => useStore.setState({ backupError: messageOf(e) }));
+      },
+    },
     // Edit
     {
       id: 'undo',
@@ -710,6 +726,7 @@ function WorkspaceReady({ project }: { project: Project }) {
       )}
       {ui.importOpen && newFiles > 0 && <ImportPanel project={project} newFiles={newFiles} onClose={() => ui.setImportOpen(false)} />}
       <RunReport />
+      <BackupNotice />
       {/* Over the page, not in it: a table that moves after every edit makes the next click miss. */}
       <div className="pointer-events-none fixed inset-x-0 bottom-3 z-40 flex flex-col items-center gap-2 px-4 *:pointer-events-auto">
         {rowView && <SimilarNotice />}
@@ -761,6 +778,8 @@ function WorkspaceReady({ project }: { project: Project }) {
                 <ConsistencyView project={project} filter={place.filter} onFilter={ui.setFilter} onOpen={openRow} onFixAll={(rows) => setFixAll({ rows, scope: 'list' })} />
               ) : view === 'replace' ? (
                 <ReplacePanel project={project} currentFile={file?.path} onClose={ui.back} />
+              ) : view === 'backups' ? (
+                <BackupsView />
               ) : view === 'glossary' ? (
                 <GlossaryView project={project} />
               ) : view === 'export' ? (

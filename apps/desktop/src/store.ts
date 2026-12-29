@@ -1,6 +1,19 @@
 // App state (Zustand). Core owns the data rules; this file only sequences loading, autosave
 // and export. Units are replaced in place in `file.units`, so the grid's row objects stay in sync.
 import {
+  type BackupDiff,
+  type BackupInfo,
+  type BackupReason,
+  compareBackup,
+  createBackup,
+  listBackups,
+  originalsId,
+  removeBackups,
+  restoreBackup,
+  staleBackups,
+  toWorkRows,
+  workFilePath,
+  writeWorkFile,
   acceptRow,
   acceptUnchangedRename,
   applyAutoprepare,
@@ -77,7 +90,7 @@ import {
 } from '@tw/core';
 import { create } from 'zustand';
 import type { StepId } from './logic/checklist.ts';
-import { isNumber, loadPref, savePref } from './logic/prefs.ts';
+import { isBool, isNumber, loadPref, savePref } from './logic/prefs.ts';
 import { modAdvice, packStates, takenDates } from './logic/mods.ts';
 import { allInstalled } from './mods.ts';
 import { EMPTY_STATE, parseState, type ProjectState, serializeState, STATE_PATH, type StepMark } from './logic/projectState.ts';
@@ -321,6 +334,24 @@ interface State {
   carryError?: CoreMessage | undefined;
   /** Takes the work done in another project folder of the same mod. */
   runCarry(folder: string): Promise<void>;
+
+  /** Backups (§8), newest first; undefined until they are listed. */
+  backups?: BackupInfo[] | undefined;
+  backupBusy?: 'backup' | 'restore' | undefined;
+  /** An automatic backup that failed: the user is told, or they would count on it. */
+  backupError?: CoreMessage | undefined;
+  autoBackup: boolean;
+  setAutoBackup(on: boolean): void;
+  loadBackups(): Promise<void>;
+  /** A backup the user asked for (or a reset's): made even when automatic ones are off. */
+  backupNow(reason: 'manual' | 'reset', name?: string): Promise<void>;
+  /** Saves the project, then backs it up before an action that changes many rows or files. Throws when that fails, so the action does not start. */
+  guard(reason: BackupReason, rows?: number): Promise<void>;
+  compareBackup(info: BackupInfo): Promise<BackupDiff>;
+  /** Puts the project back as it was, after a backup of how it is now. */
+  restore(info: BackupInfo): Promise<void>;
+  deleteBackup(info: BackupInfo): Promise<void>;
+  dismissBackupError(): void;
 }
 
 const AUTOSAVE_MS = 600;
@@ -328,6 +359,22 @@ let tmCache: { project: Project; tm: Tm } | undefined;
 const RECENT_KEY = 'tw.recentProject';
 let timer: ReturnType<typeof setTimeout> | undefined;
 let saving: Promise<void> = Promise.resolve();
+
+/** Runs after every save asked for so far, and before any asked for later. */
+function inTurn<T>(job: () => Promise<T>): Promise<T> {
+  const done = saving.then(job);
+  saving = done.then(() => undefined, () => undefined);
+  return done;
+}
+
+/** A change of this many rows at once is backed up first. */
+export const BULK_ROWS = 50;
+const BACKUP_EVERY_MS = 30 * 60_000;
+let backupTimer: ReturnType<typeof setInterval> | undefined;
+/** When the last timed or opening backup looked at the project. */
+let backedUpAt = 0;
+/** The id of the open project's game texts: reading them all takes a second, and only an update changes them. */
+let originals: { root: string; id: string } | undefined;
 
 export function recentProject(): string | null {
   try {
@@ -343,7 +390,47 @@ function messages(e: unknown): CoreMessage[] {
   return [messageOf(e)];
 }
 
-export const useStore = create<State>((set, get) => ({
+export const useStore = create<State>((set, get) => {
+  /** One backup of the open project, in turn with the saves. Old automatic ones go after it. */
+  function backUp(o: { reason: BackupReason; rows?: number; name?: string; files?: ReadonlyMap<string, Uint8Array> }): Promise<void> {
+    const { root } = get();
+    return inTurn(async () => {
+      const { project, fs } = get();
+      if (!project || !fs || root === undefined || get().root !== root) return;
+      if (originals?.root !== root) originals = { root, id: await originalsId(fs, project.config) };
+      const now = new Date();
+      await createBackup(fs, project.config, { ...o, now, originals: originals.id });
+      let backups = await listBackups(fs);
+      // The one being restored must not go first.
+      const stale = o.reason === 'restore' ? [] : staleBackups(backups, now);
+      if (stale.length > 0) {
+        await removeBackups(fs, stale);
+        backups = await listBackups(fs);
+      }
+      if (get().root === root) set({ backups, backupError: undefined });
+    });
+  }
+
+  const failed = (e: unknown) => {
+    const { code, params } = messageOf(e);
+    return new CoreError('backup.failed', { detail: String(params.detail ?? (e instanceof Error ? e.message : code)) }, String(e));
+  };
+
+  /** An automatic backup nobody waits for; a failure is shown, not thrown. */
+  function backUpAside(o: Parameters<typeof backUp>[0]): void {
+    if (!get().autoBackup) return;
+    backUp(o).catch((e: unknown) => set({ backupError: messageOf(failed(e)) }));
+  }
+
+  function backUpOnTime(): void {
+    const { editedAt, running, modBusy, backupBusy } = get();
+    if ((editedAt ?? 0) <= backedUpAt || running || modBusy || backupBusy) return;
+    backedUpAt = Date.now();
+    void get().flush().then(() => backUpAside({ reason: 'timer' }));
+  }
+
+  return {
+  autoBackup: true,
   phase: 'start',
   errors: [],
   dirty: new Set(),
@@ -376,8 +463,12 @@ export const useStore = create<State>((set, get) => ({
   },
 
   async open(path) {
+    // The shell has one open project: what is still being written belongs to the last one.
+    await get().flush();
+    clearInterval(backupTimer);
     tmCache = undefined;
-    set({ phase: 'loading', errors: [], project: undefined, selected: undefined, exported: undefined, prepared: undefined, connected: undefined, built: undefined, modError: undefined, updateError: undefined, installed: undefined });
+    originals = undefined;
+    set({ phase: 'loading', errors: [], project: undefined, selected: undefined, exported: undefined, prepared: undefined, connected: undefined, built: undefined, modError: undefined, updateError: undefined, installed: undefined, backups: undefined, backupError: undefined });
     try {
       const { root, fs } = await backend.open(path);
       const t0 = performance.now();
@@ -390,6 +481,10 @@ export const useStore = create<State>((set, get) => ({
       }
       const projectState = await loadState(fs, root);
       set({ phase: 'ready', root, fs, project, projectState, qa: computeQa(project), loadMs, undoStack: [], lastFix: undefined, selected: project.files[0]?.path, dirty: new Set(), save: 'saved' });
+      set({ autoBackup: loadPref(root, 'backups.auto', true, isBool) });
+      backedUpAt = Date.now();
+      backUpAside({ reason: 'open' });
+      backupTimer = setInterval(backUpOnTime, BACKUP_EVERY_MS);
       // In the background: the project is usable before Steam's files are read.
       if (project.config.packs) void allInstalled().then((installed) => get().fs === fs && set({ installed }));
     } catch (e) {
@@ -483,7 +578,7 @@ export const useStore = create<State>((set, get) => ({
     if (!project || !fs) return;
     set({ running: 'import', runError: undefined });
     try {
-      await get().flush();
+      await get().guard('import');
       const r = await firstImport(fs, project, base, { status: reviewed ? 'reviewed' : 'inherited' });
       await withDrafts(fs, r.project);
       set({ project: r.project, qa: computeQa(r.project), lastRun: { kind: 'import', report: r.report }, version: get().version + 1, undoStack: [], lastFix: undefined });
@@ -502,9 +597,10 @@ export const useStore = create<State>((set, get) => ({
       const picked = await backend.pickNewSource();
       if (!picked) return;
       set({ running: 'update' });
-      await get().flush();
+      await get().guard('update');
       const next = await backend.openNewSource(picked);
       const r = await updateSource(fs, project, next.fs);
+      originals = undefined;
       await withDrafts(fs, r.project);
       set({ project: r.project, qa: computeQa(r.project), lastRun: { kind: 'update', report: r.report, from: next.root }, version: get().version + 1, undoStack: [], lastFix: undefined });
     } catch (e) {
@@ -530,6 +626,18 @@ export const useStore = create<State>((set, get) => ({
   },
 
   changeRows(kind, changes) {
+    const many = changes.filter((c) => c.next !== c.unit);
+    if (get().autoBackup && (many.length >= BULK_ROWS || (kind === 'fix' && many.length > 1))) {
+      // The change is made at once and saved later, so the files it touches are taken as they are now.
+      const { project, dirty } = get();
+      const paths = new Set([...dirty, ...many.map((c) => c.file)]);
+      try {
+        const files = new Map((project?.files ?? []).filter((f) => paths.has(f.path)).map((f) => [workFilePath(project!.config, f.path), writeWorkFile(toWorkRows(f))]));
+        backUpAside({ reason: kind === 'fix' ? 'fix' : 'bulk', rows: many.length, files });
+      } catch (e) {
+        set({ backupError: messageOf(failed(e)) });
+      }
+    }
     const touched = new Set<string>();
     const rows: RowBefore[] = [];
     for (const { file, unit, next } of changes) {
@@ -618,7 +726,7 @@ export const useStore = create<State>((set, get) => ({
   async applyPrepare() {
     const { project, fs, prepared } = get();
     if (!project || !fs || !prepared) return undefined;
-    await get().flush();
+    await get().guard('prepare');
     const r = await applyAutoprepare(fs, project, prepared);
     tmCache = undefined;
     set({ version: get().version + 1, qa: computeQa(project) });
@@ -686,11 +794,12 @@ export const useStore = create<State>((set, get) => ({
   },
 
   async close() {
+    clearInterval(backupTimer);
     await get().flush();
     set({
       phase: 'start', project: undefined, qa: undefined, fs: undefined, root: undefined, selected: undefined, dirty: new Set(), save: 'saved',
       exported: undefined, exportError: undefined, lastRun: undefined, lastFix: undefined, undoStack: [], runError: undefined, errors: [], prepared: undefined,
-      connected: undefined, built: undefined, installedMod: undefined, modError: undefined, updateError: undefined, installed: undefined,
+      connected: undefined, built: undefined, installedMod: undefined, modError: undefined, updateError: undefined, installed: undefined, backups: undefined, backupError: undefined,
     });
   },
 
@@ -715,10 +824,11 @@ export const useStore = create<State>((set, get) => ({
     if (!project || !fs || get().modBusy) return false;
     set({ modBusy: 'connect', modError: undefined, connected: undefined, built: undefined });
     try {
-      await get().flush();
+      await get().guard('connect');
       const places: PacksConfig = { source: packs.source.map(packPlace), references: packs.references };
       if (packs.target !== undefined) places.target = packPlace(packs.target);
       const r = await connectPacks(fs, project, places, (place) => backend.openPack(place), references);
+      originals = undefined;
       await withDrafts(fs, r.project);
       set({ project: r.project, qa: computeQa(r.project), connected: r.report, version: get().version + 1, undoStack: [], lastFix: undefined });
       // A project whose files differ from the installed mod does not have that version yet.
@@ -777,8 +887,9 @@ export const useStore = create<State>((set, get) => ({
     if (!project || !fs || !packs || get().modBusy || get().running) return;
     set({ modBusy: 'update', updateError: undefined });
     try {
-      await get().flush();
+      await get().guard('update');
       const r = await updateFromPacks(fs, project, (place) => backend.openPack(place));
+      originals = undefined;
       await withDrafts(fs, r.project);
       const installed = await allInstalled();
       const states = packStates(packs, get().projectState.packs ?? {}, installed);
@@ -799,7 +910,7 @@ export const useStore = create<State>((set, get) => ({
     if (!project || !fs || get().modBusy || get().running) return;
     set({ modBusy: 'carry', carryError: undefined, carried: undefined });
     try {
-      await get().flush();
+      await get().guard('carry');
       const { fs: from } = await backend.openNewSource(folder);
       const r = await carryWork(fs, project, from);
       await withDrafts(fs, r.project);
@@ -810,4 +921,85 @@ export const useStore = create<State>((set, get) => ({
       set({ modBusy: undefined });
     }
   },
-}));
+
+  setAutoBackup(autoBackup) {
+    savePref(get().root ?? '', 'backups.auto', autoBackup);
+    set({ autoBackup, ...(!autoBackup && { backupError: undefined }) });
+  },
+
+  async loadBackups() {
+    const { fs, root } = get();
+    if (!fs) return;
+    const backups = await listBackups(fs);
+    if (get().root === root) set({ backups });
+  },
+
+  async backupNow(reason, name = '') {
+    set({ backupBusy: 'backup' });
+    try {
+      await get().flush();
+      await backUp({ reason, name });
+    } catch (e) {
+      throw failed(e);
+    } finally {
+      set({ backupBusy: undefined });
+    }
+  },
+
+  async guard(reason, rows = 0) {
+    await get().flush();
+    if (!get().autoBackup) return;
+    try {
+      await backUp({ reason, rows });
+    } catch (e) {
+      const f = failed(e);
+      throw new CoreError('backup.guard', { detail: f.params.detail ?? '' }, f.message);
+    }
+  },
+
+  async compareBackup(info) {
+    const { project, fs, root } = get();
+    if (!project || !fs || root === undefined) throw new CoreError('ui.noProject', {}, 'no project is open');
+    await get().flush();
+    if (originals?.root !== root) originals = { root, id: await originalsId(fs, project.config) };
+    return compareBackup(fs, project.config, info, originals.id);
+  },
+
+  async restore(info) {
+    const { fs, project, root } = get();
+    if (!fs || !project || root === undefined || get().modBusy || get().running) return;
+    set({ backupBusy: 'restore' });
+    try {
+      await get().flush();
+      await backUp({ reason: 'restore' }).catch((e: unknown) => {
+        throw failed(e);
+      });
+      const r = await inTurn(async () => {
+        const id = originals?.id ?? (await originalsId(fs, project.config));
+        originals = undefined;
+        return restoreBackup(fs, info, id);
+      });
+      if (r.state) {
+        // The project has the older version of the mod again, so the update is offered again.
+        const { packs } = parseState(new TextDecoder().decode(r.state));
+        await get().saveState({ ...get().projectState, packs });
+      }
+      await get().reload();
+      const files = get().project?.files ?? [];
+      const selected = files.some((f) => f.path === get().selected) ? get().selected : files[0]?.path;
+      set({ selected, similar: undefined, lastRun: undefined, connected: undefined, built: undefined, editedAt: Date.now() });
+    } finally {
+      set({ backupBusy: undefined });
+    }
+  },
+
+  async deleteBackup(info) {
+    const { fs } = get();
+    if (!fs) return;
+    await inTurn(() => removeBackups(fs, [info]));
+    await get().loadBackups();
+  },
+
+  dismissBackupError: () => set({ backupError: undefined }),
+};
+});

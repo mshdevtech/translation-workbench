@@ -9,7 +9,6 @@ export type ResetPart = (typeof RESET_PARTS)[number];
 /** Parts that delete the user's own work: they need the project name typed to confirm. */
 export const DESTRUCTIVE: ReadonlySet<ResetPart> = new Set<ResetPart>(['work', 'deepl']);
 
-export const BACKUP_DIR = 'backups';
 const PROTECTED = /^(sources|refs|bases|versions|backups)\/|^(project\.yaml|glossary\.tsv|style\.yaml|\.env|\.gitignore|\.gitattributes)$/;
 
 export const isProtected = (path: string) => PROTECTED.test(path);
@@ -30,12 +29,6 @@ export function resetPlan(paths: readonly string[], parts: ReadonlySet<ResetPart
     const part = partOf(p);
     return part !== undefined && parts.has(part);
   });
-}
-
-/** A backup folder name from a date: backups/work-2026-12-16-1405. */
-export function backupFolder(d: Date): string {
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${BACKUP_DIR}/work-${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 }
 
 /** The project name typed to confirm: compared without case and surrounding spaces. */

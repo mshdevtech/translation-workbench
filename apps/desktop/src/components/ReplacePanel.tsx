@@ -207,6 +207,7 @@ export function ReplacePanel({ project, currentFile, onClose }: { project: Proje
     setBusy(true);
     try {
       const chosen = hits.filter((h) => selected.has(h.id));
+      await useStore.getState().guard('replace', new Set(chosen.map((h) => `${h.file}\u0000${h.key}`)).size);
       const r = await applyReplace(fs, current(), chosen, { pairs, options, scope });
       setResult(r);
       setHits(undefined);

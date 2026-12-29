@@ -2,7 +2,7 @@ import { MENUS, VIEWS } from '../src/ui.ts';
 import { FILE_FILTERS, FILE_KINDS } from '../src/logic/files.ts';
 import { STEPS } from '../src/logic/checklist.ts';
 import { describe, expect, it } from 'vitest';
-import { knownRuleIds, STATUSES } from '@tw/core';
+import { BACKUP_REASONS, knownRuleIds, STATUSES } from '@tw/core';
 import { FILTERS } from '../src/components/filters.ts';
 import { QA_GROUPS } from '../src/logic/qaTypes.ts';
 import fs from 'node:fs';
@@ -113,6 +113,7 @@ describe('catalogs', () => {
       ...['project', 'list', 'file'].map((s) => `fixAll.title.${s}`),
       ...['fix', 'similar'].map((k) => `${k}.done`),
       ...['source', 'target', 'note'].flatMap((c) => [`glossaryView.col.${c}`, `help.glossaryView.col.${c}`]),
+      ...BACKUP_REASONS.map((r) => `backups.reason.${r}`),
       ...['done', 'skip'].map((m) => `step.marked.${m}`),
       ...['emDash', 'enDash', 'guillemets', 'lowQuotes', 'apostrophe', 'ellipsis', 'bar', 'nbsp'].flatMap((c) => [`editor.char.${c}`, `help.editor.char.${c}`]),
       ...['caches', 'deepl', 'state', 'work'].flatMap((p) => [`reset.part.${p}`, `help.reset.part.${p}`]),
