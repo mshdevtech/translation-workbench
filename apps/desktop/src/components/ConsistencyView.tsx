@@ -31,6 +31,7 @@ import type { UnitCol } from './columns.tsx';
 import { shortName } from './FileList.tsx';
 import { GlossaryDialog, type Term } from './GlossaryForm.tsx';
 import { rowId, useFindBox, useUnitGrid } from './UnitGrid.tsx';
+import { FilterChip } from './FilterChip.tsx';
 
 const SAME: SameKind[] = ['word', 'text', 'look', 'reference'];
 /** In the order worth going through: likely mistakes first. */
@@ -103,19 +104,7 @@ export function ConsistencyView({
         </Tip>
         <div role="tablist" aria-label={t('consistency.kinds')} className="flex flex-wrap gap-1.5">
           {CONSISTENCY_FILTERS.map((f) => (
-            <Tip key={f} text={t(`help.consistency.${f}`)}>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={filter === f}
-                onClick={() => onFilter(f)}
-                className={`rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset ${
-                  filter === f ? 'bg-slate-800 text-white ring-slate-800' : counts[f] === 0 ? 'bg-white text-slate-400 ring-slate-200' : 'bg-white text-slate-700 ring-slate-300 hover:bg-slate-50'
-                }`}
-              >
-                {t(`consistency.${f}`)} <span className="tabular-nums opacity-70">{n(counts[f])}</span>
-              </button>
-            </Tip>
+            <FilterChip key={f} label={t(`consistency.${f}`)} count={counts[f]} help={t(`help.consistency.${f}`)} active={filter === f} onClick={() => onFilter(f)} />
           ))}
         </div>
       </div>

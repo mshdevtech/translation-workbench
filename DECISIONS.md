@@ -5,6 +5,14 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 
 ---
 
+## 2026-12-29 · Types of findings as buttons in Errors and advice
+
+**Status: decided** (owner's request).
+
+- One rule could be chosen before, but only at the end of the "Show" list, where the owner did not find it. The groups and the types of the chosen group are now two rows of buttons.
+- A type counts rows, like the groups and the table; the list counted findings, so the numbers did not agree.
+- "Not a mistake" for the ticked rows accepts only the findings shown: with a type chosen, the other findings of a row stay.
+
 ## 2026-12-28 · Find and replace marks the word in the original and the references
 
 **Status: decided** (owner's request).
