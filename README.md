@@ -99,6 +99,13 @@ The key is kept in the computer's password store (Windows Credential Manager), n
 A `DEEPL_API_KEY` environment variable, or `DEEPL_API_KEY=...` in a `.env` file in the project folder, also works.
 Spending limits per run, per day and per project are in `project.yaml` under `deepl:`.
 
+## Ask AI (Gemini)
+
+Optional too. **Ask AI** in the translation editor or in the row menu asks Google's Gemini whether a translation is accurate and opens a conversation about it.
+It needs a Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey); the app asks for it the first time, or add it in **Settings**.
+The key is kept in the computer's password store like the DeepL key (`GEMINI_API_KEY` also works).
+Each question sends the texts of that row to Google. With a free key Google may use them to improve its products.
+
 ## For developers
 
 - `SPEC.md`: what is built, and the milestones; `DECISIONS.md`: every decision, newest first.

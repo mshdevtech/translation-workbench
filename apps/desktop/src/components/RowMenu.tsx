@@ -7,6 +7,7 @@ import { acceptIssues, canAcceptIssue, editTarget, FIXABLE_RULES, fixRow, hasAcc
 import type { CellContextMenuEvent, GridApi, IRowNode } from 'ag-grid-community';
 import { useCallback, useEffect, useState } from 'react';
 import { Rich, Tip, useI18n } from '../i18n/index.tsx';
+import { chatId, useConsult } from '../consult.ts';
 import { useStore } from '../store.ts';
 import { closeTip } from '../tooltip.tsx';
 import { GameText } from './cells.tsx';
@@ -148,6 +149,24 @@ export function useRowMenu(scope: RowScope) {
         run: () => void translate.start(empty.filter(i.has).map((x) => ({ file: x.file, unit: x })), i.id),
       })),
     });
+
+    // One row: its editor opens with the conversation beside it.
+    if (!many && api) {
+      items.push({
+        label: t('editor.consult'),
+        help: t('help.editor.consult'),
+        run: () => {
+          const at = menu.node.rowIndex;
+          if (at === null) return;
+          useConsult.getState().setOpenFor(chatId(u));
+          // After the menu has closed and given the focus back.
+          requestAnimationFrame(() => {
+            api.setFocusedCell(at, 'target');
+            api.startEditingCell({ rowIndex: at, colKey: 'target' });
+          });
+        },
+      });
+    }
 
     const drafts = rows.filter((x) => !!x.mt.deepl && x.target !== x.mt.deepl);
     if (drafts.length > 0) {

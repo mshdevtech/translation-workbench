@@ -60,7 +60,7 @@ export async function checkForUpdate(): Promise<UpdateCheck> {
   }
 }
 
-export async function openReleasePage(url: string): Promise<void> {
+export async function openPage(url: string): Promise<void> {
   if (!isTauri()) {
     window.open(url, '_blank', 'noopener');
     return;
@@ -228,7 +228,7 @@ function UpdateDialog() {
           )}
           {(result?.kind === 'page' || (result?.kind === 'error' && result.url)) && (
             <Tip text={t('help.update.openPage')}>
-              <button type="button" onClick={() => void openReleasePage(result.kind === 'page' ? result.url : (result.url ?? RELEASES))} className={primary}>
+              <button type="button" onClick={() => void openPage(result.kind === 'page' ? result.url : (result.url ?? RELEASES))} className={primary}>
                 {t('update.openPage')}
               </button>
             </Tip>

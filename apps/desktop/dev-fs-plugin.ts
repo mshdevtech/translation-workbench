@@ -18,21 +18,23 @@ function resolveIn(root: string, rel: string): string {
 const DEEPL_GET = /^\/v2\/usage$|^\/v2\/languages\?type=(?:source|target)$|^\/v3\/glossaries$|^\/v3\/glossaries\/[A-Za-z0-9-]+\/entries\?source_lang=[a-z-]+&target_lang=[a-z-]+$/;
 
 let repoRoot = '';
-/** A key saved from Settings in the browser preview: kept in memory only (dev twin of the keychain). */
-let savedKey = '';
-function deeplKeySource(): { source: string; key: string } | undefined {
-  const fromEnv = process.env.DEEPL_API_KEY?.trim();
+/** Core's GEMINI_PATHS, by method. */
+const GEMINI_ALLOWED: Record<string, RegExp> = { GET: /^\/v1beta\/models\?pageSize=1000$/, POST: /^\/v1beta\/models\/[a-z0-9.-]+:generateContent$/ };
+
+type Service = 'DEEPL_API_KEY' | 'GEMINI_API_KEY';
+/** Keys saved from Settings in the browser preview: kept in memory only (dev twin of the keychain). */
+const savedKeys: Partial<Record<Service, string>> = {};
+function keySource(name: Service): { source: string; key: string } | undefined {
+  const fromEnv = process.env[name]?.trim();
   if (fromEnv) return { source: 'env', key: fromEnv };
-  if (savedKey) return { source: 'keychain', key: savedKey };
-  const fromFile = deeplKeyFromFile();
+  const saved = savedKeys[name];
+  if (saved) return { source: 'keychain', key: saved };
+  const fromFile = keyFromFile(name);
   return fromFile ? { source: 'project', key: fromFile } : undefined;
 }
-function deeplKey(): string | undefined {
-  return deeplKeySource()?.key;
-}
-function deeplKeyFromFile(): string | undefined {
+function keyFromFile(name: Service): string | undefined {
   try {
-    const m = /^DEEPL_API_KEY=(.+)$/m.exec(fs.readFileSync(path.join(repoRoot, '.env'), 'utf8'));
+    const m = new RegExp(`^${name}=(.+)$`, 'm').exec(fs.readFileSync(path.join(repoRoot, '.env'), 'utf8'));
     return m?.[1]?.trim().replace(/^["']|["']$/g, '') || undefined;
   } catch {
     return undefined;
@@ -223,14 +225,15 @@ export function devFs(): Plugin {
               fs.rmSync(resolveIn(root, p), { force: true });
               return res.end('ok');
             }
-            // The DeepL key from Settings (dev twin of deepl_key_status / _save / _clear).
-            if (url.pathname === '/deepl-key') {
+            // The keys from Settings (dev twin of deepl_key_status / _save / _clear, and Gemini's).
+            if (url.pathname === '/deepl-key' || url.pathname === '/gemini-key') {
+              const name: Service = url.pathname === '/deepl-key' ? 'DEEPL_API_KEY' : 'GEMINI_API_KEY';
               if (req.method === 'POST') {
                 const key = (await body(req)).toString('utf8').trim();
-                if (!key || /\s/.test(key)) throw new Error('the DeepL key must be one word without spaces');
-                savedKey = key;
-              } else if (req.method === 'DELETE') savedKey = '';
-              const found = deeplKeySource();
+                if (!key || /\s/.test(key)) throw new Error('the key must be one word without spaces');
+                savedKeys[name] = key;
+              } else if (req.method === 'DELETE') delete savedKeys[name];
+              const found = keySource(name);
               res.setHeader('content-type', 'application/json');
               return res.end(JSON.stringify({ source: found?.source ?? 'none', hint: found ? found.key.slice(-4) : null }));
             }
@@ -240,12 +243,26 @@ export function devFs(): Plugin {
               const { method, path: apiPath, body: apiBody } = JSON.parse((await body(req)).toString('utf8')) as { method: string; path: string; body?: string };
               const allowed = (method === 'POST' && apiPath === '/v2/translate') || (method === 'GET' && DEEPL_GET.test(apiPath));
               if (!allowed) throw new Error(`DeepL path not allowed: ${method} ${apiPath}`);
-              const key = deeplKey();
+              const key = keySource('DEEPL_API_KEY')?.key;
               if (!key) throw new Error('no DeepL key: set DEEPL_API_KEY in the environment or in .env');
               const host = key.endsWith(':fx') ? 'https://api-free.deepl.com' : 'https://api.deepl.com';
               const r = await fetch(host + apiPath, {
                 method,
                 headers: { Authorization: `DeepL-Auth-Key ${key}`, ...(apiBody ? { 'Content-Type': 'application/json' } : {}) },
+                ...(apiBody ? { body: apiBody } : {}),
+              });
+              res.setHeader('content-type', 'application/json');
+              return res.end(JSON.stringify({ status: r.status, body: await r.text() }));
+            }
+            // Gemini (§8), the dev twin of gemini_request.
+            if (url.pathname === '/gemini' && req.method === 'POST') {
+              const { method, path: apiPath, body: apiBody } = JSON.parse((await body(req)).toString('utf8')) as { method: string; path: string; body?: string };
+              if (!GEMINI_ALLOWED[method]?.test(apiPath)) throw new Error(`Gemini path not allowed: ${method} ${apiPath}`);
+              const key = keySource('GEMINI_API_KEY')?.key;
+              if (!key) throw new Error('no Gemini key: add it in Settings, or set GEMINI_API_KEY');
+              const r = await fetch(`https://generativelanguage.googleapis.com${apiPath}`, {
+                method,
+                headers: { 'x-goog-api-key': key, ...(apiBody ? { 'Content-Type': 'application/json' } : {}) },
                 ...(apiBody ? { body: apiBody } : {}),
               });
               res.setHeader('content-type', 'application/json');

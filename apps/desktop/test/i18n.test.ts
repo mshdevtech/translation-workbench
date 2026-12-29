@@ -97,7 +97,11 @@ describe('catalogs', () => {
       ...['sample', 'run'].map((k) => `deepl.kind.${k}`),
       ...['fill-source', 'keep-empty', 'fill-reference'].map((p) => `newProject.policy.${p}`),
       ...['source', 'reference', 'base', 'version'].map((p) => `newProject.step.${p}`),
-      ...['keychain', 'env', 'project'].map((s) => `settings.deepl.source.${s}`),
+      ...['deepl', 'gemini'].flatMap((k) => [
+        `settings.${k}`, ...['keychain', 'env', 'project'].map((s) => `settings.${k}.source.${s}`), ...['none', 'input', 'placeholder', 'save', 'check', 'remove', 'ok', 'fail'].map((x) => `settings.${k}.${x}`),
+        ...['input', 'save', 'check', 'remove'].map((x) => `help.settings.${k}.${x}`),
+      ]),
+      ...['better', 'variants', 'shorter', 'explain'].flatMap((q) => [`consult.quick.${q}`, `consult.quick.${q}.text`]),
       ...VIEWS.flatMap((v) => [`nav.${v}`, `help.nav.${v}`]),
       ...['nextFlagged', 'prevFlagged'].flatMap((c) => [`menu.check.${c}`, `help.menu.check.${c}`]),
       ...MENUS.flatMap((m) => [`menu.${m}`, `help.menu.${m}`]),

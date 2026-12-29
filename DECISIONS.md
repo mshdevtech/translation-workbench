@@ -5,6 +5,19 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 
 ---
 
+## 2026-12-29 · Ask AI: a conversation with Gemini about a row
+
+**Status: decided** (owner's request: ask an AI, for example Gemini, about the accuracy of a translation and go on in a chat).
+
+- **Beside the editor, not a page.** The question is about the text in the box, so the conversation opens next to it, and the click that opens it sends the first question. The row menu opens the same editor with it. Cards of differing translations have their own, which also sends the other translations.
+- **What is sent:** key, file name, original (and the one before the last update), references with text, the translation as it stands in the box, the glossary terms of the row, the project's name and languages, and an optional note about the project. "What was sent" under a question shows the row's part word for word. Nothing is sent without a click.
+- **The AI never writes to the project.** A proposal comes in a marked pair, so one click puts it in the box, where the usual checks mark lost codes; the user saves.
+- **The default model is Google's alias `gemini-flash-latest`**, so the app does not go out of date with a model. Another one can be chosen from the list the key gives. The `generateContent` request is used: Google calls it the older of its two APIs but documents it for all current models.
+- **The key** is kept like the DeepL key, in the system keychain (or `GEMINI_API_KEY`), and stays on the Rust side, which allows two paths only. The project's `.env` works too.
+- **No caps.** A question is a few hundred words sent by hand, unlike a DeepL run over thousands of rows. With a free key Google may use the texts to improve its products; Settings says so.
+- Conversations live until the app closes. The note about the project is remembered on this computer, not in `project.yaml` (section 4 is unchanged).
+- Escape inside the editor's own forms (glossary, conversation) no longer cancels the whole edit: the grid took the key first.
+
 ## 2026-12-29 · Backups
 
 **Status: decided** (owner's request: by hand, before risky actions, and by time).

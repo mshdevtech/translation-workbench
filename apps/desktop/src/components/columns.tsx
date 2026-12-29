@@ -165,8 +165,8 @@ export function useUnitColumns(o: ColumnOptions): UnitCol[] {
         cellEditor: TargetEditor,
         cellEditorPopup: true,
         cellEditorPopupPosition: 'under',
-        // Enter belongs to the editor (save, or a new line with Shift), not to the grid; so does Tab in its glossary form.
-        suppressKeyboardEvent: (p) => p.editing && (p.event.key === 'Enter' || (p.event.key === 'Tab' && !!(p.event.target as HTMLElement).closest('[data-own-keys]'))),
+        // Enter belongs to the editor (save, or a new line with Shift), not to the grid; so do Tab and Escape in its glossary form and conversation.
+        suppressKeyboardEvent: (p) => p.editing && (p.event.key === 'Enter' || ((p.event.key === 'Tab' || p.event.key === 'Escape') && !!(p.event.target as HTMLElement).closest('[data-own-keys]'))),
         // Every change is one undoable step (M8 item 6).
         valueSetter: (p) => {
           const next = editTarget(p.data, String(p.newValue ?? ''));

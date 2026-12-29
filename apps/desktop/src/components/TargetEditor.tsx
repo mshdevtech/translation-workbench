@@ -14,6 +14,8 @@ import { termFrom } from '../logic/term.ts';
 import { useStore } from '../store.ts';
 import { closeTip, leaveTip, requestTip } from '../tooltip.tsx';
 import { IssueNotes, MarkedLines, MarkedUnderlay, markStyle } from './cells.tsx';
+import { chatId, consultRow, useConsult } from '../consult.ts';
+import { ConsultChat } from './ConsultChat.tsx';
 import { ContextMenu } from './ContextMenu.tsx';
 import { GlossaryForm, type Term } from './GlossaryForm.tsx';
 import { copyText } from './gridCopy.ts';
@@ -240,6 +242,12 @@ export function TargetEditor(props: CustomCellEditorProps<Unit, string, { editor
   };
   const ctx = props.context?.editor;
 
+  // The conversation with an AI beside the editor (§8 "Ask AI"); the row menu opens the editor with it.
+  const chat = unit ? chatId(unit) : '';
+  const [consulting, setConsulting] = useState(() => useConsult.getState().openFor === chat);
+  const talked = useConsult((s) => s.chats[chat] !== undefined);
+  useEffect(() => useConsult.getState().setOpenFor(undefined), []);
+
   // Where the problems are (M9), for the text in the box as it is typed. Only findings with a place
   // in the text are marked; accepted ones are not.
   const { marks, fix, issues } = useMemo(() => {
@@ -301,7 +309,7 @@ export function TargetEditor(props: CustomCellEditorProps<Unit, string, { editor
   return (
     <div
       ref={box}
-      className="w-[min(680px,calc(100vw-32px))] select-text rounded-lg bg-white p-3 text-sm shadow-xl ring-1 ring-slate-300"
+      className={`${consulting ? 'w-[min(1100px,calc(100vw-32px))]' : 'w-[min(680px,calc(100vw-32px))]'} flex select-text gap-3 rounded-lg bg-white p-3 text-sm shadow-xl ring-1 ring-slate-300`}
       role="dialog"
       aria-label={t('editor.label')}
       onMouseMove={showIssue}
@@ -319,6 +327,7 @@ export function TargetEditor(props: CustomCellEditorProps<Unit, string, { editor
         e.stopPropagation();
       }}
     >
+      <div className="min-w-0 flex-1">
       {unit && (
         <div className="mb-2 flex items-start gap-2 text-[11px] leading-5 text-slate-500">
           <p className="min-w-0 flex-1 cursor-text select-text break-all">
@@ -446,6 +455,11 @@ export function TargetEditor(props: CustomCellEditorProps<Unit, string, { editor
         ))}
         {unit && (
           <span className="ml-auto flex gap-1">
+            <Tip text={t('help.editor.consult')} align="end">
+              <button type="button" aria-expanded={consulting} onMouseDown={(e) => e.preventDefault()} onClick={() => setConsulting(!consulting)} className={`${small} font-medium text-violet-700`}>
+                {t(talked && !consulting ? 'editor.consultGoOn' : 'editor.consult')}
+              </button>
+            </Tip>
             {fix && (
               <Tip text={t('help.editor.fix', { rules: fix.rules.map((r) => t(`qa.rule.${r}`)).join(', ') })} align="end">
                 <button type="button" disabled={busy} onMouseDown={(e) => e.preventDefault()} onClick={() => replaceText(toEditor(fix.target))} className={`${small} font-medium text-emerald-700`}>
@@ -519,6 +533,24 @@ export function TargetEditor(props: CustomCellEditorProps<Unit, string, { editor
           </button>
         </Tip>
       </div>
+      </div>
+      {consulting && unit && (
+        // As tall as the editor beside it, and never too low to read an answer.
+        <div className="relative min-h-[min(460px,calc(100vh-48px))] w-[42%] max-w-[420px] shrink-0">
+          <div className="absolute inset-0">
+            <ConsultChat
+              id={chat}
+              row={() => consultRow(unit, fromEditor(area.current?.value ?? text))}
+              first={t(text.trim() === '' ? 'consult.first.empty' : 'consult.first')}
+              onUse={replaceText}
+              onClose={() => {
+                setConsulting(false);
+                area.current?.focus();
+              }}
+            />
+          </div>
+        </div>
+      )}
       {menu && (
         <ContextMenu
           at={menu.at}

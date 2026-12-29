@@ -25,7 +25,10 @@ import type { GridApi } from 'ag-grid-community';
 import { createContext, memo, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { PanelHelp, Tip, useI18n } from '../i18n/index.tsx';
 import { useStore } from '../store.ts';
+import { chatId, consultRow } from '../consult.ts';
+import { fromEditor } from '../logic/editor.ts';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
+import { ConsultChat } from './ConsultChat.tsx';
 import { TextPart } from './cells.tsx';
 import type { UnitCol } from './columns.tsx';
 import { shortName } from './FileList.tsx';
@@ -193,6 +196,7 @@ const Card = memo(function Card({ finding, onOpen }: { finding: SameFinding; onO
   const keepMany = useStore((s) => s.keepMany);
   const { variants, source } = finding;
   const [own, setOwn] = useState<string | undefined>();
+  const [consulting, setConsulting] = useState(false);
   const units = variants.flatMap((v) => v.units);
   const refs = variants.map(refsOf);
   // The same reference everywhere is said once, under the original.
@@ -239,6 +243,11 @@ const Card = memo(function Card({ finding, onOpen }: { finding: SameFinding; onO
           )}
         </div>
         <span className="flex shrink-0 gap-2">
+          <Tip text={t('help.consistency.consult')} align="end">
+            <button type="button" className={`${plain} !text-violet-700`} aria-expanded={consulting} onClick={() => setConsulting(!consulting)}>
+              {t('editor.consult')}
+            </button>
+          </Tip>
           <Tip text={t('help.consistency.own')} align="end">
             <button type="button" className={plain} aria-expanded={own !== undefined} onClick={() => setOwn(own === undefined ? variants[0]!.target : undefined)}>
               {t('consistency.own')}
@@ -284,6 +293,21 @@ const Card = memo(function Card({ finding, onOpen }: { finding: SameFinding; onO
           </li>
         ))}
       </ul>
+      {consulting && (
+        <div className="mt-1 h-[420px]">
+          <ConsultChat
+            id={chatId(variants[0]!.units[0]!)}
+            row={() => {
+              const now = own ?? variants[0]!.target;
+              return consultRow(variants[0]!.units[0]!, now, variants.map((v) => v.target).filter((x) => x !== now));
+            }}
+            first={t('consult.first.same')}
+            // The text goes to "another translation" of this card, where it can be applied to every row.
+            onUse={(text) => setOwn(fromEditor(text))}
+            onClose={() => setConsulting(false)}
+          />
+        </div>
+      )}
       {own !== undefined && (
         <div className="mt-1 flex items-end gap-2 border-t border-slate-100 pt-2">
           <div className="min-w-0 flex-1">

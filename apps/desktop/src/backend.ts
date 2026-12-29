@@ -2,7 +2,7 @@
 // In a plain browser during development: the dev server's /__tw endpoints (dev-fs-plugin.ts).
 // Both give core the same ProjectFs, so the UI and core code paths are identical.
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import { type ByteSource, CoreError, type DeeplRequest, type DeeplTransport, deeplHttpTransport, type InstalledPack, type ProjectFs, type ReadFs } from '@tw/core';
+import { type ByteSource, CoreError, type DeeplRequest, type DeeplTransport, deeplHttpTransport, type GeminiClient, geminiClient, type GeminiRequest, type InstalledPack, type ProjectFs, type ReadFs } from '@tw/core';
 import { i18n } from './i18n/index.tsx';
 
 export interface Backend {
@@ -31,11 +31,16 @@ export interface Backend {
   /** DeepL (§7), through the Rust side or the dev server; the key never reaches the page. */
   deepl: DeeplTransport;
   /** The DeepL key: where it comes from (only its last characters are shown), saving it to the system keychain, removing it. */
-  deeplKey: {
-    status(): Promise<DeeplKeyStatus>;
-    save(key: string): Promise<void>;
-    clear(): Promise<void>;
-  };
+  deeplKey: ServiceKey;
+  /** Gemini (§8 "Ask AI"), by the same way as DeepL. */
+  gemini: GeminiClient;
+  geminiKey: ServiceKey;
+}
+
+export interface ServiceKey {
+  status(): Promise<KeyStatus>;
+  save(key: string): Promise<void>;
+  clear(): Promise<void>;
 }
 
 /** The pack this project last put into the game, to tell it from someone else's file. */
@@ -66,7 +71,7 @@ export interface InstalledPacks {
   packs: InstalledPack[];
 }
 
-export interface DeeplKeyStatus {
+export interface KeyStatus {
   /** env: an environment variable; keychain: saved in Settings; project: .env in the project; none. */
   source: 'env' | 'keychain' | 'project' | 'none';
   hint: string | null;
@@ -82,6 +87,49 @@ const tauriDeepl: DeeplRequest = async (method, path, body) => {
     throw deeplFailure(e);
   }
 };
+
+const geminiFailure = (e: unknown) => (String(e).includes('no Gemini key') ? new CoreError('gemini.noKey', {}, String(e)) : new CoreError('gemini.unreachable', { detail: String(e) }, `Gemini unreachable: ${String(e)}`));
+
+const tauriGemini: GeminiRequest = async (method, path, body) => {
+  try {
+    return await invoke<{ status: number; body: string }>('gemini_request', { method, path, body: body ?? null });
+  } catch (e) {
+    throw geminiFailure(e);
+  }
+};
+
+const devGemini: GeminiRequest = async (method, path, body) => {
+  const res = await fetch('/__tw/gemini', { method: 'POST', body: JSON.stringify({ method, path, body }) });
+  if (!res.ok) throw geminiFailure(await res.text());
+  return (await res.json()) as { status: number; body: string };
+};
+
+const keySaveFailure = (detail: string) => new CoreError('ui.keySave', { detail }, detail);
+
+const tauriKey = (service: 'deepl' | 'gemini'): ServiceKey => ({
+  status: () => invoke<KeyStatus>(`${service}_key_status`),
+  async save(key) {
+    try {
+      await invoke(`${service}_key_save`, { key });
+    } catch (e) {
+      throw keySaveFailure(String(e));
+    }
+  },
+  async clear() {
+    await invoke(`${service}_key_clear`);
+  },
+});
+
+const devKey = (service: 'deepl' | 'gemini'): ServiceKey => ({
+  status: async () => (await (await ok(await fetch(`/__tw/${service}-key`))).json()) as KeyStatus,
+  async save(key) {
+    const res = await fetch(`/__tw/${service}-key`, { method: 'POST', body: key });
+    if (!res.ok) throw keySaveFailure(await res.text());
+  },
+  async clear() {
+    await ok(await fetch(`/__tw/${service}-key`, { method: 'DELETE' }));
+  },
+});
 
 const devDeepl: DeeplRequest = async (method, path, body) => {
   const res = await fetch('/__tw/deepl', { method: 'POST', body: JSON.stringify({ method, path, body }) });
@@ -165,19 +213,9 @@ const tauriBackend: Backend = {
     }
   },
   deepl: deeplHttpTransport(tauriDeepl),
-  deeplKey: {
-    status: () => invoke<DeeplKeyStatus>('deepl_key_status'),
-    async save(key) {
-      try {
-        await invoke('deepl_key_save', { key });
-      } catch (e) {
-        throw new CoreError('ui.deeplKeySave', { detail: String(e) }, String(e));
-      }
-    },
-    async clear() {
-      await invoke('deepl_key_clear');
-    },
-  },
+  deeplKey: tauriKey('deepl'),
+  gemini: geminiClient(tauriGemini),
+  geminiKey: tauriKey('gemini'),
 };
 
 async function ok(res: Response): Promise<Response> {
@@ -255,16 +293,9 @@ const devBackend: Backend = {
     return (await res.json()) as InstallResult;
   },
   deepl: deeplHttpTransport(devDeepl),
-  deeplKey: {
-    status: async () => (await (await ok(await fetch('/__tw/deepl-key'))).json()) as DeeplKeyStatus,
-    async save(key) {
-      const res = await fetch('/__tw/deepl-key', { method: 'POST', body: key });
-      if (!res.ok) throw new CoreError('ui.deeplKeySave', { detail: await res.text() }, 'dev backend error');
-    },
-    async clear() {
-      await ok(await fetch('/__tw/deepl-key', { method: 'DELETE' }));
-    },
-  },
+  deeplKey: devKey('deepl'),
+  gemini: geminiClient(devGemini),
+  geminiKey: devKey('gemini'),
 };
 
 export const backend: Backend = isTauri() ? tauriBackend : devBackend;
