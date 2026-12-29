@@ -5,6 +5,24 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 
 ---
 
+## 2026-12-29 · Word forms by endings
+
+**Status: decided** (owner's request: "найм" listed about 400 words, "найменший" and "найманці" among them).
+
+- **A form shares a base with the word and differs in endings of one group** (a noun's, an adjective's, a verb's). The groups are data of the language pack, so the engine stays without language rules. The Ukrainian pack also allows і against о or е in the last syllable (набір, набору).
+- **Only those forms are listed and ticked.** The words that merely begin the same way are counted under the list and shown on request; a ticked one is always shown. Before, everything that began with the typed word was ticked.
+- **A suggested replacement takes the form the project already has** ("набору"), and only then puts one together. When the two words do not inflect alike it stays empty.
+- This replaces "no language-specific rules" of M2d for the list; nothing is replaced without the user's ticks and preview.
+
+## 2026-12-29 · Find on this page
+
+**Status: decided** (owner's request: type a word anywhere, find it on the open page, highlight it).
+
+- **A field always in the header**, so a search is one click and the word. It is another tool beside the search of each table, which filters rows; Ctrl+F stays with that one, and on pages without a table goes to this field.
+- **Tables are searched through the grid**, because it draws only the rows on screen. A find there is a cell; a find elsewhere is a place in the text. Hidden columns are not searched.
+- **CSS highlights, not marks in the page**, so React and the grid keep their own elements. A cell with a find is tinted too, since a long text is cut.
+- Esc leaves the found cell selected, ready for Enter.
+
 ## 2026-12-29 · Find and replace: ticked word forms first, the preview in their place
 
 **Status: decided** (owner's request).

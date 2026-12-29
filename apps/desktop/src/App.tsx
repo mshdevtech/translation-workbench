@@ -16,6 +16,7 @@ import { filterLabel } from './components/filters.ts';
 import { Grid } from './components/Grid.tsx';
 import { FIND_EVENT, NEXT_FLAGGED_EVENT, ORIGINAL_EVENT, REVIEW_EVENT } from './components/UnitGrid.tsx';
 import { SimilarNotice } from './components/SimilarNotice.tsx';
+import { PAGE_FIND_EVENT, PageFind } from './components/PageFind.tsx';
 import { HelpButton, HelpGuide } from './components/HelpGuide.tsx';
 import { type Command, MenuBar, useShortcuts } from './components/MenuBar.tsx';
 import { GameModsView } from './components/GameMods.tsx';
@@ -453,10 +454,11 @@ function WorkspaceReady({ project }: { project: Project }) {
       help: t('help.grid.search'),
       shortcut: 'Ctrl+F',
       run: () => {
-        if (!rowView) ui.go('translate');
-        requestAnimationFrame(() => window.dispatchEvent(new Event(FIND_EVENT)));
+        // A page without a table has no search of its own: the word is found on the page itself.
+        window.dispatchEvent(new Event(rowView ? FIND_EVENT : PAGE_FIND_EVENT));
       },
     },
+    { id: 'findPage', menu: 'edit', tip: true, label: t('menu.edit.findPage'), help: t('help.pageFind.input'), shortcut: 'Ctrl+Shift+F', run: () => window.dispatchEvent(new Event(PAGE_FIND_EVENT)) },
     { id: 'replace', menu: 'edit', label: t('header.replace'), help: t('help.header.replace'), shortcut: 'Ctrl+H', run: () => ui.go('replace') },
     {
       id: 'renames', tip: true,
@@ -653,6 +655,7 @@ function WorkspaceReady({ project }: { project: Project }) {
             ))}
           </nav>
           <div className="ml-auto flex flex-wrap items-center gap-2">
+            <PageFind />
             {qa && (
               <Button
                 quiet

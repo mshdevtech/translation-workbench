@@ -19,6 +19,7 @@ export * from './autoprepare.ts';
 export * from './messages.ts';
 export * from './terms.ts';
 export * from './glossary.ts';
+export * from './inflect.ts';
 export * from './quotes.ts';
 export * from './similar.ts';
 export * from './consistency.ts';

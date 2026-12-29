@@ -15,6 +15,7 @@ import { linkedRows, type LinkedRows, linkKey } from './links.ts';
 import { markupOf } from './mask.ts';
 import type { MessageParams } from './messages.ts';
 import type { Unit } from './model.ts';
+import type { Inflection } from './inflect.ts';
 import { PACKS } from './packs/index.ts';
 import type { Project } from './project.ts';
 import { innerQuotes, QUOTES, quotePairs, quotesAt } from './quotes.ts';
@@ -47,6 +48,8 @@ export interface LanguagePack {
   rules: QaRule[];
   style: StyleSettings;
   forbidden: ForbiddenWord[];
+  /** Endings of the language, for finding the forms of a word (inflect.ts). */
+  inflection?: Inflection;
 }
 
 export interface QaContext {
