@@ -27,6 +27,7 @@ import { PanelHelp, Tip, useI18n } from '../i18n/index.tsx';
 import { useStore } from '../store.ts';
 import { chatId, consultRow } from '../consult.ts';
 import { fromEditor } from '../logic/editor.ts';
+import { AiConsistency } from './AiConsistency.tsx';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
 import { ConsultChat } from './ConsultChat.tsx';
 import { TextPart } from './cells.tsx';
@@ -85,6 +86,7 @@ export function ConsistencyView({
   }, [found, copies]);
   const [first] = useState<Filter>(() => CONSISTENCY_FILTERS.find((f) => counts[f] > 0) ?? 'word');
   const filter = CONSISTENCY_FILTERS.find((f) => f === chosen) ?? first;
+  const byAi = chosen === 'ai';
   const [search, setSearch] = useState('');
   const query = useDeferredValue(search.trim().toLocaleLowerCase());
   const searchRef = useRef<HTMLInputElement>(null);
@@ -107,11 +109,18 @@ export function ConsistencyView({
         </Tip>
         <div role="tablist" aria-label={t('consistency.kinds')} className="flex flex-wrap gap-1.5">
           {CONSISTENCY_FILTERS.map((f) => (
-            <FilterChip key={f} label={t(`consistency.${f}`)} count={counts[f]} help={t(`help.consistency.${f}`)} active={filter === f} onClick={() => onFilter(f)} />
+            <FilterChip key={f} label={t(`consistency.${f}`)} count={counts[f]} help={t(`help.consistency.${f}`)} active={!byAi && filter === f} onClick={() => onFilter(f)} />
           ))}
         </div>
+        <Tip text={t('help.ai.consistency')} align="end">
+          <button type="button" aria-pressed={byAi} onClick={() => onFilter(byAi ? first : 'ai')} className={`rounded-full px-3 py-1 text-xs font-medium ring-1 ring-inset ring-violet-300 ${byAi ? 'bg-violet-600 text-white' : 'bg-white text-violet-700 hover:bg-violet-50'}`}>
+            {t('ai.consistency')}
+          </button>
+        </Tip>
       </div>
-      {isSame(filter) ? (
+      {byAi ? (
+        <AiConsistency project={project} found={found} query={query} onOpen={onOpen} />
+      ) : isSame(filter) ? (
         <Cards key={filter} kind={filter} findings={found.same.filter((f) => f.kind === filter && matches(query, [f.source, ...f.variants.map((v) => v.target)]))} onOpen={onOpen} />
       ) : (
         <Rows key={filter} project={project} filter={filter} found={found} copies={copies} query={query} onOpen={onOpen} onFixAll={onFixAll} />

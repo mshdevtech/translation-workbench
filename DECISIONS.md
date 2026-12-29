@@ -5,6 +5,17 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 
 ---
 
+## 2026-12-29 · Settle inconsistencies with AI (experimental)
+
+**Status: decided** (owner's request; first of two steps, proofreading is the second and is not built).
+
+- **The answer is a number and fragments to change, not a text.** It costs less, and what the model did not mean to change stays as it was. A fragment must occur exactly once, and the result must pass the QA rules; otherwise there is no proposal.
+- **One model per run, no stand-ins**, unlike "Ask AI": mixed models would mix qualities and make the cost unknown. The run waits when Google names a time, and stops at the limit of the day.
+- **Cost:** `aijobs.ts` estimates tokens, then corrects the estimate by its own ledger (Google's counts, thinking included). Prices are in the code with the date they were read. The limit is checked before each request with what is on its way; one answer is bounded by `maxOutputTokens`.
+- **Answers are kept by task, model and question.** The note about the project is not part of the key, so a changed note does not make everything be paid for again; another model does ask again.
+- **Never ticked:** uncertain answers and changes to rows the user has reviewed.
+- `aijobs.ts` knows nothing about consistency, so translation and proofreading can use it.
+
 ## 2026-12-29 · Word forms by endings
 
 **Status: decided** (owner's request: "найм" listed about 400 words, "найменший" and "найманці" among them).

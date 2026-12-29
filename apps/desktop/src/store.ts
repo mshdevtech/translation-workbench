@@ -100,7 +100,7 @@ import { backend, type InstallResult } from './backend.ts';
 export type SaveState = 'saved' | 'pending' | 'saving' | 'error';
 
 /** What a step of changes did, for the Edit menu's Undo label. */
-export type ChangeKind = 'edit' | 'status' | 'paste' | 'fix' | 'draft' | 'reset' | 'accept' | 'keep' | 'suggestion' | 'mt' | 'qaOk' | 'similar';
+export type ChangeKind = 'edit' | 'status' | 'paste' | 'fix' | 'draft' | 'reset' | 'accept' | 'keep' | 'suggestion' | 'mt' | 'qaOk' | 'similar' | 'ai';
 /** Changes that are offered to the other rows with the same original. */
 const FOLLOWED: ReadonlySet<ChangeKind> = new Set<ChangeKind>(['edit', 'status', 'paste', 'fix', 'draft', 'accept', 'keep', 'suggestion', 'mt']);
 
@@ -282,7 +282,7 @@ interface State {
   /** Undoes the last step; returns how many rows went back. */
   undo(): number;
   /** The last fix or "same rows" step, while it is the last step (for the notice with Undo). */
-  lastFix?: { count: number; kind: 'fix' | 'similar' | 'keep' } | undefined;
+  lastFix?: { count: number; kind: 'fix' | 'similar' | 'keep' | 'ai' } | undefined;
   similar?: SimilarOffer | undefined;
   /** Gives rows of the offer (default: those offered ticked) the same translation and status, as one undoable step. */
   applySimilar(units?: ReadonlySet<Unit>): number;
@@ -651,7 +651,7 @@ export const useStore = create<State>((set, get) => {
     const removed = kind === 'keep' ? rows.filter((r) => r.unit.target === '' && r.before.target.trim() !== '' && r.before.target.trim() !== r.unit.source.trim()).length : 0;
     set({
       undoStack: pushStep(get().undoStack, { label: kind, rows }),
-      lastFix: kind === 'fix' || kind === 'similar' ? { count: rows.length, kind } : removed > 0 ? { count: removed, kind: 'keep' } : undefined,
+      lastFix: kind === 'fix' || kind === 'similar' || kind === 'ai' ? { count: rows.length, kind } : removed > 0 ? { count: removed, kind: 'keep' } : undefined,
       similar: offerSimilar(get(), kind, rows),
     });
     for (const f of touched) get().changed(f);

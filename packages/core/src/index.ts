@@ -49,3 +49,5 @@ export * from './loc.ts';
 export * from './mod.ts';
 export * from './steam.ts';
 export * from './consult.ts';
+export * from './aijobs.ts';
+export * from './aiconsistency.ts';

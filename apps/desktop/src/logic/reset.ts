@@ -17,7 +17,8 @@ export const isProtected = (path: string) => PROTECTED.test(path);
 export function partOf(path: string): ResetPart | undefined {
   if (isProtected(path)) return undefined;
   if (path === STATE_PATH) return 'state';
-  if (path.startsWith('.cache/deepl/')) return 'deepl';
+  // Answers of DeepL and of the AI are paid for, so neither goes with the caches.
+  if (path.startsWith('.cache/deepl/') || path.startsWith('.cache/ai/')) return 'deepl';
   if (path.startsWith('.cache/')) return 'caches';
   if (path.startsWith('work/')) return 'work';
   return undefined;

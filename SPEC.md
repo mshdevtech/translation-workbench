@@ -303,7 +303,7 @@ QA runs only on rows whose status is not `untranslated`, and an error blocks exp
 
 **Accepted findings.** The user can accept any finding except an empty target, from the QA panel or the row menu (one row or the selection, all rules or one). An accepted finding does not count and does not block export. It is stored in the work file as the flag `qa-ok:<rule>:<hash>`, where the hash covers what the rule found and the source text, so a changed source or a different finding asks again. Accepted findings have their own filter and can be taken back. Marking a row reviewed accepts its warnings, never its errors; for several rows the app first says how many.
 
-**Consistency.** A view of its own compares the whole translation with itself. It is free, works offline and is advice only: it never blocks export and is not part of the QA counts. It finds:
+**Consistency.** A view of its own compares the whole translation with itself. It is free, works offline (except the AI below) and is advice only: it never blocks export and is not part of the QA counts. It finds:
 
 - the same original with different translations, sorted into one word, different text, only case or punctuation, and places where a reference differs too (most likely on purpose);
 - another number than the original has (a number left out or written in words is not reported);
@@ -313,6 +313,8 @@ QA runs only on rows whose status is not `untranslated`, and an error blocks exp
 - long texts (six words or more) whose translation is a copy of the original. The user sends them to be translated, which empties the row, or keeps them as is. Autoprepare and the TM do not use such a copy as a translation.
 
 For one original the user takes one translation for all its rows, writes another one, or says "not a mistake" (one original, the ticked rows, or the whole list at once). Long texts show the part where the translations differ and the same place in the original. That decision is stored on the row as the flag `consistent-ok:<kind>:<hash>`; the hash covers the original, the translation and the finding, so a change of any of them asks again. Every action is one undo step.
+
+**Settle with AI (experimental).** Gemini goes through the differences and says which translation should stay, that the difference is right, or which fragments to correct. The answers are proposals: the certain ones are ticked, those about a row the user has reviewed never are, and only Apply changes rows, as one undo step. An answer that does not fit the question or would damage codes is not offered. **AI jobs:** several questions go in one request to one model; rows with the same texts are one question; each answer is kept in `.cache/ai/` and never paid for twice. The cost is shown before a run (corrected by what earlier requests cost), and a limit in dollars is checked before each request. Resetting the caches does not remove the answers.
 
 **Language packs.** Rules specific to a target language load as a pack. The Ukrainian pack checks apostrophe form, flags Russian-only letters (ы, э, ъ, ё) and Latin letters mixed into Cyrillic words (warnings, listed first), and applies the user's own forbidden-word list. Other languages use the universal rules or ship their own pack.
 

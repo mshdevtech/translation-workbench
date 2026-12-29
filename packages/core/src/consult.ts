@@ -121,6 +121,20 @@ export interface GeminiClient {
    * model. `by` is set when another model answered; `onBusy` says that it takes longer.
    */
   ask(model: string, system: string, turns: readonly ConsultTurn[], onBusy?: () => void): Promise<{ text: string; by?: string }>;
+  /** One question with an answer in JSON, to this model only and without asking again (aijobs.ts). */
+  json(model: string, system: string, text: string, schema: object, maxTokens: number): Promise<GeminiJson>;
+}
+
+/** Tokens as Google counts them; `out` includes thinking, which costs the same. */
+export interface GeminiUsage {
+  in: number;
+  out: number;
+}
+export interface GeminiJson {
+  text: string;
+  /** False when the answer was cut off or refused. */
+  whole: boolean;
+  usage: GeminiUsage;
 }
 
 const NOT_CHAT = /tts|image|audio|live|robotics|computer-use|embedding|omni/;
@@ -148,12 +162,19 @@ export function standIns(models: readonly GeminiModel[], busy: string): string[]
 
 function failure(status: number, body: string): CoreError {
   let detail = body.slice(0, 300);
+  /** Of a used-up limit: seconds to wait, and whether it is the limit of the day. */
+  const limit: Record<string, number> = {};
   try {
-    detail = String((JSON.parse(body) as { error?: { message?: unknown } }).error?.message ?? detail).slice(0, 300);
+    const { error } = JSON.parse(body) as { error?: { message?: unknown; details?: { retryDelay?: string; violations?: { quotaId?: string }[] }[] } };
+    detail = String(error?.message ?? detail).slice(0, 300);
+    for (const d of Array.isArray(error?.details) ? error.details : []) {
+      if (d.retryDelay) limit.retry = Math.ceil(Number.parseFloat(d.retryDelay)) || 0;
+      if (d.violations?.some((v) => /PerDay/i.test(v.quotaId ?? ''))) limit.perDay = 1;
+    }
   } catch {
     /* not JSON: shown as it came */
   }
-  const fail = (c: string) => new CoreError(c, { status, detail }, `Gemini HTTP ${status}: ${detail}`);
+  const fail = (c: string) => new CoreError(c, { status, detail, ...limit }, `Gemini HTTP ${status}: ${detail}`);
   if (status === 401 || status === 403 || (status === 400 && /api key/i.test(detail))) return fail('gemini.key');
   if (status === 404) return fail('gemini.model');
   // 402: the credits of a paid key are used up.
@@ -172,7 +193,10 @@ export const thinksLess = (model: string) => !/^gemini-[12]\.|flash-lite/.test(m
 interface Generated {
   candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] }; finishReason?: string }[];
   promptFeedback?: { blockReason?: string };
+  usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number };
 }
+
+const answerOf = (r: Generated) => (r.candidates?.[0]?.content?.parts ?? []).filter((p) => !p.thought).map((p) => p.text ?? '').join('').trim();
 
 export function geminiClient(request: GeminiRequest, wait = (ms: number) => new Promise<void>((done) => void setTimeout(done, ms))): GeminiClient {
   const call = async (method: 'GET' | 'POST', path: string, body?: string): Promise<unknown> => {
@@ -209,16 +233,48 @@ export function geminiClient(request: GeminiRequest, wait = (ms: number) => new 
         if (less && e instanceof CoreError && e.code === 'gemini.http' && /thinking/i.test(String(e.params.detail))) return post(false);
         throw e;
       });
-      const first = r.candidates?.[0];
-      const text = (first?.content?.parts ?? []).filter((p) => !p.thought).map((p) => p.text ?? '').join('').trim();
+      const text = answerOf(r);
       if (text !== '') return text;
-      const reason = r.promptFeedback?.blockReason ?? first?.finishReason ?? '';
+      const reason = r.promptFeedback?.blockReason ?? r.candidates?.[0]?.finishReason ?? '';
       throw new CoreError('gemini.noAnswer', { reason }, `Gemini gave no answer: ${reason}`);
     },
   };
 
   return {
     models: client.models,
+    async json(model, system, text, schema, maxTokens) {
+      const post = async (less: boolean, strict: boolean): Promise<Generated> => {
+        try {
+          return (await call(
+            'POST',
+            `/v1beta/models/${model}:generateContent`,
+            JSON.stringify({
+              systemInstruction: { parts: [{ text: system }] },
+              contents: [{ role: 'user', parts: [{ text }] }],
+              generationConfig: {
+                maxOutputTokens: maxTokens,
+                responseMimeType: 'application/json',
+                ...(strict && { responseSchema: schema }),
+                ...(less && { thinkingConfig: { thinkingLevel: 'low' } }),
+              },
+            }),
+          )) as Generated;
+        } catch (e) {
+          // A model that refuses a setting is asked without it; the instructions describe the answer too.
+          const refused = e instanceof CoreError && e.code === 'gemini.http' ? String(e.params.detail) : '';
+          if (less && /thinking/i.test(refused)) return post(false, strict);
+          if (strict && /schema/i.test(refused)) return post(less, false);
+          throw e;
+        }
+      };
+      const r = await post(thinksLess(model), true);
+      const u = r.usageMetadata;
+      return {
+        text: answerOf(r),
+        whole: r.candidates?.[0]?.finishReason === 'STOP',
+        usage: { in: u?.promptTokenCount ?? 0, out: (u?.candidatesTokenCount ?? 0) + (u?.thoughtsTokenCount ?? 0) },
+      };
+    },
     async ask(model, system, turns, onBusy) {
       let first: unknown;
       if (standIn && standIn.of === model && Date.now() < standIn.until) {

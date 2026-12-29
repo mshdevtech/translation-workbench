@@ -46,7 +46,7 @@ export function consultRow(unit: Unit, target: string, others?: string[]): Consu
   };
 }
 
-const consultProject = (): ConsultProject => {
+export const consultProject = (): ConsultProject => {
   const config = useStore.getState().project?.config;
   return {
     game: config?.game ?? '',
