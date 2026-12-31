@@ -16,17 +16,26 @@ import {
   unacceptDifferences,
   type Unit,
   type Variant,
-  wordDiff,
+  differingRanges,
+  excerptAround,
+  samePlace,
+  type TextRange,
 } from '@tw/core';
 import type { GridApi } from 'ag-grid-community';
 import { createContext, memo, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { PanelHelp, Tip, useI18n } from '../i18n/index.tsx';
 import { useStore } from '../store.ts';
-import { GameText } from './cells.tsx';
+import { chatId, consultRow } from '../consult.ts';
+import { fromEditor } from '../logic/editor.ts';
+import { AiConsistency } from './AiConsistency.tsx';
+import { ConfirmDialog } from './ConfirmDialog.tsx';
+import { ConsultChat } from './ConsultChat.tsx';
+import { TextPart } from './cells.tsx';
 import type { UnitCol } from './columns.tsx';
 import { shortName } from './FileList.tsx';
 import { GlossaryDialog, type Term } from './GlossaryForm.tsx';
 import { rowId, useFindBox, useUnitGrid } from './UnitGrid.tsx';
+import { FilterChip } from './FilterChip.tsx';
 
 const SAME: SameKind[] = ['word', 'text', 'look', 'reference'];
 /** In the order worth going through: likely mistakes first. */
@@ -77,6 +86,7 @@ export function ConsistencyView({
   }, [found, copies]);
   const [first] = useState<Filter>(() => CONSISTENCY_FILTERS.find((f) => counts[f] > 0) ?? 'word');
   const filter = CONSISTENCY_FILTERS.find((f) => f === chosen) ?? first;
+  const byAi = chosen === 'ai';
   const [search, setSearch] = useState('');
   const query = useDeferredValue(search.trim().toLocaleLowerCase());
   const searchRef = useRef<HTMLInputElement>(null);
@@ -99,23 +109,18 @@ export function ConsistencyView({
         </Tip>
         <div role="tablist" aria-label={t('consistency.kinds')} className="flex flex-wrap gap-1.5">
           {CONSISTENCY_FILTERS.map((f) => (
-            <Tip key={f} text={t(`help.consistency.${f}`)}>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={filter === f}
-                onClick={() => onFilter(f)}
-                className={`rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset ${
-                  filter === f ? 'bg-slate-800 text-white ring-slate-800' : counts[f] === 0 ? 'bg-white text-slate-400 ring-slate-200' : 'bg-white text-slate-700 ring-slate-300 hover:bg-slate-50'
-                }`}
-              >
-                {t(`consistency.${f}`)} <span className="tabular-nums opacity-70">{n(counts[f])}</span>
-              </button>
-            </Tip>
+            <FilterChip key={f} label={t(`consistency.${f}`)} count={counts[f]} help={t(`help.consistency.${f}`)} active={!byAi && filter === f} onClick={() => onFilter(f)} />
           ))}
         </div>
+        <Tip text={t('help.ai.consistency')} align="end">
+          <button type="button" aria-pressed={byAi} onClick={() => onFilter(byAi ? first : 'ai')} className={`rounded-full px-3 py-1 text-xs font-medium ring-1 ring-inset ring-violet-300 ${byAi ? 'bg-violet-600 text-white' : 'bg-white text-violet-700 hover:bg-violet-50'}`}>
+            {t('ai.consistency')}
+          </button>
+        </Tip>
       </div>
-      {isSame(filter) ? (
+      {byAi ? (
+        <AiConsistency project={project} found={found} query={query} onOpen={onOpen} />
+      ) : isSame(filter) ? (
         <Cards key={filter} kind={filter} findings={found.same.filter((f) => f.kind === filter && matches(query, [f.source, ...f.variants.map((v) => v.target)]))} onOpen={onOpen} />
       ) : (
         <Rows key={filter} project={project} filter={filter} found={found} copies={copies} query={query} onOpen={onOpen} onFixAll={onFixAll} />
@@ -131,6 +136,8 @@ const left = new Map<SameKind, { shown: number; top: number }>();
 
 function Cards({ kind, findings, onOpen }: { kind: SameKind; findings: SameFinding[]; onOpen: (file: string, key: string) => void }) {
   const { t } = useI18n();
+  const changeRows = useStore((s) => s.changeRows);
+  const [asking, setAsking] = useState(false);
   const [shown, setShown] = useState(() => left.get(kind)?.shown ?? CARDS);
   const box = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -139,6 +146,29 @@ function Cards({ kind, findings, onOpen }: { kind: SameKind; findings: SameFindi
   if (findings.length === 0) return <p className="p-6 text-sm text-slate-500">{t('consistency.nothing')}</p>;
   return (
     <div ref={box} onScroll={(e) => left.set(kind, { shown, top: e.currentTarget.scrollTop })} className="min-h-0 flex-1 overflow-y-auto bg-slate-50 p-4">
+      {findings.length > 1 && (
+        <p className="mx-auto mb-3 flex max-w-5xl justify-end">
+          <Tip text={t('help.consistency.rightAll')} align="end">
+            <button type="button" className={plain} onClick={() => setAsking(true)}>
+              {t('consistency.rightAll', { count: findings.length })}
+            </button>
+          </Tip>
+        </p>
+      )}
+      {asking && (
+        <ConfirmDialog
+          title={t('consistency.rightAllTitle', { count: findings.length })}
+          confirmLabel={t('consistency.rightAll', { count: findings.length })}
+          confirmHelp={t('help.consistency.rightAll')}
+          onCancel={() => setAsking(false)}
+          onConfirm={() => {
+            setAsking(false);
+            changeRows('qaOk', findings.flatMap(rightCard));
+          }}
+        >
+          <p>{t('consistency.rightAllBody')}</p>
+        </ConfirmDialog>
+      )}
       <ul className="mx-auto max-w-5xl space-y-3" aria-label={t('consistency.kinds')}>
         {findings.slice(0, shown).map((f) => (
           <Card key={f.source} finding={f} onOpen={onOpen} />
@@ -163,20 +193,35 @@ const refsOf = (v: Variant): [string, string][] => {
   return [...out].map(([id, texts]) => [id, [...texts].slice(0, 3).join(' · ')]);
 };
 
+/** The most frequent translation stays as the one the others are compared with. */
+const rightCard = (f: SameFinding) => f.variants.slice(1).flatMap((v) => v.units).map((unit) => ({ file: unit.file, unit, next: acceptDifference(unit, 'same') }));
+
+/** Texts longer than this show the part where the translations differ. */
+const LONG = 260;
+
 const Card = memo(function Card({ finding, onOpen }: { finding: SameFinding; onOpen: (file: string, key: string) => void }) {
   const { t, n } = useI18n();
   const changeRows = useStore((s) => s.changeRows);
   const keepMany = useStore((s) => s.keepMany);
   const { variants, source } = finding;
   const [own, setOwn] = useState<string | undefined>();
+  const [consulting, setConsulting] = useState(false);
   const units = variants.flatMap((v) => v.units);
   const refs = variants.map(refsOf);
   // The same reference everywhere is said once, under the original.
   const oneRef = refs.every((r) => JSON.stringify(r) === JSON.stringify(refs[0]));
-  const refLine = (r: [string, string][]) =>
+  const [whole, setWhole] = useState(false);
+  // Each translation is compared with the most frequent one, and that one with the next.
+  const marks = useMemo(() => variants.map((v, i) => differingRanges(variants[i === 0 ? 1 : 0]!.target, v.target)), [variants]);
+  const place = (i: number): TextRange => ({ start: marks[i]![0]?.start ?? 0, end: marks[i]!.at(-1)?.end ?? 0 });
+  const long = source.length > LONG || variants.some((v) => v.target.length > LONG);
+  const part = (text: string, at: TextRange) => (whole ? { start: 0, end: text.length } : excerptAround(text, at, LONG));
+  /** A text in another language, at the place where translation `i` differs. */
+  const besides = (text: string, i: number) => <TextPart text={text} range={part(text, samePlace(variants[i]!.target, place(i), text))} />;
+  const refLine = (r: [string, string][], i: number) =>
     r.map(([id, text]) => (
-      <p key={id} className="line-clamp-3 text-xs text-slate-500">
-        {id}: <GameText text={text} />
+      <p key={id} className="text-xs text-slate-500">
+        {id}: {besides(text, i)}
       </p>
     ));
 
@@ -190,19 +235,28 @@ const Card = memo(function Card({ finding, onOpen }: { finding: SameFinding; onO
     if (own === undefined || own.trim() === '') return;
     changeRows('similar', units.map((unit) => ({ file: unit.file, unit, next: editTarget(unit, own) })));
   };
-  // The most frequent translation stays as the one the others are compared with.
-  const allRight = () => changeRows('qaOk', variants.slice(1).flatMap((v) => v.units).map((unit) => ({ file: unit.file, unit, next: acceptDifference(unit, 'same') })));
+  const allRight = () => changeRows('qaOk', rightCard(finding));
 
   return (
     <li className="rounded-lg bg-white p-3 text-sm shadow-sm ring-1 ring-slate-200">
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1 select-text">
-          <p className="line-clamp-4 font-medium text-slate-900">
-            <GameText text={source} />
-          </p>
-          {oneRef && refLine(refs[0]!)}
+          <p className="font-medium text-slate-900">{besides(source, 0)}</p>
+          {oneRef && refLine(refs[0]!, 0)}
+          {long && (
+            <Tip text={t('help.consistency.whole')}>
+              <button type="button" className="mt-0.5 text-xs text-blue-700 underline" aria-expanded={whole} onClick={() => setWhole(!whole)}>
+                {t(whole ? 'consistency.part' : 'consistency.whole')}
+              </button>
+            </Tip>
+          )}
         </div>
         <span className="flex shrink-0 gap-2">
+          <Tip text={t('help.consistency.consult')} align="end">
+            <button type="button" className={`${plain} !text-violet-700`} aria-expanded={consulting} onClick={() => setConsulting(!consulting)}>
+              {t('editor.consult')}
+            </button>
+          </Tip>
           <Tip text={t('help.consistency.own')} align="end">
             <button type="button" className={plain} aria-expanded={own !== undefined} onClick={() => setOwn(own === undefined ? variants[0]!.target : undefined)}>
               {t('consistency.own')}
@@ -225,8 +279,10 @@ const Card = memo(function Card({ finding, onOpen }: { finding: SameFinding; onO
           <li key={v.target} className="flex items-start gap-3 py-2">
             <span className="w-12 shrink-0 text-right text-xs tabular-nums leading-5 text-slate-500">{t('consistency.times', { count: v.units.length })}</span>
             <div className="min-w-0 flex-1 select-text">
-              <p className="text-slate-900">{i === 0 ? <GameText text={v.target} /> : <Differing than={variants[0]!.target} text={v.target} />}</p>
-              {!oneRef && refLine(refs[i]!)}
+              <p className="text-slate-900">
+                <TextPart text={v.target} range={part(v.target, place(i))} marks={marks[i]!} />
+              </p>
+              {!oneRef && refLine(refs[i]!, i)}
               <p className="mt-0.5 flex flex-wrap gap-x-3 text-[11px] text-slate-500">
                 {v.units.slice(0, PLACES).map((u) => (
                   <Tip key={rowId(u)} text={t('help.queue.open', { file: u.file })}>
@@ -246,6 +302,21 @@ const Card = memo(function Card({ finding, onOpen }: { finding: SameFinding; onO
           </li>
         ))}
       </ul>
+      {consulting && (
+        <div className="mt-1 h-[420px]">
+          <ConsultChat
+            id={chatId(variants[0]!.units[0]!)}
+            row={() => {
+              const now = own ?? variants[0]!.target;
+              return consultRow(variants[0]!.units[0]!, now, variants.map((v) => v.target).filter((x) => x !== now));
+            }}
+            first={t('consult.first.same')}
+            // The text goes to "another translation" of this card, where it can be applied to every row.
+            onUse={(text) => setOwn(fromEditor(text))}
+            onClose={() => setConsulting(false)}
+          />
+        </div>
+      )}
       {own !== undefined && (
         <div className="mt-1 flex items-end gap-2 border-t border-slate-100 pt-2">
           <div className="min-w-0 flex-1">
@@ -279,25 +350,6 @@ const Card = memo(function Card({ finding, onOpen }: { finding: SameFinding; onO
   );
 });
 
-/** The text with the words that another translation does not have. */
-function Differing({ than, text }: { than: string; text: string }) {
-  return (
-    <>
-      {wordDiff(than, text)
-        .filter((p) => p.op !== 'del')
-        .map((p, i) =>
-          p.op === 'same' ? (
-            <GameText key={i} text={p.text} />
-          ) : (
-            <mark key={i} className="rounded-sm bg-amber-100 text-inherit">
-              <GameText text={p.text} />
-            </mark>
-          ),
-        )}
-    </>
-  );
-}
-
 // ---------------------------------------------------------------- single rows
 
 interface Shown {
@@ -316,6 +368,9 @@ function useNote() {
         : t('consistency.note.term', { term: f.term ?? '', usual: f.usual ?? '', followed: f.followed ?? 0, total: f.total ?? 0 });
 }
 
+/** The row with its findings said to be right; without findings (the list of those) it is checked again. */
+const decided = (unit: Unit, list: readonly RowFinding[]) => (list.length === 0 ? unacceptDifferences(unit) : list.reduce(acceptDifference, unit));
+
 function FindingCell({ data }: { data?: Unit }) {
   const { t } = useI18n();
   const note = useNote();
@@ -325,7 +380,6 @@ function FindingCell({ data }: { data?: Unit }) {
   const list = shown.of.get(data) ?? [];
   const term = list.find((f) => f.kind === 'term');
   // No finding: the row is in the list of accepted ones.
-  const next = () => (list.length === 0 ? unacceptDifferences(data) : list.reduce(acceptDifference, data));
   return (
     <span className="flex h-full items-center gap-1.5">
       <span className="min-w-0 flex-1 truncate text-xs text-slate-700">{list.map(note).join(' · ')}</span>
@@ -338,7 +392,7 @@ function FindingCell({ data }: { data?: Unit }) {
       )}
       {(list.length > 0 || shown.of.size === 0) && (
         <Tip text={t(list.length > 0 ? 'help.consistency.rowRight' : 'help.consistency.back')}>
-          <button type="button" className={plain} onClick={() => changeRows('qaOk', [{ file: data.file, unit: data, next: next() }])}>
+          <button type="button" className={plain} onClick={() => changeRows('qaOk', [{ file: data.file, unit: data, next: decided(data, list) }])}>
             {t(list.length > 0 ? 'consistency.right' : 'consistency.back')}
           </button>
         </Tip>
@@ -408,6 +462,10 @@ function Rows({
     changeRows('reset', list.map(untranslatedRow));
     apiRef.current?.deselectAll();
   };
+  const decide = (list: Unit[]) => {
+    changeRows('qaOk', list.map((unit) => ({ file: unit.file, unit, next: decided(unit, of.get(unit) ?? []) })));
+    apiRef.current?.deselectAll();
+  };
   const apiRef = useRef<GridApi<Unit> | null>(null);
   const [asked, setAsked] = useState<{ unit: Unit; term: Term } | undefined>();
   const of = useMemo(() => {
@@ -455,6 +513,13 @@ function Rows({
           <Tip text={t('help.consistency.toTranslate')} align="end">
             <button type="button" className={plain} disabled={grid.selected.length === 0} onClick={() => toTranslate(grid.selected)}>
               {t('consistency.toTranslateMany', { count: n(grid.selected.length) })}
+            </button>
+          </Tip>
+        )}
+        {filter !== 'copy' && (
+          <Tip text={t(filter === 'accepted' ? 'help.consistency.back' : 'help.consistency.rightMany')} align="end">
+            <button type="button" className={plain} disabled={grid.selected.length === 0} onClick={() => decide(grid.selected)}>
+              {t(filter === 'accepted' ? 'consistency.backMany' : 'consistency.rightMany', { count: n(grid.selected.length) })}
             </button>
           </Tip>
         )}

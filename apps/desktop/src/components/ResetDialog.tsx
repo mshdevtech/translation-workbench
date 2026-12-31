@@ -1,9 +1,10 @@
 // Tools → Reset project… (M8 item 13). Choose what to clear, see every file it removes and the
 // total size, type the project name for the parts that delete work, and keep a backup of work/
 // unless unticked. The project's inputs are never on the list (logic/reset.ts).
+import { messageOf } from '@tw/core';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Rich, Tip, useI18n } from '../i18n/index.tsx';
-import { backupFolder, DESTRUCTIVE, nameConfirmed, partOf, RESET_PARTS, type ResetPart, resetPlan } from '../logic/reset.ts';
+import { DESTRUCTIVE, nameConfirmed, partOf, RESET_PARTS, type ResetPart, resetPlan } from '../logic/reset.ts';
 import { EMPTY_STATE } from '../logic/projectState.ts';
 import { useStore } from '../store.ts';
 import { trapFocus } from './ConfirmDialog.tsx';
@@ -16,7 +17,7 @@ interface Found {
 const SHOWN = 200;
 
 export function ResetDialog({ name, onClose }: { name: string; onClose: () => void }) {
-  const { t, n } = useI18n();
+  const { t, n, m } = useI18n();
   const fs = useStore((s) => s.fs);
   const reload = useStore((s) => s.reload);
   const saveState = useStore((s) => s.saveState);
@@ -26,7 +27,7 @@ export function ResetDialog({ name, onClose }: { name: string; onClose: () => vo
   const [backup, setBackup] = useState(true);
   const [typed, setTyped] = useState('');
   const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState<{ removed: number; backup?: string | undefined } | undefined>();
+  const [done, setDone] = useState<{ removed: number; backup: boolean } | undefined>();
   const [error, setError] = useState<string | undefined>();
 
   // Every file a part could remove, with its size: only .cache/ and work/ are ever looked at.
@@ -84,17 +85,17 @@ export function ResetDialog({ name, onClose }: { name: string; onClose: () => vo
     setError(undefined);
     try {
       await useStore.getState().flush();
-      let folder: string | undefined;
+      let backedUp = false;
       if (parts.has('work') && backup) {
-        folder = backupFolder(new Date());
-        for (const path of plan.filter((p) => p.startsWith('work/'))) await fs.write(`${folder}/${path.slice('work/'.length)}`, await fs.read(path));
+        await useStore.getState().backupNow('reset');
+        backedUp = true;
       }
       for (const path of plan) await fs.remove(path);
       if (parts.has('state')) await saveState(EMPTY_STATE);
       await reload();
-      setDone({ removed: plan.length, backup: folder });
+      setDone({ removed: plan.length, backup: backedUp });
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(m(messageOf(e)));
     } finally {
       setBusy(false);
     }
@@ -120,7 +121,7 @@ export function ResetDialog({ name, onClose }: { name: string; onClose: () => vo
         </p>
         {done ? (
           <p role="status" className="mt-3 rounded-md bg-emerald-50 px-3 py-2 text-sm text-emerald-900 ring-1 ring-emerald-200">
-            {t('reset.done', { count: done.removed })} {done.backup && <Rich text={t('reset.doneBackup', { folder: done.backup })} />}
+            {t('reset.done', { count: done.removed })} {done.backup && t('reset.doneBackup')}
           </p>
         ) : (
           <>

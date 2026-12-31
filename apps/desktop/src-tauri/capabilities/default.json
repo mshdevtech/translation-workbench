@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Main window: core defaults, the folder picker, the window title, closing after autosave, updates and opening the release page.",
+  "description": "Main window: core defaults, the folder picker, the window title, closing after autosave, updates and opening the release page and the page for a Gemini key.",
   "windows": [
     "main"
   ],
@@ -17,6 +17,9 @@
       "allow": [
         {
           "url": "https://github.com/mshdevtech/translation-workbench/releases/*"
+        },
+        {
+          "url": "https://aistudio.google.com/apikey"
         }
       ]
     }

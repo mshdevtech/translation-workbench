@@ -12,7 +12,7 @@ import { isStringList, loadPref, savePref } from '../logic/prefs.ts';
 import { type GridView, useUi, type WrapPref } from '../ui.ts';
 import { useStore } from '../store.ts';
 import { type ColumnTips, gridColumns } from '../tooltip.tsx';
-import { DraftCell, FullText, GlossaryList, glossaryHits, marksOf, QaCell, SourceCell, StatusCell, TargetCell, TextCell } from './cells.tsx';
+import { DraftCell, FullText, GlossaryList, glossaryHits, marksOf, QaCell, RefCell, SourceCell, StatusCell, TargetCell, TextCell } from './cells.tsx';
 import { renamedFrom } from './DiffPanel.tsx';
 import { TargetEditor } from './TargetEditor.tsx';
 import { isFuzzyFlag } from './filters.ts';
@@ -145,12 +145,24 @@ export function useUnitColumns(o: ColumnOptions): UnitCol[] {
       ...config.languages.reference.map((r) => {
         const cov = coverage?.find((c) => c.id === r.id);
         const header = t('grid.col.ref', { id: r.id, lang: r.lang });
-        return textCol(
+        const col = textCol(
           `ref:${r.id}`,
           cov ? t('grid.col.refCoverage', { name: header, rows: n(cov.rows), total: n(cov.total) }) : header,
           cov && cov.rows === 0 ? `${t('help.grid.col.ref', { id: r.id })} ${t('coverage.none', { id: r.id })}` : t('help.grid.col.ref', { id: r.id }),
           (u) => u.refs[r.id],
+          RefCell,
         );
+        return {
+          ...col,
+          tips: {
+            cell: (u, cut) => {
+              const text = u.refs[r.id] ?? '';
+              const hits = useStore.getState().qa?.ctx.glossary.refHits(r.id, text) ?? [];
+              if (text === '' || (!cut && hits.length === 0)) return undefined;
+              return { content: <>{cut && <FullText text={text} />}<GlossaryList hits={hits} /></> };
+            },
+          },
+        } satisfies UnitCol;
       }),
       ...config.bases.map((b) => textCol(`base:${b.name}`, t('grid.col.base', { name: b.name }), t('help.grid.col.base', { name: b.name }), (u) => u.bases[b.name])),
       ...(hasDrafts ? [textCol('mt:deepl', t('grid.col.deepl'), t('help.grid.col.deepl'), (u) => u.mt.deepl, DraftCell)] : []),
@@ -165,8 +177,8 @@ export function useUnitColumns(o: ColumnOptions): UnitCol[] {
         cellEditor: TargetEditor,
         cellEditorPopup: true,
         cellEditorPopupPosition: 'under',
-        // Enter belongs to the editor (save, or a new line with Shift), not to the grid; so does Tab in its glossary form.
-        suppressKeyboardEvent: (p) => p.editing && (p.event.key === 'Enter' || (p.event.key === 'Tab' && !!(p.event.target as HTMLElement).closest('[data-own-keys]'))),
+        // Enter belongs to the editor (save, or a new line with Shift), not to the grid; so do Tab and Escape in its glossary form and conversation.
+        suppressKeyboardEvent: (p) => p.editing && (p.event.key === 'Enter' || ((p.event.key === 'Tab' || p.event.key === 'Escape') && !!(p.event.target as HTMLElement).closest('[data-own-keys]'))),
         // Every change is one undoable step (M8 item 6).
         valueSetter: (p) => {
           const next = editTarget(p.data, String(p.newValue ?? ''));

@@ -2,9 +2,9 @@ import { MENUS, VIEWS } from '../src/ui.ts';
 import { FILE_FILTERS, FILE_KINDS } from '../src/logic/files.ts';
 import { STEPS } from '../src/logic/checklist.ts';
 import { describe, expect, it } from 'vitest';
-import { knownRuleIds, STATUSES } from '@tw/core';
+import { BACKUP_REASONS, knownRuleIds, STATUSES } from '@tw/core';
 import { FILTERS } from '../src/components/filters.ts';
-import { QA_FILTERS } from '../src/components/QaView.tsx';
+import { QA_GROUPS } from '../src/logic/qaTypes.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { AG_KEYS } from '../src/components/agLocale.ts';
@@ -82,7 +82,7 @@ describe('catalogs', () => {
     const keys = [
       ...[...STATUSES, 'kept', 'skipped'].flatMap((s) => [`status.${s}`, `help.status.${s}`]),
       ...Object.keys(FILTERS).filter((f) => !(STATUSES as readonly string[]).includes(f)).flatMap((f) => [`filter.${f}`, `help.filter.${f}`]),
-      ...QA_FILTERS.map((f) => `filter.${f}`),
+      ...QA_GROUPS.flatMap((f) => [`filter.${f}`, `help.qaView.${f}`]),
       ...['error', 'warning'].flatMap((x) => [`qa.severity.${x}`, `help.qa.severity.${x}`]),
       ...knownRuleIds().map((r) => `core.qa.${r}`),
       ...['file', 'rows', 'fromBase', 'fromTm', 'fuzzy', 'suggest', 'untranslated', 'skipped', 'billable'].flatMap((c) => [`prepare.col.${c}`, `help.prepare.col.${c}`]),
@@ -97,7 +97,13 @@ describe('catalogs', () => {
       ...['sample', 'run'].map((k) => `deepl.kind.${k}`),
       ...['fill-source', 'keep-empty', 'fill-reference'].map((p) => `newProject.policy.${p}`),
       ...['source', 'reference', 'base', 'version'].map((p) => `newProject.step.${p}`),
-      ...['keychain', 'env', 'project'].map((s) => `settings.deepl.source.${s}`),
+      ...['deepl', 'gemini'].flatMap((k) => [
+        `settings.${k}`, ...['keychain', 'env', 'project'].map((s) => `settings.${k}.source.${s}`), ...['none', 'input', 'placeholder', 'save', 'check', 'remove', 'ok', 'fail'].map((x) => `settings.${k}.${x}`),
+        ...['input', 'save', 'check', 'remove'].map((x) => `help.settings.${k}.${x}`),
+      ]),
+      ...['better', 'variants', 'shorter', 'explain'].flatMap((q) => [`consult.quick.${q}`, `consult.quick.${q}.text`]),
+      ...['change', 'keep', 'look'].flatMap((k) => [`ai.kind.${k}`, `help.ai.kind.${k}`]),
+      ...['user', 'cap', 'quota-day', 'error', 'unread'].map((s) => `ai.stopped.${s}`),
       ...VIEWS.flatMap((v) => [`nav.${v}`, `help.nav.${v}`]),
       ...['nextFlagged', 'prevFlagged'].flatMap((c) => [`menu.check.${c}`, `help.menu.check.${c}`]),
       ...MENUS.flatMap((m) => [`menu.${m}`, `help.menu.${m}`]),
@@ -107,12 +113,13 @@ describe('catalogs', () => {
       ...STEP_STATES.map((st) => `step.state.${st}`),
       ...knownRuleIds().flatMap((r) => [`qa.rule.${r}`, `help.qa.rule.${r}`]),
       ...['open', 'file', 'edit', 'reuse', 'deepl', 'check', 'review', 'export'].flatMap((s) => [`guide.step.${s}.title`, `guide.step.${s}.text`]),
-      ...['doubleClick', 'enter', 'ctrlEnter', 'ctrlF', 'ctrlZ', 'hover'].map((k) => `guide.key.${k}`),
+      ...['doubleClick', 'enter', 'ctrlEnter', 'ctrlF', 'ctrlShiftF', 'ctrlZ', 'hover'].map((k) => `guide.key.${k}`),
       ...['at', 'kind', 'pairs', 'rows', 'sent', 'cached', 'estimated', 'billed', 'stopped'].flatMap((c) => [`deepl.col.${c}`, `help.deepl.col.${c}`]),
-      ...['edit', 'status', 'paste', 'fix', 'draft', 'reset', 'accept', 'keep', 'suggestion', 'mt', 'qaOk', 'similar'].map((k) => `undo.kind.${k}`),
+      ...['edit', 'status', 'paste', 'fix', 'draft', 'reset', 'accept', 'keep', 'suggestion', 'mt', 'qaOk', 'similar', 'ai'].map((k) => `undo.kind.${k}`),
       ...['project', 'list', 'file'].map((s) => `fixAll.title.${s}`),
-      ...['fix', 'similar'].map((k) => `${k}.done`),
+      ...['fix', 'similar', 'ai'].map((k) => `${k}.done`),
       ...['source', 'target', 'note'].flatMap((c) => [`glossaryView.col.${c}`, `help.glossaryView.col.${c}`]),
+      ...BACKUP_REASONS.map((r) => `backups.reason.${r}`),
       ...['done', 'skip'].map((m) => `step.marked.${m}`),
       ...['emDash', 'enDash', 'guillemets', 'lowQuotes', 'apostrophe', 'ellipsis', 'bar', 'nbsp'].flatMap((c) => [`editor.char.${c}`, `help.editor.char.${c}`]),
       ...['caches', 'deepl', 'state', 'work'].flatMap((p) => [`reset.part.${p}`, `help.reset.part.${p}`]),

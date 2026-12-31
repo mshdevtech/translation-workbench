@@ -1,4 +1,4 @@
-import { type Glossary, type GlossaryHit, issueMarks, type Mark, needsTranslation, type QaIssue, qaKey, type Status, type Unit, type UnitMarks } from '@tw/core';
+import { excerptAround, type Glossary, type GlossaryHit, issueMarks, type Mark, needsTranslation, type QaIssue, qaKey, type Status, type TextRange, type Unit, type UnitMarks } from '@tw/core';
 import type { CustomCellRendererProps } from 'ag-grid-react';
 import { Fragment } from 'react';
 import { Tip, useI18n } from '../i18n/index.tsx';
@@ -26,15 +26,71 @@ export function GameText({ text, className = '' }: { text: string; className?: s
   );
 }
 
+/** A part of a text, with some of its words marked. */
+export function TextPart({ text, range, marks = [] }: { text: string; range: TextRange; marks?: readonly TextRange[] }) {
+  const out: React.ReactNode[] = [];
+  let at = range.start;
+  const plainTo = (end: number) => {
+    if (end > at) out.push(<GameText key={at} text={text.slice(at, end)} />);
+    at = Math.max(at, end);
+  };
+  for (const m of marks) {
+    const start = Math.max(m.start, range.start);
+    const end = Math.min(m.end, range.end);
+    if (end <= start) continue;
+    plainTo(start);
+    out.push(
+      <mark key={`m${start}`} className="rounded-sm bg-amber-100 text-inherit">
+        <GameText text={text.slice(start, end)} />
+      </mark>,
+    );
+    at = end;
+  }
+  plainTo(range.end);
+  return (
+    <>
+      {range.start > 0 && '… '}
+      {out}
+      {range.end < text.length && ' …'}
+    </>
+  );
+}
+
+/** What a preview shows of a long text: about four lines. */
+const PREVIEW = 300;
+
+/** Where to look in a text of a preview: the words to mark, and the place to show when it is long. */
+export interface PreviewPlace {
+  marks: readonly TextRange[];
+  at: TextRange;
+}
+
+function PreviewText({ text, place }: { text: string; place: PreviewPlace }) {
+  const far = (r: TextRange) => Math.abs(r.start - place.at.start);
+  const mark = place.marks.length > 0 ? place.marks.reduce((a, b) => (far(b) < far(a) ? b : a)) : undefined;
+  return <TextPart text={text} range={excerptAround(text, mark ?? place.at, PREVIEW)} marks={place.marks} />;
+}
+
 /** The original above a change in a preview: what the translation should say. */
-export function OriginalLine({ text }: { text: string }) {
+export function OriginalLine({ text, place }: { text: string; place?: PreviewPlace }) {
   const t = useI18n((s) => s.t);
   if (text === '') return null;
   return (
-    <span className="line-clamp-4 text-slate-700" title={text.replaceAll('\\n', '\n')}>
+    <span className={`${place ? 'block' : 'line-clamp-4'} text-slate-700`} title={text.replaceAll('\\n', '\n')}>
       <span className="text-slate-500">{t('changes.original')} </span>
-      <GameText text={text} />
+      {place ? <PreviewText text={text} place={place} /> : <GameText text={text} />}
     </span>
+  );
+}
+
+/** The references under the original in a preview, those that have a text. */
+export function ReferenceLines({ refs, place }: { refs: Readonly<Record<string, string>>; place: (id: string, text: string) => PreviewPlace }) {
+  return Object.entries(refs).map(([id, text]) =>
+    text.trim() === '' ? null : (
+      <span key={id} className="block text-slate-500" title={text.replaceAll('\\n', '\n')}>
+        {id}: <PreviewText text={text} place={place(id, text)} />
+      </span>
+    ),
   );
 }
 
@@ -92,12 +148,13 @@ export function GlossaryText({ text, hits, side, marks = [], className = '' }: {
   );
 }
 
-/** Glossary hits of a row: source terms, and the targets of those terms found in the target. */
-export function glossaryHits(glossary: Glossary | undefined, unit: Pick<Unit, 'source' | 'target'>): { source: GlossaryHit[]; target: GlossaryHit[] } {
+/** Glossary hits of a row: source terms, and the targets found for them and for the terms of the references. */
+export function glossaryHits(glossary: Glossary | undefined, unit: Pick<Unit, 'source' | 'target'> & Partial<Pick<Unit, 'refs'>>): { source: GlossaryHit[]; target: GlossaryHit[] } {
   if (!glossary || glossary.entries.length === 0) return { source: [], target: [] };
   const source = glossary.sourceHits(unit.source);
-  if (source.length === 0) return { source, target: [] };
-  return { source, target: unit.target ? glossary.targetHits(unit.target, [...new Set(source.map((h) => h.entry))]) : [] };
+  if (!unit.target) return { source, target: [] };
+  const entries = glossary.entriesIn(unit);
+  return { source, target: entries.length > 0 ? glossary.targetHits(unit.target, entries) : [] };
 }
 
 export const useGlossary = () => useStore((s) => s.qa?.ctx.glossary);
@@ -107,6 +164,14 @@ export function SourceCell(props: CustomCellRendererProps<Unit, string>) {
   const marks = useMarks(props.data);
   if (!props.value || !props.data) return null;
   return <GlossaryText text={props.value} hits={glossaryHits(glossary, props.data).source} side="source" marks={marks.source} />;
+}
+
+/** A reference, with the terms that are in its language. */
+export function RefCell(props: CustomCellRendererProps<Unit, string>) {
+  const glossary = useGlossary();
+  if (!props.value) return null;
+  const id = props.column?.getColId().replace(/^ref:/, '') ?? '';
+  return <GlossaryText text={props.value} hits={glossary?.refHits(id, props.value) ?? []} side="source" />;
 }
 
 /** What a grid passes to its cells. */

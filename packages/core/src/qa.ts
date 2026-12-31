@@ -9,12 +9,13 @@
 // Each rule returns one parameter set per problem; the issue's message code is `qa.<rule id>`,
 // translated by the UI. style.yaml can change a rule's severity or switch it off (`rules:`).
 import { rowState, skipReason } from './autoprepare.ts';
-import { Glossary, type GlossaryEntry } from './glossary.ts';
+import { Glossary, type GlossaryEntry, type GlossaryLanguages } from './glossary.ts';
 import { sourceHash } from './hash.ts';
 import { linkedRows, type LinkedRows, linkKey } from './links.ts';
 import { markupOf } from './mask.ts';
 import type { MessageParams } from './messages.ts';
 import type { Unit } from './model.ts';
+import type { Inflection } from './inflect.ts';
 import { PACKS } from './packs/index.ts';
 import type { Project } from './project.ts';
 import { innerQuotes, QUOTES, quotePairs, quotesAt } from './quotes.ts';
@@ -47,6 +48,8 @@ export interface LanguagePack {
   rules: QaRule[];
   style: StyleSettings;
   forbidden: ForbiddenWord[];
+  /** Endings of the language, for finding the forms of a word (inflect.ts). */
+  inflection?: Inflection;
 }
 
 export interface QaContext {
@@ -235,7 +238,7 @@ export const GENERIC_RULES: QaRule[] = [
   {
     id: 'glossary',
     severity: 'warning',
-    check: (u, ctx) => (u.target === '' ? [] : ctx.glossary.missing(u.source, u.target).map((e) => ({ term: e.source, target: e.target }))),
+    check: (u, ctx) => (u.target === '' ? [] : ctx.glossary.missing(u, u.target).map((e) => ({ term: e.source, target: e.target }))),
   },
   {
     // A script looks for its own text in this one. When the two translations differ it does not
@@ -339,7 +342,7 @@ export function packFor(targetLang: string, style: StyleConfig): LanguagePack | 
 
 const defined = <T extends object>(o: T): Partial<T> => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as Partial<T>;
 
-export function qaContext(options: { targetLang: string; style?: StyleConfig; glossary?: readonly GlossaryEntry[] }): QaContext {
+export function qaContext(options: { targetLang: string; style?: StyleConfig; glossary?: readonly GlossaryEntry[]; languages?: GlossaryLanguages }): QaContext {
   const style = options.style ?? EMPTY_STYLE;
   const pack = packFor(options.targetLang, style);
   const { pack: _p, rules: _r, forbidden: _f, ...own } = style;
@@ -353,7 +356,7 @@ export function qaContext(options: { targetLang: string; style?: StyleConfig; gl
     .map(({ rule, setting }) => ({ rule, severity: setting }));
   return {
     settings,
-    glossary: new Glossary(options.glossary ?? []),
+    glossary: new Glossary(options.glossary ?? [], options.languages),
     forbidden,
     forbiddenMatcher: compileTerms(forbidden.map((f) => ({ text: f.word, stem: !f.exact }))),
     pack,
@@ -363,7 +366,7 @@ export function qaContext(options: { targetLang: string; style?: StyleConfig; gl
 
 /** The QA context of a loaded project (its style.yaml, glossary.tsv and target language). */
 export function projectQaContext(project: Pick<Project, 'config' | 'style' | 'glossary'> & Partial<Pick<Project, 'files'>>): QaContext {
-  const ctx = qaContext({ targetLang: project.config.languages.target, style: project.style, glossary: project.glossary });
+  const ctx = qaContext({ targetLang: project.config.languages.target, style: project.style, glossary: project.glossary, languages: project.config.languages });
   return project.files ? { ...ctx, links: linkedRows(project.files) } : ctx;
 }
 

@@ -1,16 +1,18 @@
 // The QA view (§8 "Navigation and layout", M7 item 6): every row with a QA finding, across files,
 // with the same columns as the file grid, so the reference and base columns show where a
 // translation comes from. Hover the Quality cell for the rule and the fix; right-click for fixes.
-import { hasAcceptedIssues, isLanguageRule, type Project, type Unit } from '@tw/core';
+import { acceptIssues, canAcceptIssue, hasAcceptedIssues, isLanguageRule, type Project, qaKey, unacceptIssues, type Unit } from '@tw/core';
 import type { GridApi } from 'ag-grid-community';
 import { useDeferredValue, useMemo, useRef, useState } from 'react';
 import { PanelHelp, Tip, useI18n } from '../i18n/index.tsx';
+import { groupOf, inFilter, inGroup, QA_GROUPS, type QaGroup, ruleOf, typeCounts } from '../logic/qaTypes.ts';
 import { useStore } from '../store.ts';
+import { FilterChip } from './FilterChip.tsx';
 import { useFindBox, useUnitGrid } from './UnitGrid.tsx';
 
-/** qa-error, qa-language (wrong letters and words), qa-warning, qa-accepted (findings the user accepted), or rule:<id>. */
-export const QA_FILTERS = ['qa-error', 'qa-language', 'qa-warning', 'qa-accepted'] as const;
+const GROUP_LABEL: Record<QaGroup, string> = { 'qa-error': 'qaView.errors', 'qa-language': 'qaView.language', 'qa-warning': 'qaView.warnings', 'qa-accepted': 'qaView.accepted' };
 
+/** `filter` is a group (QA_GROUPS) or one type of finding in it, `rule:<id>`. */
 export function QaView({
   project,
   filter,
@@ -27,6 +29,8 @@ export function QaView({
   const { t, n } = useI18n();
   const qa = useStore((s) => s.qa);
   const version = useStore((s) => s.version);
+  const changeRows = useStore((s) => s.changeRows);
+  const [lastGroup, setLastGroup] = useState<QaGroup>('qa-warning');
   const [search, setSearch] = useState('');
   const query = useDeferredValue(search);
   const apiRef = useRef<GridApi<Unit> | null>(null);
@@ -44,19 +48,10 @@ export function QaView({
           if (hasAcceptedIssues(u)) out.push(u);
           continue;
         }
-        const issues = qa.issues.get(`${f.path}\u0000${u.key}`);
+        const issues = qa.issues.get(qaKey(f.path, u.key));
         if (!issues) continue;
-        const pass =
-          filter === 'qa-error'
-            ? issues.some((i) => i.severity === 'error')
-            : filter === 'qa-language'
-              ? issues.some((i) => isLanguageRule(i.rule))
-              : filter === 'qa-warning'
-                ? issues.some((i) => i.severity === 'warning')
-                : filter.startsWith('rule:')
-                  ? issues.some((i) => i.rule === filter.slice(5))
-                  : true;
-        if (pass) (filter === 'qa-warning' && issues.some((i) => isLanguageRule(i.rule)) ? first : out).push(u);
+        if (!issues.some((i) => inFilter(filter, i))) continue;
+        (filter === 'qa-warning' && issues.some((i) => isLanguageRule(i.rule)) ? first : out).push(u);
       }
     }
     return [...first, ...out];
@@ -68,6 +63,8 @@ export function QaView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [project, version],
   );
+
+  const shownIssues = (u: Unit) => (qa?.issues.get(qaKey(u.file, u.key)) ?? []).filter((i) => inFilter(filter, i));
 
   const unitGrid = useUnitGrid({
     view: 'qa',
@@ -87,9 +84,30 @@ export function QaView({
     quickFilterText: query,
   });
 
-  const byRule = Object.entries(qa?.summary.byRule ?? {}).sort((a, b) => b[1] - a[1]);
-  // The chosen rule stays in the list after its last finding is fixed (showing 0).
-  if (filter.startsWith('rule:') && !byRule.some(([r]) => r === filter.slice(5))) byRule.push([filter.slice(5), 0]);
+  const types = useMemo(() => typeCounts(qa?.issues.values() ?? []), [qa]);
+  const severityOf = (rule: string) => qa?.ctx.rules.find((r) => r.rule.id === rule)?.severity;
+  const rule = ruleOf(filter);
+  const group = groupOf(filter, lastGroup, severityOf);
+  const groupRows: Record<QaGroup, number> = {
+    'qa-error': qa?.summary.errorRows ?? 0,
+    'qa-language': qa?.summary.languageRows ?? 0,
+    'qa-warning': qa?.summary.warningRows ?? 0,
+    'qa-accepted': acceptedRows,
+  };
+  const inThisGroup = types.filter((x) => inGroup(group, x));
+  // The chosen type stays in the row after its last finding is fixed (showing 0).
+  if (rule !== undefined && !inThisGroup.some((x) => x.rule === rule)) {
+    inThisGroup.push({ rule, severity: severityOf(rule) ?? 'warning', language: isLanguageRule(rule), rows: 0 });
+  }
+
+  // "Not a mistake" for the ticked rows takes only the findings shown: other types of the row stay.
+  const accepted = group === 'qa-accepted';
+  const toDecide = accepted ? unitGrid.selected.filter(hasAcceptedIssues) : unitGrid.selected.filter((u) => shownIssues(u).some(canAcceptIssue));
+  const decide = () => {
+    if (!qa) return;
+    changeRows('qaOk', toDecide.map((unit) => ({ file: unit.file, unit, next: accepted ? unacceptIssues(unit) : acceptIssues(unit, shownIssues(unit), qa.ctx) })));
+    apiRef.current?.deselectAll();
+  };
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-white">
@@ -106,34 +124,47 @@ export function QaView({
             className="w-64 rounded-md border border-slate-300 px-2.5 py-1 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
           />
         </Tip>
-        <label className="flex items-center gap-1.5 text-xs text-slate-600">
-          {t('grid.show')}
-          <Tip text={t('help.qaView.filter')}>
-            <select
-              value={filter}
-              onChange={(e) => onFilter(e.target.value)}
-              aria-label={t('qaView.filterLabel')}
-              className="rounded-md border border-slate-300 bg-white px-2 py-1 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-            >
-              <option value="qa-error">{t('qaView.errors', { count: n(qa?.summary.errorRows ?? 0) })}</option>
-              <option value="qa-language">{t('qaView.language', { count: n(qa?.summary.languageRows ?? 0) })}</option>
-              <option value="qa-warning">{t('qaView.warnings', { count: n(qa?.summary.warningRows ?? 0) })}</option>
-              <option value="qa-accepted">{t('qaView.accepted', { count: n(acceptedRows) })}</option>
-              {byRule.map(([rule, count]) => (
-                <option key={rule} value={`rule:${rule}`}>
-                  {t('qaView.rule', { rule: t(`qa.rule.${rule}`), count: n(count) })}
-                </option>
-              ))}
-            </select>
-          </Tip>
-        </label>
+        <div role="tablist" aria-label={t('qaView.filterLabel')} className="flex flex-wrap gap-1.5">
+          {QA_GROUPS.map((g) => (
+            <FilterChip key={g} label={t(GROUP_LABEL[g])} count={groupRows[g]} help={t(`help.qaView.${g}`)} active={group === g} onClick={() => onFilter(g)} />
+          ))}
+        </div>
         <span className="text-xs text-slate-500" role="status">
           {t('qaView.summary', { count: rows.length })}
         </span>
-        <span className="ml-auto flex items-center gap-2">
-          {unitGrid.bulkButtons}
-          {unitGrid.columnsButton}
-        </span>
+      </div>
+      {inThisGroup.length > 0 && (
+        <div role="tablist" aria-label={t('qaView.types')} className="flex flex-wrap items-center gap-1.5 border-b border-slate-200 bg-slate-50 px-4 py-1.5">
+          <FilterChip label={t('qaView.allTypes')} count={groupRows[group]} help={t('help.qaView.allTypes')} active={rule === undefined} onClick={() => onFilter(group)} />
+          {inThisGroup.map((x) => (
+            <FilterChip
+              key={x.rule}
+              label={t(`qa.rule.${x.rule}`)}
+              count={x.rows}
+              help={t(`help.qa.rule.${x.rule}`)}
+              active={rule === x.rule}
+              onClick={() => {
+                setLastGroup(group);
+                onFilter(`rule:${x.rule}`);
+              }}
+            />
+          ))}
+        </div>
+      )}
+      <div className="flex items-center gap-2 border-b border-slate-200 px-4 py-1.5 *:shrink-0 [&_button]:whitespace-nowrap">
+        <p className="mr-auto flex min-h-8 min-w-0 flex-1 !shrink items-center text-xs text-slate-600">{t(rule === undefined ? `help.qaView.${group}` : `help.qa.rule.${rule}`)}</p>
+        <Tip text={t(accepted ? 'help.qaOk.undo' : 'help.qaView.right')} align="end">
+          <button
+            type="button"
+            className="rounded-md bg-white px-2 py-1 text-xs font-medium text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50 disabled:opacity-40"
+            disabled={toDecide.length === 0}
+            onClick={decide}
+          >
+            {t(accepted ? 'consistency.backMany' : 'consistency.rightMany', { count: n(toDecide.length) })}
+          </button>
+        </Tip>
+        {unitGrid.bulkButtons}
+        {unitGrid.columnsButton}
       </div>
       {unitGrid.grid}
       {unitGrid.overlays}

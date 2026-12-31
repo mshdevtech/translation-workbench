@@ -1,8 +1,9 @@
 import { isTauri } from '@tauri-apps/api/core';
-import { isUnchangedRename, type Project, type Unit } from '@tw/core';
+import { isUnchangedRename, messageOf, type Project, type Unit } from '@tw/core';
 import { useEffect, useMemo, useState } from 'react';
 import { backend } from './backend.ts';
 import { AutopreparePanel } from './components/AutopreparePanel.tsx';
+import { BackupNotice, BackupsView } from './components/BackupsView.tsx';
 import { ConfirmDialog } from './components/ConfirmDialog.tsx';
 import { DeeplPanel } from './components/DeeplPanel.tsx';
 import { FileList, Progress, shortName } from './components/FileList.tsx';
@@ -15,6 +16,7 @@ import { filterLabel } from './components/filters.ts';
 import { Grid } from './components/Grid.tsx';
 import { FIND_EVENT, NEXT_FLAGGED_EVENT, ORIGINAL_EVENT, REVIEW_EVENT } from './components/UnitGrid.tsx';
 import { SimilarNotice } from './components/SimilarNotice.tsx';
+import { PAGE_FIND_EVENT, PageFind } from './components/PageFind.tsx';
 import { HelpButton, HelpGuide } from './components/HelpGuide.tsx';
 import { type Command, MenuBar, useShortcuts } from './components/MenuBar.tsx';
 import { GameModsView } from './components/GameMods.tsx';
@@ -318,7 +320,7 @@ function NavRail({ active, onGo }: { active: View; onGo: (v: View) => void }) {
 }
 
 /** The views in the order of the work: translate and check, helpers, then the mod and its export. */
-const NAV: View[] = ['home', 'translate', 'queue', 'qa', 'consistency', 'glossary', 'prepare', 'deepl', 'replace', 'mods', 'export', 'settings'];
+const NAV: View[] = ['home', 'translate', 'queue', 'qa', 'consistency', 'glossary', 'prepare', 'deepl', 'replace', 'mods', 'export', 'backups', 'settings'];
 const NAV_GAP_BEFORE = new Set<View>(['prepare', 'mods']);
 const VIEW_SHORTCUTS: Partial<Record<View, string>> = {
   home: 'Ctrl+1',
@@ -358,6 +360,7 @@ function WorkspaceReady({ project }: { project: Project }) {
   const undoStack = useStore((s) => s.undoStack);
   const undo = useStore((s) => s.undo);
   const similar = useStore((s) => s.similar);
+  const backupBusy = useStore((s) => s.backupBusy);
   const lastStep = undoStack.at(-1);
   const [resetOpen, setResetOpen] = useState(false);
   const [fixAll, setFixAll] = useState<{ rows: Unit[]; scope: 'project' | 'list' | 'file' } | undefined>();
@@ -408,6 +411,20 @@ function WorkspaceReady({ project }: { project: Project }) {
     { id: 'close', menu: 'file', label: t('header.close'), help: t('help.header.close'), run: () => void close(), disabled: running !== undefined || exporting },
     { id: 'export', menu: 'file', tip: true, separator: true, label: t('menu.file.export'), help: t('help.header.export', { policy: project.config.emptyPolicy }), shortcut: 'Ctrl+E', disabled: exporting, run: () => (ui.go('export'), void runExport()) },
     { id: 'report', menu: 'file', label: t('header.report'), help: t('help.header.report'), run: () => ui.setReportOpen(!ui.reportOpen), checked: ui.reportOpen },
+    {
+      id: 'backup',
+      menu: 'file',
+      tip: true,
+      separator: true,
+      label: t('backups.make'),
+      help: t('help.backups.make'),
+      disabled: running !== undefined || backupBusy !== undefined,
+      run: () => {
+        ui.go('backups');
+        // The view shows it in the list, or says why it was not made.
+        void useStore.getState().backupNow('manual').catch((e: unknown) => useStore.setState({ backupError: messageOf(e) }));
+      },
+    },
     // Edit
     {
       id: 'undo',
@@ -437,10 +454,11 @@ function WorkspaceReady({ project }: { project: Project }) {
       help: t('help.grid.search'),
       shortcut: 'Ctrl+F',
       run: () => {
-        if (!rowView) ui.go('translate');
-        requestAnimationFrame(() => window.dispatchEvent(new Event(FIND_EVENT)));
+        // A page without a table has no search of its own: the word is found on the page itself.
+        window.dispatchEvent(new Event(rowView ? FIND_EVENT : PAGE_FIND_EVENT));
       },
     },
+    { id: 'findPage', menu: 'edit', tip: true, label: t('menu.edit.findPage'), help: t('help.pageFind.input'), shortcut: 'Ctrl+Shift+F', run: () => window.dispatchEvent(new Event(PAGE_FIND_EVENT)) },
     { id: 'replace', menu: 'edit', label: t('header.replace'), help: t('help.header.replace'), shortcut: 'Ctrl+H', run: () => ui.go('replace') },
     {
       id: 'renames', tip: true,
@@ -637,6 +655,7 @@ function WorkspaceReady({ project }: { project: Project }) {
             ))}
           </nav>
           <div className="ml-auto flex flex-wrap items-center gap-2">
+            <PageFind />
             {qa && (
               <Button
                 quiet
@@ -710,6 +729,7 @@ function WorkspaceReady({ project }: { project: Project }) {
       )}
       {ui.importOpen && newFiles > 0 && <ImportPanel project={project} newFiles={newFiles} onClose={() => ui.setImportOpen(false)} />}
       <RunReport />
+      <BackupNotice />
       {/* Over the page, not in it: a table that moves after every edit makes the next click miss. */}
       <div className="pointer-events-none fixed inset-x-0 bottom-3 z-40 flex flex-col items-center gap-2 px-4 *:pointer-events-auto">
         {rowView && <SimilarNotice />}
@@ -761,6 +781,8 @@ function WorkspaceReady({ project }: { project: Project }) {
                 <ConsistencyView project={project} filter={place.filter} onFilter={ui.setFilter} onOpen={openRow} onFixAll={(rows) => setFixAll({ rows, scope: 'list' })} />
               ) : view === 'replace' ? (
                 <ReplacePanel project={project} currentFile={file?.path} onClose={ui.back} />
+              ) : view === 'backups' ? (
+                <BackupsView />
               ) : view === 'glossary' ? (
                 <GlossaryView project={project} />
               ) : view === 'export' ? (

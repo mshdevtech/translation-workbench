@@ -21,6 +21,7 @@ import { skipReason } from './autoprepare.ts';
 import type { DeeplSettings } from './config.ts';
 import { joinPath, type ProjectFs, type ReadFs } from './fs.ts';
 import { sourceHash } from './hash.ts';
+import { appendLines, jsonl, readText } from './jsonl.ts';
 import { maskMarkup, unmaskMarkup } from './mask.ts';
 import { CoreError, type CoreMessage, messageOf } from './messages.ts';
 import type { Unit } from './model.ts';
@@ -196,26 +197,6 @@ export class DeeplCache {
     return this.byBase.get(base);
   }
 }
-
-async function readText(fs: ReadFs, path: string): Promise<string> {
-  try {
-    return new TextDecoder().decode(await fs.read(path));
-  } catch {
-    return '';
-  }
-}
-
-async function appendLines(fs: ProjectFs, path: string, records: object[]): Promise<void> {
-  if (records.length === 0) return;
-  const old = await readText(fs, path);
-  await fs.write(path, new TextEncoder().encode(old + records.map((r) => `${JSON.stringify(r)}\n`).join('')));
-}
-
-const jsonl = <T>(text: string): T[] =>
-  text
-    .split('\n')
-    .filter((l) => l.trim() !== '')
-    .map((l) => JSON.parse(l) as T);
 
 export async function loadDeeplCache(fs: ReadFs): Promise<DeeplCache> {
   return new DeeplCache(jsonl<CacheEntry>(await readText(fs, CACHE_PATH)));

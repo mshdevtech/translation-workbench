@@ -10,10 +10,13 @@ import { Tip, useI18n } from '../i18n/index.tsx';
 import { editorKey, fromEditor, toEditor } from '../logic/editor.ts';
 import { toBox } from '../logic/marks.ts';
 import { MARGIN } from '../logic/placement.ts';
-import { termFrom } from '../logic/term.ts';
+import { termFrom, termIn } from '../logic/term.ts';
 import { useStore } from '../store.ts';
 import { closeTip, leaveTip, requestTip } from '../tooltip.tsx';
 import { IssueNotes, MarkedLines, MarkedUnderlay, markStyle } from './cells.tsx';
+import { chatId, consultRow, firstQuestion, promptFor, useConsult } from '../consult.ts';
+import { ConsultChat } from './ConsultChat.tsx';
+import { CopyButton } from './CopyButton.tsx';
 import { ContextMenu } from './ContextMenu.tsx';
 import { GlossaryForm, type Term } from './GlossaryForm.tsx';
 import { copyText } from './gridCopy.ts';
@@ -45,7 +48,11 @@ export function insertSymbol(text: string, start: number, end: number, sym: { te
   return { text: next, caret: start + sym.text.length, caretEnd: start + sym.text.length + inner.length };
 }
 
-const insertButton = 'rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 leading-5 text-slate-800 hover:bg-slate-100 disabled:opacity-40';
+const small = 'rounded px-1.5 leading-5 hover:bg-slate-100 disabled:opacity-40';
+const footer = 'whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium';
+/** Characters that fit on a line of the box, about: a long text gets the room it needs at once. */
+const LINE = 88;
+const linesOf = (text: string) => text.split('\n').reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / LINE)), 0);
 
 export interface EditorContext {
   /** Reference columns to show above the text box: id and language. */
@@ -215,26 +222,34 @@ export function TargetEditor(props: CustomCellEditorProps<Unit, string, { editor
     });
 
   // Right-click on the original or a reference: Copy the selected words, or the whole text.
-  const [menu, setMenu] = useState<{ at: { x: number; y: number }; whole: string; selected: string; isSource: boolean } | undefined>();
-  const onTextMenu = (whole: string, isSource = false) => (e: React.MouseEvent) => {
+  const [menu, setMenu] = useState<{ at: { x: number; y: number }; whole: string; selected: string; lang: string } | undefined>();
+  const onTextMenu = (whole: string, lang = '') => (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    setMenu({ at: { x: e.clientX, y: e.clientY }, whole, selected: window.getSelection()?.toString() ?? '', isSource });
+    setMenu({ at: { x: e.clientX, y: e.clientY }, whole, selected: window.getSelection()?.toString() ?? '', lang });
   };
-  // A new glossary term from the words selected in the original and in the box.
+  // A new glossary term from the words selected in the original or a reference, and in the box.
   const [term, setTerm] = useState<Term | undefined>();
-  const picked = useRef('');
+  const picked = useRef({ text: '', lang: '' });
+  const pick = (lang = '') => () => (picked.current = { text: window.getSelection()?.toString() ?? '', lang });
   const openTerm = () => {
     const el = area.current;
     if (!unit || !el) return;
     setNote(undefined);
-    setTerm({ source: termFrom(toEditor(unit.source), picked.current), target: termFrom(text, text.slice(el.selectionStart, el.selectionEnd)) });
+    const from = picked.current;
+    setTerm({ source: termIn(unit, from.lang, from.text, ctx?.refs), lang: from.lang, target: termFrom(text, text.slice(el.selectionStart, el.selectionEnd)) });
   };
   const closeTerm = () => {
     setTerm(undefined);
     area.current?.focus();
   };
   const ctx = props.context?.editor;
+
+  // The conversation with an AI beside the editor (§8 "Ask AI"); the row menu opens the editor with it.
+  const chat = unit ? chatId(unit) : '';
+  const [consulting, setConsulting] = useState(() => useConsult.getState().openFor === chat);
+  const talked = useConsult((s) => s.chats[chat] !== undefined);
+  useEffect(() => useConsult.getState().setOpenFor(undefined), []);
 
   // Where the problems are (M9), for the text in the box as it is typed. Only findings with a place
   // in the text are marked; accepted ones are not.
@@ -276,12 +291,30 @@ export function TargetEditor(props: CustomCellEditorProps<Unit, string, { editor
       return { ...p, start };
     });
   }, [unit]);
+  /** A reference in the language of the original has no terms of its own. */
+  const termLang = (lang: string) => (lang.toLowerCase() === (ctx?.sourceLang ?? '').toLowerCase() ? '' : lang);
   const refs = (ctx?.refs ?? []).filter((r) => (unit?.refs[r.id] ?? '').trim() !== '');
+  /** The name of a text to translate from, with what can be done with that text beside it. */
+  const inputHead = (label: string, from: string, lang: string) => (
+    <dt className="flex items-center gap-1 text-[11px] font-medium text-slate-500">
+      <span className="mr-auto">{label}</span>
+      <Tip text={t('help.editor.insert')} align="end">
+        <button type="button" disabled={busy} aria-label={`${t('editor.insert')}: ${label}`} onMouseDown={(e) => e.preventDefault()} onClick={() => replaceText(toEditor(from))} className={`${small} text-slate-600`}>
+          {t('editor.insert')}
+        </button>
+      </Tip>
+      <Tip text={t('help.editor.deepl.from')} align="end">
+        <button type="button" disabled={busy || from.trim() === ''} aria-label={`${t('editor.deepl')}: ${label}`} onMouseDown={(e) => e.preventDefault()} onClick={() => void translate(from, lang)} className={`${small} text-blue-700`}>
+          {t('editor.deepl')}
+        </button>
+      </Tip>
+    </dt>
+  );
 
   return (
     <div
       ref={box}
-      className="w-[min(560px,calc(100vw-32px))] select-text rounded-lg bg-white p-3 text-sm shadow-xl ring-1 ring-slate-300"
+      className={`${consulting ? 'w-[min(1100px,calc(100vw-32px))]' : 'w-[min(680px,calc(100vw-32px))]'} flex select-text gap-3 rounded-lg bg-white p-3 text-sm shadow-xl ring-1 ring-slate-300`}
       role="dialog"
       aria-label={t('editor.label')}
       onMouseMove={showIssue}
@@ -299,30 +332,33 @@ export function TargetEditor(props: CustomCellEditorProps<Unit, string, { editor
         e.stopPropagation();
       }}
     >
+      <div className="min-w-0 flex-1">
       {unit && (
-        <div className="mb-2 flex items-start gap-2 border-b border-slate-100 pb-2 text-[11px] text-slate-500">
+        <div className="mb-2 flex items-start gap-2 text-[11px] leading-5 text-slate-500">
           <p className="min-w-0 flex-1 cursor-text select-text break-all">
-            <span className="font-mono text-slate-800" data-testid="editor-key">{unit.key}</span>
-            <br />
-            {unit.file}
+            <span className="font-mono text-slate-700" data-testid="editor-key">{unit.key}</span>
+            {` · ${unit.file}`}
           </p>
-          <Tip text={t('help.editor.copyKey')}>
-            <button
-              type="button"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => void copyText(unit.key)}
-              className="shrink-0 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 leading-4 text-slate-700 hover:bg-slate-100"
-            >
-              {t('editor.copyKey')}
-            </button>
-          </Tip>
+          <CopyButton
+            label={t('editor.copyRow')}
+            help={t('help.editor.copyRow')}
+            className="shrink-0"
+            text={() =>
+              [
+                unit.key,
+                t('editor.original', { lang: ctx?.sourceLang ?? '' }),
+                toEditor(unit.source),
+                ...refs.flatMap((r) => [t('editor.reference', { id: r.id, lang: r.lang }), toEditor(unit.refs[r.id]!)]),
+              ].join('\n')
+            }
+          />
         </div>
       )}
       {unit && (
-        <dl className="mb-2 max-h-48 space-y-1.5 overflow-y-auto text-xs">
+        <dl className="mb-2 max-h-60 space-y-2 overflow-y-auto text-[13px] leading-5">
           <div>
-            <dt className="font-medium text-slate-500">{t('editor.original', { lang: ctx?.sourceLang ?? '' })}</dt>
-            <dd tabIndex={-1} onMouseUp={() => (picked.current = window.getSelection()?.toString() ?? '')} onContextMenu={onTextMenu(toEditor(unit.source), true)} className="cursor-text select-text whitespace-pre-wrap break-words text-slate-800 outline-none">
+            {inputHead(t('editor.original', { lang: ctx?.sourceLang ?? '' }), unit.source, ctx?.sourceLang ?? AUTO_LANG)}
+            <dd tabIndex={-1} onMouseUp={pick()} onContextMenu={onTextMenu(toEditor(unit.source))} className="cursor-text select-text whitespace-pre-wrap break-words text-slate-800 outline-none">
               {changes ? (
                 changes.map((p, i) =>
                   p.op === 'del' ? (
@@ -343,8 +379,8 @@ export function TargetEditor(props: CustomCellEditorProps<Unit, string, { editor
           </div>
           {refs.map((r) => (
             <div key={r.id}>
-              <dt className="font-medium text-slate-500">{t('editor.reference', { id: r.id, lang: r.lang })}</dt>
-              <dd tabIndex={-1} onContextMenu={onTextMenu(toEditor(unit.refs[r.id]!))} className="cursor-text select-text whitespace-pre-wrap break-words text-slate-700 outline-none">
+              {inputHead(t('editor.reference', { id: r.id, lang: r.lang }), unit.refs[r.id]!, r.lang)}
+              <dd tabIndex={-1} onMouseUp={pick(termLang(r.lang))} onContextMenu={onTextMenu(toEditor(unit.refs[r.id]!), termLang(r.lang))} className="cursor-text select-text whitespace-pre-wrap break-words text-slate-700 outline-none">
                 {toEditor(unit.refs[r.id]!)}
               </dd>
             </div>
@@ -384,7 +420,7 @@ export function TargetEditor(props: CustomCellEditorProps<Unit, string, { editor
         <textarea
           ref={area}
           value={text}
-          rows={Math.min(8, Math.max(3, text.split('\n').length + 1))}
+          rows={Math.min(10, Math.max(3, linesOf(text)))}
           aria-label={t('editor.textLabel')}
           onChange={(e) => {
             setText(e.target.value);
@@ -410,7 +446,7 @@ export function TargetEditor(props: CustomCellEditorProps<Unit, string, { editor
         />
         </div>
       </Tip>
-      <div className="mt-1.5 flex flex-wrap gap-1" role="toolbar" aria-label={t('editor.symbols')}>
+      <div className="mt-1 flex flex-wrap items-center gap-x-0.5 gap-y-1 text-xs" role="toolbar" aria-label={t('editor.symbols')}>
         {SYMBOLS.map((sym) => (
           <Tip key={sym.id} text={t(`help.editor.char.${sym.id}`)}>
             <button
@@ -419,72 +455,47 @@ export function TargetEditor(props: CustomCellEditorProps<Unit, string, { editor
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => insert(sym)}
               aria-label={t(`editor.char.${sym.id}`)}
-              className="min-w-7 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-sm leading-5 text-slate-800 hover:bg-slate-100"
+              className={`${small} min-w-6 font-mono text-sm text-slate-600`}
             >
               {sym.shown ?? sym.text + (sym.close ?? '')}
             </button>
           </Tip>
         ))}
-      </div>
-      {unit && (
-        <div className="mt-2 flex flex-wrap items-center gap-1 text-xs" role="group" aria-label={t('editor.insert.label')}>
-          <span className="mr-1 text-slate-500">{t('editor.insert.label')}</span>
-          {[
-            { id: 'source', label: t('editor.original', { lang: ctx?.sourceLang ?? '' }), from: unit.source },
-            ...refs.map((r) => ({ id: `ref:${r.id}`, label: t('editor.reference', { id: r.id, lang: r.lang }), from: unit.refs[r.id]! })),
-          ].map((i) => (
-            <Tip key={i.id} text={t('help.editor.insert')}>
-              <button type="button" disabled={busy} onMouseDown={(e) => e.preventDefault()} onClick={() => replaceText(toEditor(i.from))} className={insertButton}>
-                {i.label}
+        {unit && (
+          <span className="ml-auto flex gap-1">
+            <Tip text={t('help.editor.consult')} align="end">
+              <button type="button" aria-expanded={consulting} onMouseDown={(e) => e.preventDefault()} onClick={() => setConsulting(!consulting)} className={`${small} font-medium text-violet-700`}>
+                {t(talked && !consulting ? 'editor.consultGoOn' : 'editor.consult')}
               </button>
             </Tip>
-          ))}
-          <span className="ml-auto flex gap-1">
+            {/* The conversation has its own. */}
+            {!consulting && (
+              <CopyButton label={t('consult.copyPrompt')} help={t('help.consult.copyPrompt')} className="text-xs" text={() => promptFor(consultRow(unit, fromEditor(text)), firstQuestion(text))}>
+                {t('consult.prompt')}
+              </CopyButton>
+            )}
+            {fix && (
+              <Tip text={t('help.editor.fix', { rules: fix.rules.map((r) => t(`qa.rule.${r}`)).join(', ') })} align="end">
+                <button type="button" disabled={busy} onMouseDown={(e) => e.preventDefault()} onClick={() => replaceText(toEditor(fix.target))} className={`${small} font-medium text-emerald-700`}>
+                  {t('editor.fix')}
+                </button>
+              </Tip>
+            )}
             <Tip text={t('help.editor.term')} align="end">
-              <button type="button" disabled={busy} onMouseDown={(e) => e.preventDefault()} onClick={openTerm} className={insertButton}>
+              <button type="button" disabled={busy} onMouseDown={(e) => e.preventDefault()} onClick={openTerm} className={`${small} text-slate-600`}>
                 {t('editor.term')}
               </button>
             </Tip>
-            <Tip text={fix ? t('help.editor.fix', { rules: fix.rules.map((r) => t(`qa.rule.${r}`)).join(', ') }) : t('help.editor.fixNone')} align="end">
-              <button type="button" disabled={busy || !fix} onMouseDown={(e) => e.preventDefault()} onClick={() => fix && replaceText(toEditor(fix.target))} className={insertButton}>
-                {t('editor.fix')}
+            <Tip text={t('help.editor.deepl.current')} align="end">
+              <button type="button" disabled={busy || text.trim() === ''} onMouseDown={(e) => e.preventDefault()} onClick={() => void translate(fromEditor(text), AUTO_LANG)} className={`${small} text-blue-700`}>
+                {t('editor.deepl.current')}
               </button>
             </Tip>
           </span>
-        </div>
-      )}
-      {term && (
-        <div className="mt-2 rounded-md bg-slate-50 p-2 ring-1 ring-slate-200">
-          <GlossaryForm
-            term={term}
-            onCancel={closeTerm}
-            onDone={(added) => {
-              closeTerm();
-              setNote({ text: t('term.added', { ...added }), bad: false });
-            }}
-          />
-        </div>
-      )}
-      {unit && (
-        <div className="mt-2 flex flex-wrap items-center gap-1 text-xs" role="group" aria-label={t('editor.deepl.label')}>
-          <span className="mr-1 text-slate-500">{t('editor.deepl.label')}</span>
-          {[
-            { id: 'source', label: t('rowMenu.fromOriginal', { lang: ctx?.sourceLang ?? '' }), from: unit.source, lang: ctx?.sourceLang ?? AUTO_LANG, help: t('help.editor.deepl.from') },
-            ...refs.map((r) => ({ id: `ref:${r.id}`, label: t('rowMenu.fromRef', { id: r.id, lang: r.lang }), from: unit.refs[r.id]!, lang: r.lang, help: t('help.editor.deepl.from') })),
-            { id: 'text', label: t('editor.deepl.current'), from: fromEditor(text), lang: AUTO_LANG, help: t('help.editor.deepl.current') },
-          ].map((i) => (
-            <Tip key={i.id} text={i.help}>
-              <button
-                type="button"
-                disabled={busy || i.from.trim() === ''}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => void translate(i.from, i.lang)}
-                className="rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 leading-5 text-blue-800 hover:bg-blue-100 disabled:opacity-40"
-              >
-                {i.label}
-              </button>
-            </Tip>
-          ))}
+        )}
+      </div>
+      {(ask || busy || note) && (
+        <p className="mt-1.5 flex flex-wrap items-center gap-2 text-xs">
           {ask && (
             <Tip text={t('help.editor.deepl.confirm')}>
               <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => void guarded(() => send(ask))} className="rounded bg-amber-500 px-1.5 py-0.5 font-medium leading-5 text-white hover:bg-amber-600">
@@ -497,38 +508,64 @@ export function TargetEditor(props: CustomCellEditorProps<Unit, string, { editor
               {busy ? t('translate.working') : note!.text}
             </span>
           )}
+        </p>
+      )}
+      {term && (
+        <div className="mt-2 rounded-md bg-slate-50 p-2 ring-1 ring-slate-200">
+          <GlossaryForm
+            term={term}
+            unit={unit}
+            onCancel={closeTerm}
+            onDone={(added) => {
+              closeTerm();
+              setNote({ text: t('term.added', { ...added }), bad: false });
+            }}
+          />
         </div>
       )}
-      <div className="mt-2 flex items-center gap-2">
-        <p className="flex-1 text-[11px] text-slate-500">{t('editor.keys')}</p>
-        <Tip text={t('help.editor.cancel')}>
-          <button type="button" onClick={cancel} className="rounded-md bg-white px-3 py-1 text-xs font-medium text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50">
-            {t('common.cancel')}
-          </button>
-        </Tip>
+      <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-2">
         {unit && (
           <Tip text={t('help.inline.original')}>
-            <button type="button" onClick={backToOriginal} className="rounded-md bg-white px-3 py-1 text-xs font-medium text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50">
+            <button type="button" onClick={backToOriginal} className={`${footer} -ml-2 px-2 text-slate-600 hover:bg-slate-100`}>
               {t('rowMenu.original')}
             </button>
           </Tip>
         )}
-        <Tip text={t('help.editor.saveReviewed')}>
-          <button
-            type="button"
-            disabled={text === ''}
-            onClick={() => save(true)}
-            className="rounded-md bg-emerald-600 px-3 py-1 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-40"
-          >
-            {t('editor.saveReviewed')}
+        <span className="mr-auto text-[11px] text-slate-400">{t('editor.newLine')}</span>
+        <Tip text={t('help.editor.cancel')}>
+          <button type="button" onClick={cancel} className={`${footer} text-slate-600 hover:bg-slate-100`}>
+            {t('common.cancel')}
           </button>
         </Tip>
-        <Tip text={t('help.editor.save')}>
-          <button type="button" onClick={() => save()} className="rounded-md bg-blue-600 px-3 py-1 text-xs font-medium text-white hover:bg-blue-700">
-            {t('editor.save')}
+        <Tip text={t('help.editor.save')} align="end">
+          <button type="button" onClick={() => save()} className={`${footer} bg-white text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50`}>
+            {t('editor.save')} <span className="font-normal text-slate-400">{t('editor.save.key')}</span>
+          </button>
+        </Tip>
+        <Tip text={t('help.editor.saveReviewed')} align="end">
+          <button type="button" disabled={text === ''} onClick={() => save(true)} className={`${footer} bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-40`}>
+            {t('editor.saveReviewed')} <span className="font-normal text-emerald-100">{t('editor.saveReviewed.key')}</span>
           </button>
         </Tip>
       </div>
+      </div>
+      {consulting && unit && (
+        // As tall as the editor beside it, and never too low to read an answer.
+        <div className="relative min-h-[min(460px,calc(100vh-48px))] w-[42%] max-w-[420px] shrink-0">
+          <div className="absolute inset-0">
+            <ConsultChat
+              id={chat}
+              row={() => consultRow(unit, fromEditor(area.current?.value ?? text))}
+              first={firstQuestion(text)}
+              onUse={replaceText}
+              onClose={() => {
+                setConsulting(false);
+                area.current?.focus();
+              }}
+            />
+          </div>
+        </div>
+      )}
       {menu && (
         <ContextMenu
           at={menu.at}
@@ -537,7 +574,7 @@ export function TargetEditor(props: CustomCellEditorProps<Unit, string, { editor
           items={[
             { label: t('editor.copySelected'), help: t('help.editor.copySelected'), shortcut: 'Ctrl+C', disabled: menu.selected === '', run: () => void copyText(menu.selected) },
             { label: t('editor.copyWhole'), help: t('help.editor.copyWhole'), run: () => void copyText(menu.whole) },
-            ...(menu.isSource ? [{ separator: true, label: t('term.add'), help: t('help.editor.term'), run: () => ((picked.current = menu.selected), openTerm()) }] : []),
+            { separator: true, label: t('term.add'), help: t('help.editor.term'), run: () => ((picked.current = { text: menu.selected, lang: menu.lang }), openTerm()) },
           ]}
         />
       )}

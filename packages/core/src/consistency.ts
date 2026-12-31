@@ -349,8 +349,8 @@ const termOf = remembering(
 const ORDER: Record<SameKind, number> = { word: 0, text: 1, look: 2, reference: 3 };
 const byLength = (a: RowFinding, b: RowFinding) => a.unit.source.length - b.unit.source.length;
 export function checkConsistency(index: ConsistencyIndex, glossary?: Pick<Glossary, 'entries'>): Consistency {
-  // The glossary rule already checks its own terms.
-  const known = new Set((glossary?.entries ?? []).map((e) => e.source.toLocaleLowerCase()));
+  // The glossary rule already checks its own terms; those of a reference are other words.
+  const known = new Set((glossary?.entries ?? []).filter((e) => !e.lang).map((e) => e.source.toLocaleLowerCase()));
   return {
     same: index.same.flatMap((units) => sameOf(units) ?? []).sort((a, b) => ORDER[a.kind] - ORDER[b.kind]),
     // Short texts first: there a wrong number is a mistake more often than another way to say it.

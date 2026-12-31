@@ -6,7 +6,7 @@ import { Rich, Tip, useI18n } from '../i18n/index.tsx';
 import { StatusChip } from './cells.tsx';
 
 const STEPS = ['open', 'file', 'edit', 'reuse', 'deepl', 'check', 'review', 'export'] as const;
-const KEYS = ['doubleClick', 'enter', 'ctrlEnter', 'ctrlF', 'ctrlZ', 'hover'] as const;
+const KEYS = ['doubleClick', 'enter', 'ctrlEnter', 'ctrlF', 'ctrlShiftF', 'ctrlZ', 'hover'] as const;
 const SEEN_KEY = 'tw.guideSeen';
 
 /** True until the guide has been shown once on this machine. */

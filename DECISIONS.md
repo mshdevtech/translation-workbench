@@ -5,6 +5,107 @@ Status values: **decided** (within the spec), **proposed** (needs the owner's OK
 
 ---
 
+## 2026-12-29 · Settle inconsistencies with AI (experimental)
+
+**Status: decided** (owner's request; first of two steps, proofreading is the second and is not built).
+
+- **The answer is a number and fragments to change, not a text.** It costs less, and what the model did not mean to change stays as it was. A fragment must occur exactly once, and the result must pass the QA rules; otherwise there is no proposal.
+- **One model per run, no stand-ins**, unlike "Ask AI": mixed models would mix qualities and make the cost unknown. The run waits when Google names a time, and stops at the limit of the day.
+- **Cost:** `aijobs.ts` estimates tokens, then corrects the estimate by its own ledger (Google's counts, thinking included). Prices are in the code with the date they were read. The limit is checked before each request with what is on its way; one answer is bounded by `maxOutputTokens`.
+- **Answers are kept by task, model and question.** The note about the project is not part of the key, so a changed note does not make everything be paid for again; another model does ask again.
+- **Never ticked:** uncertain answers and changes to rows the user has reviewed.
+- `aijobs.ts` knows nothing about consistency, so translation and proofreading can use it.
+
+## 2026-12-29 · Word forms by endings
+
+**Status: decided** (owner's request: "найм" listed about 400 words, "найменший" and "найманці" among them).
+
+- **A form shares a base with the word and differs in endings of one group** (a noun's, an adjective's, a verb's). The groups are data of the language pack, so the engine stays without language rules. The Ukrainian pack also allows і against о or е in the last syllable (набір, набору).
+- **Only those forms are listed and ticked.** The words that merely begin the same way are counted under the list and shown on request; a ticked one is always shown. Before, everything that began with the typed word was ticked.
+- **A suggested replacement takes the form the project already has** ("набору"), and only then puts one together. When the two words do not inflect alike it stays empty.
+- This replaces "no language-specific rules" of M2d for the list; nothing is replaced without the user's ticks and preview.
+
+## 2026-12-29 · Find on this page
+
+**Status: decided** (owner's request: type a word anywhere, find it on the open page, highlight it).
+
+- **A field always in the header**, so a search is one click and the word. It is another tool beside the search of each table, which filters rows; Ctrl+F stays with that one, and on pages without a table goes to this field.
+- **Tables are searched through the grid**, because it draws only the rows on screen. A find there is a cell; a find elsewhere is a place in the text. Hidden columns are not searched.
+- **CSS highlights, not marks in the page**, so React and the grid keep their own elements. A cell with a find is tinted too, since a long text is cut.
+- Esc leaves the found cell selected, ready for Enter.
+
+## 2026-12-29 · Find and replace: ticked word forms first, the preview in their place
+
+**Status: decided** (owner's request).
+
+- Ticked forms are always at the top of the list; an unticked one goes back to its place. With 400 forms the ones that matter were hard to find.
+- The preview takes the place of the list of forms instead of appearing under it, where a long list hid it. "Back to word forms" returns with every tick and replacement kept.
+- The line with the count and the button stays in view while a list scrolls.
+
+## 2026-12-29 · Glossary terms in a reference's language; faster and portable AI questions
+
+**Status: decided** (owner's request; the new column of section 4 was approved by the owner the same day).
+
+- **`glossary.tsv` has an optional `lang` column.** Empty means the original, so existing files keep their meaning, and the column is written only once a term needs it. The language of a reference makes the term look into the row's references in that language (all of them, when there are several). The same word may appear once per language.
+- **The target language is shown, not chosen:** a project translates into one language, so another one would never be checked.
+- **A term of a reference also matches with other endings** (the stem matching of targets). The original stays exact. Without a dictionary this can find a related word too; the finding is a warning.
+- **Gemini thinks at the level `low`.** Google's defaults are medium for Flash and high for Helium, which costs most of the wait. Flash-Lite and the 2.x models are sent no level, and a model that refuses the setting is asked without it.
+- **A used-up limit (HTTP 429, 402) goes to the next Flash and Flash-Lite at once,** because Google sets the limits for each model. The user hears of it only when all are used up.
+- **A Gemini app subscription does not pay for the API**, so the question can be copied as one text for any chat. There a proposal is asked for in a code block, since nothing reads the `<translation>` marks.
+- "Copy key" in the editor became one icon that copies the key, the original and the references together. The key alone can still be copied from its column.
+
+## 2026-12-29 · Ask AI: a conversation with Gemini about a row
+
+**Status: decided** (owner's request: ask an AI, for example Gemini, about the accuracy of a translation and go on in a chat).
+
+- **Beside the editor, not a page.** The question is about the text in the box, so the conversation opens next to it, and the click that opens it sends the first question. The row menu opens the same editor with it. Cards of differing translations have their own, which also sends the other translations.
+- **What is sent:** key, file name, original (and the one before the last update), references with text, the translation as it stands in the box, the glossary terms of the row, the project's name and languages, and an optional note about the project. "What was sent" under a question shows the row's part word for word. Nothing is sent without a click.
+- **The AI never writes to the project.** A proposal comes in a marked pair, so one click puts it in the box, where the usual checks mark lost codes; the user saves.
+- **The default model is Google's alias `gemini-flash-latest`**, so the app does not go out of date with a model. Another one can be chosen from the list the key gives. The `generateContent` request is used: Google calls it the older of its two APIs but documents it for all current models.
+- **An overloaded model** (HTTP 5xx, met by the owner on the first day) is asked twice more within 6 seconds, then the next Flash and Flash-Lite from the key's own list; the answer names the model that stood in, and it goes first for 10 minutes. Other failures (key, limit) are reported at once.
+- **The key** is kept like the DeepL key, in the system keychain (or `GEMINI_API_KEY`), and stays on the Rust side, which allows two paths only. The project's `.env` works too.
+- **No caps.** A question is a few hundred words sent by hand, unlike a DeepL run over thousands of rows. With a free key Google may use the texts to improve its products; Settings says so.
+- Conversations live until the app closes. The note about the project is remembered on this computer, not in `project.yaml` (section 4 is unchanged).
+- Escape inside the editor's own forms (glossary, conversation) no longer cancels the whole edit: the grid took the key first.
+
+## 2026-12-29 · Backups
+
+**Status: decided** (owner's request: by hand, before risky actions, and by time).
+
+- **A zip for each backup, no new dependency.** The platform's CompressionStream packs it; any program opens it, so the work is safe even without this app. The owner's work is 19 MB on disk and 3.4 MB packed.
+- **Work never lands on other originals.** The game texts change only with an update, so they are kept once per version and shared. Restoring a backup from before an update brings its texts back, and the update is offered again. References and the mod's own `pack/` files: references are included, `pack/` (26 MB of fonts and images, which the app does not change) and `export/` are not.
+- **A change on screen is saved later than it is made**, so a big change takes the files it touches as they were, in memory, and the backup is written before the save.
+- **An action that waits for its backup does not start when it fails.** A change in the table goes on (Undo still has it) and the failure is shown.
+- DeepL runs are not backed up: they write drafts only. Taking 50 drafts or more is.
+- Backups are on the same disk: they help against mistakes, not against a broken disk.
+- `backups/` is added to the `.gitignore` of new projects; an older project keeps its own file.
+
+## 2026-12-29 · Types of findings as buttons in Errors and advice
+
+**Status: decided** (owner's request).
+
+- One rule could be chosen before, but only at the end of the "Show" list, where the owner did not find it. The groups and the types of the chosen group are now two rows of buttons.
+- A type counts rows, like the groups and the table; the list counted findings, so the numbers did not agree.
+- "Not a mistake" for the ticked rows accepts only the findings shown: with a type chosen, the other findings of a row stay.
+
+## 2026-12-28 · Find and replace marks the word in the original and the references
+
+**Status: decided** (owner's request).
+
+- **No dictionary and no service.** A word of the original counts as the counterpart when it is in the same rows as the replaced word and rarely elsewhere; for words seen in a few rows, mostly names, words that sound alike count too. Checked on 18 words of the owner's project: names and common nouns are found in nearly all rows that have them. It is a guess for the eye only: it changes nothing, and with no likely word nothing is marked.
+- The list appears first and the marks follow, a few rows at a time: the first count of 94,600 rows takes about half a second for each language.
+- A long text shows the part around the marked word.
+
+## 2026-12-28 · Two names for two decisions; a quieter editor
+
+**Status: decided** (owner's request).
+
+- **"Keep the original" and "Not a mistake" are the only two names.** The first is about the translation: the game shows the original. The second is about a finding: the translation is right, stop asking. Before, "As is", "Keep as is", "Back to the original", "It should be so" and "Accept" named these two, and the first and the fourth sounded the same. QA findings and consistency use the same name. Stored flags (`keep-as-is`, `consistent-ok`, QA ones) do not change.
+- **"Not a mistake" for many:** the ticked rows in the lists of rows; in the cards the whole list (what the search found), after a confirmation.
+- **Long texts on the cards** show about 260 characters around the difference. The place in the original and the references is found by the number of the sentence, or by position when the sentences do not match, so it can be a little off; one click shows the whole text.
+- **Editor:** "insert" and "DeepL" stand beside the text they use instead of two rows of buttons that repeat its name; "Fix" is there only when something can be fixed; keys are written on the buttons.
+- A cell with buttons inside never showed its full text on hover, because the cut was looked for only one level deep.
+
 ## 2026-12-28 · Kept as is: one meaning everywhere, counted apart
 
 **Status: decided** (owner's request).

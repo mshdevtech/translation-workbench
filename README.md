@@ -67,7 +67,7 @@ A project folder looks like this (see `examples/mk1212/project.yaml`):
 | `refs/<id>/` | Other translations to look at, for example Russian |
 | `bases/<name>/` | An existing translation to start from |
 | `work/<lang>/` | **Your translation.** Small text files, saved automatically |
-| `glossary.tsv` | Your terms: `source`, `target`, `note` (optional) |
+| `glossary.tsv` | Your terms: `source`, `target`, `note` (optional), `lang` (optional: a reference's language) |
 | `style.yaml` | Your style rules: quotes, dash, forbidden words (optional) |
 | `export/` | The finished game files, made by **Export** |
 
@@ -98,6 +98,13 @@ The key is kept in the computer's password store (Windows Credential Manager), n
 
 A `DEEPL_API_KEY` environment variable, or `DEEPL_API_KEY=...` in a `.env` file in the project folder, also works.
 Spending limits per run, per day and per project are in `project.yaml` under `deepl:`.
+
+## Ask AI (Gemini)
+
+Optional too. **Ask AI** in the translation editor or in the row menu asks Google's Gemini whether a translation is accurate and opens a conversation about it.
+It needs a Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey); the app asks for it the first time, or add it in **Settings**.
+The key is kept in the computer's password store like the DeepL key (`GEMINI_API_KEY` also works).
+Each question sends the texts of that row to Google. With a free key Google may use them to improve its products.
 
 ## For developers
 

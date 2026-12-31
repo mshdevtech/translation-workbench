@@ -7,7 +7,7 @@ import { rowFlagged } from '../src/logic/files.ts';
 import { clampWidth, keyStep, PANELS } from '../src/logic/layout.ts';
 import { GAP, MARGIN, placeMenu, placeSubmenu, placeTooltip } from '../src/logic/placement.ts';
 import { parseState, serializeState, withMarks } from '../src/logic/projectState.ts';
-import { backupFolder, isProtected, nameConfirmed, partOf, resetPlan } from '../src/logic/reset.ts';
+import { isProtected, nameConfirmed, partOf, resetPlan } from '../src/logic/reset.ts';
 import { popStep, pushStep, UNDO_LIMIT } from '../src/logic/undo.ts';
 import { isNewer } from '../src/logic/version.ts';
 import { insertSymbol, SYMBOLS } from '../src/components/TargetEditor.tsx';
@@ -173,8 +173,7 @@ describe('reset project (item 13)', () => {
     expect(partOf('sources/en/.cache/x')).toBeUndefined();
     expect(all).toHaveLength(6);
   });
-  it('names backups by time and checks the typed project name', () => {
-    expect(backupFolder(new Date(2026, 11, 16, 14, 5, 9))).toBe('backups/work-2026-12-16-140509');
+  it('checks the typed project name', () => {
     expect(nameConfirmed(' MK1212 ', 'mk1212')).toBe(true);
     expect(nameConfirmed('mk', 'mk1212')).toBe(false);
     expect(nameConfirmed('', '')).toBe(false);

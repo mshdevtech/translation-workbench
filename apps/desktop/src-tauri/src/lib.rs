@@ -494,15 +494,25 @@ fn write_file(request: Request<'_>, state: State<'_, ProjectRoot>) -> Result<(),
 
 // ---------------------------------------------------------------- DeepL (§7)
 //
-// The only network access of the app. DeepL blocks browser calls (CORS), so core's DeepL module
-// sends its requests through this command. The key is read here and never reaches the webview:
-// from the DEEPL_API_KEY environment variable, else from `.env` in the project folder (which must
-// be git-ignored). Only the paths M5 needs are allowed, with GET, and POST for translate.
+// DeepL, Gemini (below) and the update check are the only network access of the app. DeepL blocks
+// browser calls (CORS), so core's DeepL module sends its requests through this command. The key is
+// read here and never reaches the webview: from the DEEPL_API_KEY environment variable, the system
+// keychain, else from `.env` in the project folder (which must be git-ignored). Only the paths M5
+// needs are allowed, with GET, and POST for translate.
 
-fn key_from_env_file(path: &Path) -> Option<String> {
+/// Where the key of a service is looked for.
+struct KeyPlace {
+    name: &'static str,
+    env: &'static str,
+    keychain: &'static str,
+}
+const DEEPL: KeyPlace = KeyPlace { name: "DeepL", env: "DEEPL_API_KEY", keychain: "deepl-api-key" };
+const GEMINI: KeyPlace = KeyPlace { name: "Gemini", env: "GEMINI_API_KEY", keychain: "gemini-api-key" };
+
+fn key_from_env_file(path: &Path, name: &str) -> Option<String> {
     let text = fs::read_to_string(path).ok()?;
     text.lines().find_map(|line| {
-        let value = line.trim().strip_prefix("DEEPL_API_KEY=")?.trim();
+        let value = line.trim().strip_prefix(name)?.strip_prefix('=')?.trim();
         let value = value.trim_matches(|c| c == '"' || c == '\'');
         (!value.is_empty()).then(|| value.to_string())
     })
@@ -511,35 +521,34 @@ fn key_from_env_file(path: &Path) -> Option<String> {
 // The key saved from Settings lives in the system keychain (Windows Credential Manager, macOS
 // Keychain, Secret Service on Linux), never in a project file, so it cannot be committed.
 const KEYRING_SERVICE: &str = "io.github.mshdevtech.translationworkbench";
-const KEYRING_USER: &str = "deepl-api-key";
 
-fn keychain_entry() -> Result<keyring::Entry, String> {
-    keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER).map_err(|e| format!("keychain: {e}"))
+fn keychain_entry(place: &KeyPlace) -> Result<keyring::Entry, String> {
+    keyring::Entry::new(KEYRING_SERVICE, place.keychain).map_err(|e| format!("keychain: {e}"))
 }
 
-fn key_from_keychain() -> Option<String> {
-    keychain_entry().ok()?.get_password().ok().filter(|k| !k.trim().is_empty())
+fn key_from_keychain(place: &KeyPlace) -> Option<String> {
+    keychain_entry(place).ok()?.get_password().ok().filter(|k| !k.trim().is_empty())
 }
 
 /// Where the key comes from, in this order: the environment, the keychain (Settings), the
 /// project's .env file.
-fn find_deepl_key(state: &ProjectRoot) -> Option<(&'static str, String)> {
-    if let Ok(k) = std::env::var("DEEPL_API_KEY") {
+fn find_key(place: &KeyPlace, state: &ProjectRoot) -> Option<(&'static str, String)> {
+    if let Ok(k) = std::env::var(place.env) {
         if !k.trim().is_empty() {
             return Some(("env", k.trim().to_string()));
         }
     }
-    if let Some(k) = key_from_keychain() {
+    if let Some(k) = key_from_keychain(place) {
         return Some(("keychain", k.trim().to_string()));
     }
     let dir = root(state).ok()?;
-    key_from_env_file(&dir.join(".env")).map(|k| ("project", k))
+    key_from_env_file(&dir.join(".env"), place.env).map(|k| ("project", k))
 }
 
-fn deepl_key(state: &ProjectRoot) -> Result<String, String> {
-    find_deepl_key(state)
+fn service_key(place: &KeyPlace, state: &ProjectRoot) -> Result<String, String> {
+    find_key(place, state)
         .map(|(_, k)| k)
-        .ok_or_else(|| "no DeepL key: add it in Settings, or set DEEPL_API_KEY".into())
+        .ok_or_else(|| format!("no {} key: add it in Settings, or set {}", place.name, place.env))
 }
 
 /// The last characters of a key, enough to recognise it, never the key itself.
@@ -549,35 +558,62 @@ fn key_hint(key: &str) -> String {
 }
 
 #[derive(serde::Serialize)]
-struct DeeplKeyStatus {
+struct KeyStatus {
     /// env, keychain, project or none
     source: &'static str,
     hint: Option<String>,
 }
 
-#[tauri::command]
-fn deepl_key_status(state: State<'_, ProjectRoot>) -> DeeplKeyStatus {
-    match find_deepl_key(&state) {
-        Some((source, key)) => DeeplKeyStatus { source, hint: Some(key_hint(&key)) },
-        None => DeeplKeyStatus { source: "none", hint: None },
+fn key_status(place: &KeyPlace, state: &ProjectRoot) -> KeyStatus {
+    match find_key(place, state) {
+        Some((source, key)) => KeyStatus { source, hint: Some(key_hint(&key)) },
+        None => KeyStatus { source: "none", hint: None },
     }
+}
+
+fn key_save(place: &KeyPlace, key: &str) -> Result<(), String> {
+    let key = key.trim();
+    if key.is_empty() || key.chars().any(char::is_whitespace) {
+        return Err(format!("the {} key must be one word without spaces", place.name));
+    }
+    keychain_entry(place)?.set_password(key).map_err(|e| format!("keychain: {e}"))
+}
+
+fn key_clear(place: &KeyPlace) -> Result<(), String> {
+    match keychain_entry(place)?.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(e) => Err(format!("keychain: {e}")),
+    }
+}
+
+#[tauri::command]
+fn deepl_key_status(state: State<'_, ProjectRoot>) -> KeyStatus {
+    key_status(&DEEPL, &state)
 }
 
 #[tauri::command]
 fn deepl_key_save(key: String) -> Result<(), String> {
-    let key = key.trim();
-    if key.is_empty() || key.chars().any(char::is_whitespace) {
-        return Err("the DeepL key must be one word without spaces".into());
-    }
-    keychain_entry()?.set_password(key).map_err(|e| format!("keychain: {e}"))
+    key_save(&DEEPL, &key)
 }
 
 #[tauri::command]
 fn deepl_key_clear() -> Result<(), String> {
-    match keychain_entry()?.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(e) => Err(format!("keychain: {e}")),
-    }
+    key_clear(&DEEPL)
+}
+
+#[tauri::command]
+fn gemini_key_status(state: State<'_, ProjectRoot>) -> KeyStatus {
+    key_status(&GEMINI, &state)
+}
+
+#[tauri::command]
+fn gemini_key_save(key: String) -> Result<(), String> {
+    key_save(&GEMINI, &key)
+}
+
+#[tauri::command]
+fn gemini_key_clear() -> Result<(), String> {
+    key_clear(&GEMINI)
 }
 
 fn is_lang(s: &str) -> bool {
@@ -604,12 +640,21 @@ fn deepl_path_allowed(method: &str, path: &str) -> bool {
 }
 
 #[derive(serde::Serialize)]
-struct DeeplResponse {
+struct ApiResponse {
     status: u16,
     body: String,
 }
 
 static HTTP: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+
+fn http_client() -> &'static reqwest::Client {
+    HTTP.get_or_init(|| {
+        reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(60))
+            .build()
+            .expect("HTTP client")
+    })
+}
 
 #[tauri::command]
 async fn deepl_request(
@@ -617,18 +662,13 @@ async fn deepl_request(
     path: String,
     body: Option<String>,
     state: State<'_, ProjectRoot>,
-) -> Result<DeeplResponse, String> {
+) -> Result<ApiResponse, String> {
     if !deepl_path_allowed(&method, &path) {
         return Err(format!("DeepL path not allowed: {method} {path}"));
     }
-    let key = deepl_key(&state)?;
+    let key = service_key(&DEEPL, &state)?;
     let host = if key.ends_with(":fx") { "https://api-free.deepl.com" } else { "https://api.deepl.com" };
-    let client = HTTP.get_or_init(|| {
-        reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(60))
-            .build()
-            .expect("HTTP client")
-    });
+    let client = http_client();
     let url = format!("{host}{path}");
     let req = if method == "POST" { client.post(&url) } else { client.get(&url) };
     let mut req = req.header("Authorization", format!("DeepL-Auth-Key {key}"));
@@ -638,7 +678,51 @@ async fn deepl_request(
     let res = req.send().await.map_err(|e| format!("DeepL request failed: {e}"))?;
     let status = res.status().as_u16();
     let body = res.text().await.map_err(|e| format!("DeepL response unreadable: {e}"))?;
-    Ok(DeeplResponse { status, body })
+    Ok(ApiResponse { status, body })
+}
+
+// ---------------------------------------------------------------- Gemini (§8 "Ask AI")
+//
+// The same rules as for DeepL: the key stays here, and only the two paths of core's GEMINI_PATHS
+// are allowed. The key goes in a header, never in the address.
+
+const GEMINI_HOST: &str = "https://generativelanguage.googleapis.com";
+
+/// The same paths as core's GEMINI_PATHS.
+fn gemini_path_allowed(method: &str, path: &str) -> bool {
+    match method {
+        "GET" => path == "/v1beta/models?pageSize=1000",
+        "POST" => path
+            .strip_prefix("/v1beta/models/")
+            .and_then(|p| p.strip_suffix(":generateContent"))
+            .is_some_and(|m| !m.is_empty() && m.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-')),
+        _ => false,
+    }
+}
+
+#[tauri::command]
+async fn gemini_request(
+    method: String,
+    path: String,
+    body: Option<String>,
+    state: State<'_, ProjectRoot>,
+) -> Result<ApiResponse, String> {
+    if !gemini_path_allowed(&method, &path) {
+        return Err(format!("Gemini path not allowed: {method} {path}"));
+    }
+    let key = service_key(&GEMINI, &state)?;
+    let url = format!("{GEMINI_HOST}{path}");
+    let client = http_client();
+    let req = if method == "POST" { client.post(&url) } else { client.get(&url) };
+    // A model that thinks first may need more than the usual minute.
+    let mut req = req.header("x-goog-api-key", key).timeout(std::time::Duration::from_secs(180));
+    if let Some(b) = body {
+        req = req.header("Content-Type", "application/json").body(b);
+    }
+    let res = req.send().await.map_err(|e| format!("Gemini request failed: {e}"))?;
+    let status = res.status().as_u16();
+    let body = res.text().await.map_err(|e| format!("Gemini response unreadable: {e}"))?;
+    Ok(ApiResponse { status, body })
 }
 
 #[cfg(test)]
@@ -817,12 +901,31 @@ mod tests {
     }
 
     #[test]
-    fn deepl_key_is_read_from_env_file() {
+    fn only_the_two_gemini_paths_are_allowed() {
+        assert!(gemini_path_allowed("GET", "/v1beta/models?pageSize=1000"));
+        assert!(gemini_path_allowed("POST", "/v1beta/models/gemini-flash-latest:generateContent"));
+        for (m, p) in [
+            ("GET", "/v1beta/models"),
+            ("GET", "/v1beta/files"),
+            ("POST", "/v1beta/models?pageSize=1000"),
+            ("POST", "/v1beta/models/:generateContent"),
+            ("POST", "/v1beta/models/../files:generateContent"),
+            ("POST", "/v1beta/models/a?key=1:generateContent"),
+            ("DELETE", "/v1beta/models/a:generateContent"),
+        ] {
+            assert!(!gemini_path_allowed(m, p), "{m} {p}");
+        }
+    }
+
+    #[test]
+    fn keys_are_read_from_env_file() {
         let dir = std::env::temp_dir().join(format!("tw-key-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join(".env"), "OTHER=1\nDEEPL_API_KEY=\"abc:fx\"\n").unwrap();
-        assert_eq!(key_from_env_file(&dir.join(".env")).as_deref(), Some("abc:fx"));
-        assert_eq!(key_from_env_file(&dir.join("missing")), None);
+        fs::write(dir.join(".env"), "OTHER=1\nDEEPL_API_KEY=\"abc:fx\"\nGEMINI_API_KEY=xyz\n").unwrap();
+        assert_eq!(key_from_env_file(&dir.join(".env"), "DEEPL_API_KEY").as_deref(), Some("abc:fx"));
+        assert_eq!(key_from_env_file(&dir.join(".env"), "GEMINI_API_KEY").as_deref(), Some("xyz"));
+        assert_eq!(key_from_env_file(&dir.join(".env"), "API_KEY"), None);
+        assert_eq!(key_from_env_file(&dir.join("missing"), "DEEPL_API_KEY"), None);
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -907,6 +1010,10 @@ pub fn run() {
             deepl_key_status,
             deepl_key_save,
             deepl_key_clear,
+            gemini_request,
+            gemini_key_status,
+            gemini_key_save,
+            gemini_key_clear,
             list_files,
             read_file,
             write_file,
